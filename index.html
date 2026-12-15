@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>HELLBREAKER 2.5D：煉獄獵殺 v5.5</title>
+<title>HELLBREAKER 2.5D：煉獄獵殺 v5.6</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2307050a'/%3E%3Cpath d='M32 8L50 26L42 56H22L14 26Z' fill='%23ff2a1f' stroke='%23ffd000' stroke-width='4'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="./css/style.css">
 </head>
@@ -32,7 +32,7 @@
       <div class="hud-btns">
         <button id="btnAuto" class="mini-btn on">自動:開</button>
         <button id="btnMute" class="mini-btn">🔊</button>
-        <button id="btnPause" class="mini-btn">⏸</button>
+        <button id="btnPause" class="mini-btn" title="暫停與 Build 檢視">⏸</button>
       </div>
       <div id="styleBox">
         <div id="styleRank">D</div>
@@ -69,18 +69,32 @@
 <div id="hubOverlay" class="overlay">
   <div class="panel">
     <div class="title-main">HELLBREAKER 2.5D：煉獄獵殺</div>
-    <div class="subtitle">v5.5 穩定版｜手機實機體驗精修＋八大專屬魔王外觀</div>
+    <div class="subtitle">v5.6 終極強化｜無人機連攜超載＋煉獄懸賞圖鑑＋戰中 Build 檢視與手感畫質設定</div>
     <div class="top-bar">
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
         <span class="badge gold">🪙 魂幣：<b id="hubCoins">0</b></span>
         <span class="badge cyan">🛡️ 裝甲：<b id="hubTier">MK-1</b></span>
         <span class="badge purple">🤖 僚機：<b id="hubDrone">未裝備</b></span>
+        <span id="hubTitleBadge" class="badge title-badge hidden">🏅 稱號：<b id="hubTitle">無</b></span>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <button id="btnDiffNorm" class="btn sec active">普通</button>
         <button id="btnDiffNight" class="btn sec">惡夢 (1.6x幣)</button>
         <button id="btnOpenArmory" class="btn gold">⚙️ 軍械庫</button>
+        <button id="btnOpenBounty" class="btn cyan">🏆 懸賞圖鑑 <span id="hubBountyProg">0/12</span></button>
         <button id="btnHubMute" class="btn sec">🔊 音效</button>
+      </div>
+    </div>
+
+    <!-- Mobile Feel & Graphics Quality Settings Bar -->
+    <div id="hubSettingsBar" class="settings-bar">
+      <div class="setting-item">
+        <span class="setting-lbl">🕹️ 搖桿靈敏度：<b id="hubJoySensVal">1.0x</b></span>
+        <input type="range" id="hubJoySens" class="sens-slider" min="0.6" max="1.6" step="0.1" value="1.0">
+      </div>
+      <div class="setting-item">
+        <span class="setting-lbl">💡 動態光影：</span>
+        <button id="btnHubLighting" class="btn cyan setting-toggle">✨ 高畫質光影</button>
       </div>
     </div>
 
@@ -118,8 +132,8 @@
       <button id="btnStartStage" class="btn" style="padding:10px 28px;font-size:15px">⚔️ 進入戰役關卡</button>
     </div>
     <div style="text-align:center;font-size:11px;color:var(--muted);margin-top:8px">
-      元素連攜：❄️+🔥 碎冰重擊(2.8x) ｜ ☠️+⚡ 毒氣引爆 ｜ 🔥+⚡ 超載震爆 ｜ 切槍觸發 2秒快拔 +35%增傷！<br>
-      電腦操作：WASD移動、左鍵/Space射擊、Shift衝刺、Q #1、E #2、R大絕、F或1-8切槍
+      元素連攜：❄️+🔥 碎冰重擊(2.8x) ｜ ☠️+⚡ 毒氣引爆 ｜ 🔥+⚡ 超載震爆 ｜ #2/大絕招同步觸發無人機 4 秒超載！<br>
+      電腦操作：WASD移動、左鍵/Space射擊、Shift衝刺、Q #1、E #2、R大絕、F或1-8切槍、ESC/P暫停
     </div>
   </div>
 </div>
@@ -138,10 +152,75 @@
     </div>
     <div class="arm-sec-title">🛡️ 動力裝甲與核心模組</div>
     <div id="armoryGrid" class="armory-grid"></div>
-    <div class="arm-sec-title">🤖 戰術無人機（3 選 1 出戰）</div>
+    <div class="arm-sec-title">🤖 戰術無人機（3 選 1 出戰｜施放 #2 / 大絕招觸發 4 秒連攜超載）</div>
     <div id="droneGrid" class="drone-grid"></div>
     <div class="arm-sec-title">🔫 主武器強化與覺醒改造（滿級 Lv.5 開放 A / B 雙分支自由切換）</div>
     <div id="weaponUpgGrid" class="wupg-grid"></div>
+  </div>
+</div>
+
+<!-- Bounty Gallery (12 Trackable Achievements) -->
+<div id="bountyOverlay" class="overlay hidden">
+  <div class="panel">
+    <div class="top-bar">
+      <div>
+        <h3 style="color:var(--gold)">🏆 煉獄懸賞圖鑑（實戰成就與永久稱號）</h3>
+        <div id="bountyBonusSummary" class="bounty-summary">已解鎖 0/12 ｜ 全屬性加成：傷害 +0% ｜ 生命 +0 ｜ 移速 +0% ｜ 暴擊 +0%</div>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center">
+        <span class="badge gold">🏅 稱號：<b id="bountyActiveTitle">未裝備</b></span>
+        <button id="btnCloseBounty" class="btn sec">返回</button>
+      </div>
+    </div>
+    <div id="bountyGrid" class="bounty-grid"></div>
+  </div>
+</div>
+
+<!-- In-Combat Pause & Build Inspector -->
+<div id="pauseOverlay" class="overlay hidden">
+  <div class="panel" style="max-width:740px">
+    <div class="top-bar">
+      <h3 style="color:var(--gold)">⏸ 戰術暫停與 Build 檢視</h3>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button id="btnPauseResume" class="btn cyan">▶️ 繼續戰鬥</button>
+        <button id="btnPauseRestart" class="btn gold">🔄 重新開始</button>
+        <button id="btnPauseHub" class="btn sec">🏠 返回大廳</button>
+      </div>
+    </div>
+
+    <div class="pause-sec">
+      <div class="arm-sec-title" style="margin-top:4px">📱 手機手感與畫質設定（即時生效）</div>
+      <div class="settings-bar" style="margin-bottom:0">
+        <div class="setting-item">
+          <span class="setting-lbl">🕹️ 搖桿靈敏度：<b id="pauseJoySensVal">1.0x</b></span>
+          <input type="range" id="pauseJoySens" class="sens-slider" min="0.6" max="1.6" step="0.1" value="1.0">
+        </div>
+        <div class="setting-item">
+          <span class="setting-lbl">💡 動態光影：</span>
+          <button id="btnPauseLighting" class="btn cyan setting-toggle">✨ 高畫質光影</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="pause-sec">
+      <div class="arm-sec-title">🔫 當前武器與覺醒分支</div>
+      <div id="pauseWeapon" class="pause-box"></div>
+    </div>
+
+    <div class="pause-sec">
+      <div class="arm-sec-title">🤖 出戰無人機與超載連攜</div>
+      <div id="pauseDrone" class="pause-box"></div>
+    </div>
+
+    <div class="pause-sec">
+      <div class="arm-sec-title">🩸 本局已取得惡魔符文</div>
+      <div id="pauseRunes" class="pause-chip-grid"></div>
+    </div>
+
+    <div class="pause-sec">
+      <div class="arm-sec-title">🔥 本局煉獄詞綴清單</div>
+      <div id="pauseAffixes" class="pause-chip-grid"></div>
+    </div>
   </div>
 </div>
 
@@ -164,6 +243,16 @@
       <button id="btnResRetry" class="btn">再戰一次</button>
       <button id="btnResHub" class="btn sec">返回基地</button>
     </div>
+  </div>
+</div>
+
+<!-- Arcade Achievement Unlock Banner -->
+<div id="bountyBanner" class="bounty-banner hidden" aria-live="polite">
+  <div class="bb-ico" id="bbIco">🏆</div>
+  <div class="bb-body">
+    <div class="bb-kicker">★ 煉獄懸賞達成 ★</div>
+    <div class="bb-title" id="bbTitle">成就名稱</div>
+    <div class="bb-sub" id="bbSub">解鎖稱號與全屬性加成！</div>
   </div>
 </div>
 

@@ -138,7 +138,8 @@ export const DRONE_DEFS = [
     unlockCost: 180,
     upgBase: 120,
     maxLv: 5,
-    desc: '環繞獵手自動鎖定最近敵人傾瀉火神機槍彈幕，升級提升射速與火力（Lv.4 起雙聯射擊）！'
+    desc: '自動鎖敵傾瀉火神彈幕（Lv.4 雙聯射擊）；施放 #2 或大絕招觸發 4 秒【雙倍狂暴連射】超載！',
+    overloadDesc: '4 秒雙倍狂暴連射，射速翻倍並追加額外烈焰彈道！'
   },
   {
     id: 'medic',
@@ -148,7 +149,8 @@ export const DRONE_DEFS = [
     unlockCost: 180,
     upgBase: 120,
     maxLv: 5,
-    desc: '每 15 秒（滿級 10.2 秒）於身邊空投一顆奈米補血球，升級縮短間隔並提高回復量！'
+    desc: '定時空投奈米補血球；施放 #2 或大絕招觸發 4 秒【持續回血光環】超載，每秒持續治療！',
+    overloadDesc: '4 秒展開翠綠奈米光環，持續回復獵手生命！'
   },
   {
     id: 'aegis',
@@ -158,7 +160,8 @@ export const DRONE_DEFS = [
     unlockCost: 220,
     upgBase: 135,
     maxLv: 5,
-    desc: '每 18 秒（滿級 12 秒）充能一次電磁護盾，受擊自動抵擋傷害、釋放震波並觸發短暫無敵！'
+    desc: '定時充能電磁護盾抵擋傷害；施放 #2 或大絕招觸發 4 秒【電磁衝擊波】超載，震退並清除周圍敵彈！',
+    overloadDesc: '4 秒持續脈衝釋放電磁衝擊波，震退敵彈並擊退近身敵軍！'
   }
 ];
 
@@ -198,12 +201,45 @@ export const INFERNO_AFFIXES = [
   }
 ];
 
+// 12 Trackable Inferno Bounty Achievements (v5.6)
+// Each unlocked bounty grants a permanent title + permanent all-stat micro-bonus
+export const BOUNTY_BONUS_PER_UNLOCK = {
+  dmg: 0.02,   // +2% all damage per achievement
+  hp: 2,       // +2 max HP per achievement
+  spd: 0.01,   // +1% move speed per achievement
+  crit: 0.01   // +1% crit chance per achievement
+};
+
+export const BOUNTY_ACHIEVEMENTS = [
+  { id: 'firstBlood',     ico: '🩸', name: '煉獄初陣',     title: '煉獄新兵',   target: 100,  unit: '擊殺', desc: '累計擊殺 100 隻煉獄魔物。' },
+  { id: 'slayer1000',     ico: '💀', name: '千人斬獵手',   title: '屠魔先鋒',   target: 1000, unit: '擊殺', desc: '累計擊殺 1,000 隻煉獄魔物。' },
+  { id: 'sssStyle',       ico: '🔥', name: '華麗極致',     title: '嗜血舞者',   target: 1,    unit: '次',   desc: '在實戰中將風格評級推升至 SSS。' },
+  { id: 'droneOverload',  ico: '🤖', name: '機甲共振',     title: '戰術指揮官', target: 10,   unit: '次',   desc: '以 #2 副武或大絕招觸發戰術無人機超載 10 次。' },
+  { id: 'elemMaster',     ico: '⚡', name: '元素煉金師',   title: '元素主宰',   target: 25,   unit: '次',   desc: '在實戰中觸發 25 次元素連攜反應。' },
+  { id: 'bossHunter',     ico: '👑', name: '魔王終結者',   title: '弒神獵人',   target: 5,    unit: '隻',   desc: '累計討伐 5 隻八大專屬魔王。' },
+  { id: 'affixBoss',      ico: '😈', name: '煉獄試煉者',   title: '煉獄征服者', target: 1,    unit: '次',   desc: '開啟至少 2 項煉獄詞綴並擊敗魔王。' },
+  { id: 'affixAllBoss',   ico: '🌋', name: '全詞綴修羅',   title: '修羅降世',   target: 1,    unit: '次',   desc: '同時開啟全部 4 項煉獄詞綴並擊敗魔王。' },
+  { id: 'endlessSurvive', ico: '⏳', name: '無盡生還者',   title: '永夜行者',   target: 180,  unit: '秒',   desc: '在無盡煉獄模式單局存活達 180 秒。' },
+  { id: 'endlessBoss3',   ico: '⚔️', name: '競技場霸主',   title: '競技場霸主', target: 3,    unit: '隻',   desc: '在無盡煉獄模式單局討伐 3 隻魔王。' },
+  { id: 'allAwaken',      ico: '✨', name: '軍武覺醒大師', title: '傳奇軍械師', target: 8,    unit: '把',   desc: '將全部 8 把主武器強化至滿級並解鎖 A/B 覺醒分支。' },
+  { id: 'campaignClear',  ico: '🏆', name: '八獄制霸',     title: '煉獄大君',   target: 8,    unit: '關',   desc: '通關全部 8 大煉獄戰役關卡。' }
+];
+
+export const DEFAULT_SETTINGS = {
+  joySensitivity: 1.0,
+  dynamicLighting: true
+};
+
 export const createDefaultSave = () => {
   const weaponUpg = {};
   const weaponBranch = {};
   for (const w of WEAPONS) {
     weaponUpg[w.id] = 0;
     weaponBranch[w.id] = 'A';
+  }
+  const bountyProgress = {};
+  for (const b of BOUNTY_ACHIEVEMENTS) {
+    bountyProgress[b.id] = 0;
   }
   return {
     coins: 200,
@@ -219,6 +255,12 @@ export const createDefaultSave = () => {
     },
     weaponUpg,
     weaponBranch,
-    affixes: []
+    affixes: [],
+    bounties: {
+      progress: bountyProgress,
+      unlocked: [],
+      activeTitle: null
+    },
+    settings: { ...DEFAULT_SETTINGS }
   };
 };
