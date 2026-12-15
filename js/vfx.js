@@ -1234,27 +1234,28 @@ export const drawSlashWave = (ctx, sw) => {
   ctx.translate(sw.x, sw.y - 10);
   ctx.rotate(sw.ang);
 
+  const half = sw.arc ? sw.arc / 2 : 0.92; // 160° plasma blade arc for Berserker
   // Outer crimson plasma crescent
   ctx.globalAlpha = Math.min(1, frac * 1.4);
   ctx.strokeStyle = '#ff1744';
   ctx.lineWidth = 11 * (0.55 + frac * 0.45);
   ctx.lineCap = 'round';
   ctx.beginPath();
-  safeArc(ctx, -10, 0, sw.r, -0.92, 0.92);
+  safeArc(ctx, -10, 0, sw.r, -half, half);
   ctx.stroke();
 
   // Mid blazing orange arc
   ctx.strokeStyle = '#ff6d00';
   ctx.lineWidth = 6 * (0.55 + frac * 0.45);
   ctx.beginPath();
-  safeArc(ctx, -8, 0, sw.r + 2, -0.82, 0.82);
+  safeArc(ctx, -8, 0, sw.r + 2, -half * 0.9, half * 0.9);
   ctx.stroke();
 
   // Razor-hot pale gold leading edge
   ctx.strokeStyle = '#fff59d';
   ctx.lineWidth = 2.5;
   ctx.beginPath();
-  safeArc(ctx, -6, 0, sw.r + 4, -0.72, 0.72);
+  safeArc(ctx, -6, 0, sw.r + 4, -half * 0.8, half * 0.8);
   ctx.stroke();
 
   ctx.restore();
@@ -1364,6 +1365,14 @@ export const drawPlayerMech = (ctx, p, opts) => {
     ctx.fillStyle = '#ffffff';
     ctx.beginPath(); safeArc(ctx, eyeX, eyeY, 1.5); ctx.fill();
 
+    // Ice-blue shoulder-mounted laser scope lens (雷射狙擊鏡) + cape glow rim
+    ctx.fillStyle = '#7dd3fc';
+    ctx.fillRect(p.x + 8, p.y - 33, 3, 9);
+    ctx.fillStyle = '#e0f7ff';
+    ctx.beginPath(); safeArc(ctx, p.x + 9.5, p.y - 34, 3.4); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,82,82,0.55)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(p.x + 9.5, p.y - 34); ctx.lineTo(p.x + 9.5 + Math.cos(p.ang) * 70, p.y - 34 + Math.sin(p.ang) * 70); ctx.stroke();
+
     // Long Rail-Sniper Barrel + faint optical laser sight
     ctx.save();
     ctx.translate(p.x, p.y - 10);
@@ -1441,6 +1450,10 @@ export const drawPlayerMech = (ctx, p, opts) => {
     ctx.beginPath();
     ctx.moveTo(p.x - 8, p.y - 31); ctx.quadraticCurveTo(p.x - 18, p.y - 37, p.x - 14, p.y - 45);
     ctx.moveTo(p.x + 8, p.y - 31); ctx.quadraticCurveTo(p.x + 18, p.y - 37, p.x + 14, p.y - 45);
+    // Second (lower) horn pair — double-horned helm (雙角盔)
+    ctx.lineWidth = 2.2;
+    ctx.moveTo(p.x - 10, p.y - 27); ctx.quadraticCurveTo(p.x - 22, p.y - 27, p.x - 24, p.y - 35);
+    ctx.moveTo(p.x + 10, p.y - 27); ctx.quadraticCurveTo(p.x + 22, p.y - 27, p.x + 24, p.y - 35);
     ctx.stroke();
     // Flickering flame crest
     const flH = 7 + Math.sin(runTime * 22) * 2.5;
@@ -1468,10 +1481,12 @@ export const drawPlayerMech = (ctx, p, opts) => {
     ctx.fillStyle = '#f59e0b'; ctx.fillRect(2, -13, 7, 5); // crossguard
     ctx.fillStyle = '#ff1744';
     ctx.beginPath();
-    ctx.moveTo(8, -14); ctx.lineTo(36, -11); ctx.lineTo(41, -10.5); ctx.lineTo(34, -7); ctx.lineTo(8, -7);
+    ctx.moveTo(8, -16); ctx.lineTo(48, -12); ctx.lineTo(58, -10.5); ctx.lineTo(46, -5); ctx.lineTo(8, -6);
     ctx.closePath(); ctx.fill();
     ctx.fillStyle = '#fff59d';
-    ctx.fillRect(10, -12, 24, 2.2);
+    ctx.fillRect(10, -13, 36, 2.2);
+    ctx.strokeStyle = 'rgba(255,23,68,0.5)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(14, -17); ctx.lineTo(52, -14); ctx.stroke();
     ctx.restore();
     return;
   }
@@ -1526,6 +1541,11 @@ export const drawPlayerMech = (ctx, p, opts) => {
   ctx.fillRect(p.x - 7, p.y - 29, 14, 3.5);
   ctx.fillRect(p.x - 2, p.y - 29, 4, 8);
 
+  // Commander plume (指揮官羽飾)
+  ctx.fillStyle = '#facc15';
+  ctx.beginPath(); ctx.moveTo(p.x - 3, p.y - 37); ctx.lineTo(p.x, p.y - 47); ctx.lineTo(p.x + 3, p.y - 37); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#10b981'; ctx.fillRect(p.x - 1.2, p.y - 45, 2.4, 8);
+
   // Right-Hand Tactical Cannon + Left-Hand Glowing Hex Energy Shield (左手發光六角能量盾)
   ctx.save();
   ctx.translate(p.x, p.y - 10);
@@ -1541,6 +1561,7 @@ export const drawPlayerMech = (ctx, p, opts) => {
   ctx.save();
   ctx.translate(11, -15);
   ctx.rotate(-0.35);
+  ctx.scale(1.35, 1.35); // left-arm hex tower shield (六角塔盾)
   ctx.fillStyle = hasShield ? 'rgba(16,185,129,0.44)' : 'rgba(16,185,129,0.16)';
   ctx.beginPath();
   for (let i = 0; i < 6; i++) {
