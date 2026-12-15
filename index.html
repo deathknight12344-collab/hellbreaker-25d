@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>HELLBREAKER 2.5D：煉獄獵殺 v5.6</title>
+<title>HELLBREAKER 2.5D：煉獄獵殺 v6.0</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2307050a'/%3E%3Cpath d='M32 8L50 26L42 56H22L14 26Z' fill='%23ff2a1f' stroke='%23ffd000' stroke-width='4'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="./css/style.css">
 </head>
@@ -17,7 +17,9 @@
 
   <div class="hud-top">
     <div class="bars">
+      <div id="hudClassTag" class="hud-class-tag">🎯 幽靈狙擊者</div>
       <div class="bar-row"><span style="color:#ff5c5c;width:24px">生命</span><div class="bar-track"><div id="hpFill" class="bar-fill bar-hp"></div></div><span id="hpTxt" style="width:36px;text-align:right">120</span></div>
+      <div id="hudShieldRow" class="bar-row hidden"><span style="color:#34d399;width:24px">護盾</span><div class="bar-track"><div id="shFill" class="bar-fill bar-sh" style="width:100%"></div></div><span id="shTxt" style="width:36px;text-align:right">0</span></div>
       <div class="bar-row"><span style="color:#ffd000;width:24px">超載</span><div class="bar-track"><div id="ovFill" class="bar-fill bar-ov" style="width:0%"></div></div><span id="ovTxt" style="width:36px;text-align:right">待命</span></div>
       <div id="qdBuff" class="hidden">⚡ 快拔 +35% 增傷中</div>
       <div id="frenzyBuff" class="hidden">🔥 狂暴無限火力</div>
@@ -69,11 +71,12 @@
 <div id="hubOverlay" class="overlay">
   <div class="panel">
     <div class="title-main">HELLBREAKER 2.5D：煉獄獵殺</div>
-    <div class="subtitle">v5.6 終極強化｜無人機連攜超載＋煉獄懸賞圖鑑＋戰中 Build 檢視與手感畫質設定</div>
+    <div class="subtitle">v6.0 三大職業系統｜幽靈狙擊者・煉獄狂戰士・聖盾先鋒＋專屬 2.5D 機甲與個人能量護盾</div>
     <div class="top-bar">
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
         <span class="badge gold">🪙 魂幣：<b id="hubCoins">0</b></span>
         <span class="badge cyan">🛡️ 裝甲：<b id="hubTier">MK-1</b></span>
+        <span id="hubClassBadge" class="badge emerald">🎭 職業：<b id="hubClass">幽靈狙擊者</b></span>
         <span class="badge purple">🤖 僚機：<b id="hubDrone">未裝備</b></span>
         <span id="hubTitleBadge" class="badge title-badge hidden">🏅 稱號：<b id="hubTitle">無</b></span>
       </div>
@@ -84,6 +87,15 @@
         <button id="btnOpenBounty" class="btn cyan">🏆 懸賞圖鑑 <span id="hubBountyProg">0/12</span></button>
         <button id="btnHubMute" class="btn sec">🔊 音效</button>
       </div>
+    </div>
+
+    <!-- Three Playable Mech Classes Selector (v6.0) -->
+    <div id="classBox" class="class-box">
+      <div class="class-head">
+        <span>🎭 出戰機甲職業（自由切換，永久保存）</span>
+        <span id="classSelectedHint" class="class-hint">當前：🎯 幽靈狙擊者</span>
+      </div>
+      <div id="classGrid" class="class-grid"></div>
     </div>
 
     <!-- Mobile Feel & Graphics Quality Settings Bar -->
@@ -200,6 +212,11 @@
           <button id="btnPauseLighting" class="btn cyan setting-toggle">✨ 高畫質光影</button>
         </div>
       </div>
+    </div>
+
+    <div class="pause-sec">
+      <div class="arm-sec-title">🎭 出戰機甲職業與特性</div>
+      <div id="pauseClass" class="pause-box"></div>
     </div>
 
     <div class="pause-sec">

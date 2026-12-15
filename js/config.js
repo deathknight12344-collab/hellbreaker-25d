@@ -225,6 +225,84 @@ export const BOUNTY_ACHIEVEMENTS = [
   { id: 'campaignClear',  ico: '🏆', name: '八獄制霸',     title: '煉獄大君',   target: 8,    unit: '關',   desc: '通關全部 8 大煉獄戰役關卡。' }
 ];
 
+// 3 Playable Mech Classes (v6.0)
+export const DEFAULT_CLASS_ID = 'sniper';
+
+export const PLAYER_CLASSES = [
+  {
+    id: 'sniper',
+    ico: '🎯',
+    name: '幽靈狙擊者',
+    role: '遠程型',
+    col: '#00e5ff',
+    dmgMult: 1.30,
+    hpMult: 0.70,
+    critBonus: 0.15,
+    rangeMult: 1.25,
+    projSpdMult: 1.25,
+    longRangeMaxBonus: 0.25,
+    shredMult: 1.00,
+    dmgTakenMult: 1.00,
+    cdrMult: 1.00,
+    quickDrawExtra: 0,
+    elemComboMult: 1.00,
+    droneOverloadMult: 1.00,
+    shieldRatio: 0,
+    dashSpdMult: 1.35,
+    dashDur: 0.20,
+    tags: ['傷害 1.30x', '血量 0.70x', '暴擊 +15%', '射程/彈速 +25%'],
+    desc: '遠距最高額外 +25% 傷害；強化遠距衝刺並於原地留下 2 秒全像誘餌殘影吸引敵火。'
+  },
+  {
+    id: 'berserker',
+    ico: '⚔️',
+    name: '煉獄狂戰士',
+    role: '近戰型',
+    col: '#ff3b30',
+    dmgMult: 1.60,
+    hpMult: 1.00,
+    critBonus: 0,
+    rangeMult: 1.00,
+    projSpdMult: 1.00,
+    longRangeMaxBonus: 0,
+    shredMult: 1.50,
+    dmgTakenMult: 1.00,
+    cdrMult: 1.00,
+    quickDrawExtra: 0,
+    elemComboMult: 1.00,
+    droneOverloadMult: 1.00,
+    shieldRatio: 0,
+    dashSpdMult: 1.12,
+    dashDur: 0.18,
+    tags: ['傷害 1.60x', '血量 1.00x', '破盾 1.50x', '近戰斬彈'],
+    desc: '開火附加猩紅電漿巨刃氣波（具傷害且劈碎敵彈），近距擊殺回 3% 血；衝刺化為烈焰撞擊。'
+  },
+  {
+    id: 'vanguard',
+    ico: '🛡️',
+    name: '聖盾先鋒',
+    role: '混合型',
+    col: '#10b981',
+    dmgMult: 1.00,
+    hpMult: 1.45,
+    critBonus: 0,
+    rangeMult: 1.00,
+    projSpdMult: 1.00,
+    longRangeMaxBonus: 0,
+    shredMult: 1.00,
+    dmgTakenMult: 0.75,
+    cdrMult: 0.80,
+    quickDrawExtra: 0.30,
+    elemComboMult: 1.30,
+    droneOverloadMult: 1.35,
+    shieldRatio: 0.35,
+    dashSpdMult: 1.00,
+    dashDur: 0.16,
+    tags: ['血量 1.45x', '減傷 25%', '冷卻 -20%', '連攜/超載強化'],
+    desc: '常駐自動再生個人能量護盾（6 秒未受傷充能）；快拔／元素連攜 +30% 傷，無人機超載 +35%。'
+  }
+];
+
 export const DEFAULT_SETTINGS = {
   joySensitivity: 1.0,
   dynamicLighting: true
@@ -243,6 +321,7 @@ export const createDefaultSave = () => {
   }
   return {
     coins: 200,
+    playerClass: DEFAULT_CLASS_ID,
     cleared: {},
     unlocked: [0],
     upg: { tier: 0, dmg: 0, spd: 0, cdr: 0, crit: 0 },
