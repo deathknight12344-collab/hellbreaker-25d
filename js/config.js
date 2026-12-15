@@ -328,6 +328,8 @@ export const BOUNTY_ACHIEVEMENTS = [
 // 3 Playable Mech Classes (v6.0)
 export const DEFAULT_CLASS_ID = 'sniper';
 
+export const MASTERY_DMG_BONUS = 0.25;
+
 export const PLAYER_CLASSES = [
   {
     id: 'sniper',
@@ -335,12 +337,13 @@ export const PLAYER_CLASSES = [
     name: '幽靈狙擊者',
     role: '遠程型',
     col: '#00e5ff',
-    dmgMult: 1.30,
-    hpMult: 0.70,
-    critBonus: 0.15,
-    rangeMult: 1.25,
-    projSpdMult: 1.25,
-    longRangeMaxBonus: 0.25,
+    dmgMult: 1.15,
+    hpMult: 0.80,
+    spdMult: 1.12,
+    critBonus: 0.18,
+    rangeMult: 1.00,
+    projSpdMult: 1.00,
+    longRangeMaxBonus: 0,
     shredMult: 1.00,
     dmgTakenMult: 1.00,
     cdrMult: 1.00,
@@ -348,10 +351,16 @@ export const PLAYER_CLASSES = [
     elemComboMult: 1.00,
     droneOverloadMult: 1.00,
     shieldRatio: 0,
-    dashSpdMult: 1.35,
+    dashSpdMult: 1.30,
     dashDur: 0.20,
-    tags: ['傷害 1.30x', '血量 0.70x', '暴擊 +15%', '射程/彈速 +25%'],
-    desc: '遠距最高額外 +25% 傷害；強化遠距衝刺並於原地留下 2 秒全像誘餌殘影吸引敵火。'
+    decoyLife: 3.0,
+    huntMarkInterval: 4.0,
+    // 本命武器專精：磁軌貫穿砲(4)、末日奇點砲(7，光束步槍)、脈衝突擊槍(1，重型突擊步槍)、次元重力砲(11)
+    masteryWeapons: [4, 7, 1, 11],
+    masteryProjBonus: 0.20,
+    masteryDesc: '額外彈速與射程 +20%',
+    tags: ['傷害 1.15x', '血量 0.80x', '移速 1.12x', '暴擊 +18%', '獵殺標記'],
+    desc: '每 4 秒鎖定血量最高目標施加「獵殺標記」（命中必暴擊並穿刺）；衝刺距離 +30%，原地留下 3 秒高仇恨全像誘餌，結束時自爆致盲敵人。'
   },
   {
     id: 'berserker',
@@ -359,13 +368,14 @@ export const PLAYER_CLASSES = [
     name: '煉獄狂戰士',
     role: '近戰型',
     col: '#ff3b30',
-    dmgMult: 1.60,
-    hpMult: 1.00,
+    dmgMult: 1.20,
+    hpMult: 1.05,
+    spdMult: 1.15,
     critBonus: 0,
     rangeMult: 1.00,
     projSpdMult: 1.00,
     longRangeMaxBonus: 0,
-    shredMult: 1.50,
+    shredMult: 1.35,
     dmgTakenMult: 1.00,
     cdrMult: 1.00,
     quickDrawExtra: 0,
@@ -374,34 +384,45 @@ export const PLAYER_CLASSES = [
     shieldRatio: 0,
     dashSpdMult: 1.12,
     dashDur: 0.18,
-    tags: ['傷害 1.60x', '血量 1.00x', '破盾 1.50x', '近戰斬彈'],
-    desc: '開火附加猩紅電漿巨刃氣波（具傷害且劈碎敵彈），近距擊殺回 3% 血；衝刺化為烈焰撞擊。'
+    // 本命武器專精：雙管散彈槍(0)、腐蝕酸液砲(3，火焰噴射器)、爆裂火箭筒(5)、幽能斬艦刀(9)
+    masteryWeapons: [0, 3, 5, 9],
+    masteryLifesteal: 0.03,
+    masteryDesc: '額外近距吸血 +3%',
+    tags: ['傷害 1.20x', '血量 1.05x', '移速 1.15x', '破盾 1.35x', '160° 劈彈'],
+    desc: '開火同步揮出 160° 猩紅電漿刃波（劈碎敵彈並轉化為護盾）；近距擊殺疊加最高 +40% 攻速移速；衝刺化為烈焰隕石撞擊。'
   },
   {
     id: 'vanguard',
     ico: '🛡️',
-    name: '聖盾先鋒',
+    name: '聖盾戰術官',
     role: '混合型',
     col: '#10b981',
-    dmgMult: 1.00,
-    hpMult: 1.45,
+    dmgMult: 1.05,
+    hpMult: 1.25,
+    spdMult: 1.00,
     critBonus: 0,
     rangeMult: 1.00,
     projSpdMult: 1.00,
     longRangeMaxBonus: 0,
     shredMult: 1.00,
-    dmgTakenMult: 0.75,
-    cdrMult: 0.80,
-    quickDrawExtra: 0.30,
-    elemComboMult: 1.30,
-    droneOverloadMult: 1.35,
+    dmgTakenMult: 0.80,
+    cdrMult: 0.75,
+    quickDrawExtra: 0,
+    elemComboMult: 1.00,
+    droneOverloadMult: 1.50,
     shieldRatio: 0.35,
     dashSpdMult: 1.00,
     dashDur: 0.16,
-    tags: ['血量 1.45x', '減傷 25%', '冷卻 -20%', '連攜/超載強化'],
-    desc: '常駐自動再生個人能量護盾（6 秒未受傷充能）；快拔／元素連攜 +30% 傷，無人機超載 +35%。'
+    // 本命武器專精：重型電漿加農(6，電漿步槍)、絕對零度光束(2，急凍冰霜槍)、轉輪加特林(8)、天網蜂群飛彈(10)
+    masteryWeapons: [6, 2, 8, 10],
+    masteryElemBonus: 0.40,
+    masteryDesc: '額外元素連攜傷害 +40%',
+    tags: ['傷害 1.05x', '血量 1.25x', '減傷 20%', '冷卻 -25%', '雙無人機'],
+    desc: '出戰同時召喚 2 架無人機（主選機＋戰術光稜子機），超載時間 +50%；元素連攜或切槍時召喚軌道雷射轟炸；自動再生六角反射護盾。'
   }
 ];
+
+export const isMasteryWeapon = (cls, wId) => Boolean(cls && cls.masteryWeapons && cls.masteryWeapons.includes(wId));
 
 export const DEFAULT_SETTINGS = {
   joySensitivity: 1.0,

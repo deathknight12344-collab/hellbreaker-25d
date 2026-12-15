@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-HELLBREAKER 2.5D (v4.7) Automated Verification Suite
+HELLBREAKER 2.5D (v6.3) Automated Verification Suite
 1. Static compliance checks against GAME_RULES.md (relative paths, no build step, core invariants)
 2. Local static HTTP server simulating a GitHub Pages subpath (/hellbreaker-25d/)
 3. Real headless browser verification (Hub, Armory, Campaign, Mobile Touch, Boss Rush, Endless)
@@ -106,6 +106,9 @@ def run_static_checks() -> None:
     assert "subWeaponGrid" in html and "resWrap" in html, "Missing #subWeaponGrid or #resWrap in index.html"
     assert ".subw-grid" in style_css and ".overlay .subw-card" in style_css, "Missing subweapon loadout CSS or mobile pan-y rule in style.css"
 
+    assert "masteryWeapons" in config_js and "MASTERY_DMG_BONUS" in config_js, "Missing v6.3 weapon mastery config"
+    assert "applyHuntMark" in game_js and "triggerOrbitalLaser" in game_js and "droneState2" in game_js, "Missing v6.3 class mechanics in game.js"
+    assert "setRawSaveAndHalt" in game_js, "Missing setRawSaveAndHalt test bridge"
     print("  ✓ All static compliance checks passed.")
 
 
@@ -154,6 +157,18 @@ def launch_browser(p):
     return p.chromium.launch(**launch_kwargs)
 
 
+def assert_mastery(class_id: str, probes: list, mastery_ids: list, proj_bonus: float = 1.0, elem_bonus: float = 1.0) -> None:
+    for pr in probes:
+        wid = pr["wId"]
+        if wid in mastery_ids:
+            assert pr["mastery"] is True and abs(pr["dmgRatio"] - 1.25) < 1e-6, f"{class_id} mastery weapon {wid} should deal +25% dmg: {pr}"
+            assert abs(pr["spdRatio"] - proj_bonus) < 1e-6 and abs(pr["rangeRatio"] - proj_bonus) < 1e-6, f"{class_id} mastery weapon {wid} proj bonus mismatch: {pr}"
+            assert abs(pr["elemMult"] - elem_bonus) < 1e-6, f"{class_id} mastery weapon {wid} elem combo mismatch: {pr}"
+        else:
+            assert pr["mastery"] is False and abs(pr["dmgRatio"] - 1.0) < 1e-6, f"{class_id} non-mastery weapon {wid} must not get +25%: {pr}"
+            assert abs(pr["spdRatio"] - 1.0) < 1e-6 and abs(pr["elemMult"] - 1.0) < 1e-6, f"{class_id} non-mastery weapon {wid} got stray bonus: {pr}"
+
+
 def run_browser_e2e(base_url: str) -> None:
     from playwright.sync_api import sync_playwright
 
@@ -168,6 +183,7 @@ def run_browser_e2e(base_url: str) -> None:
             viewport={"width": 960, "height": 540},
             has_touch=True,
         )
+        context.set_default_timeout(15000)  # CI wait timeout relaxed to 15s
         page = context.new_page()
 
         page.on(
@@ -335,7 +351,7 @@ def run_browser_e2e(base_url: str) -> None:
             card = page.locator(f'#stageGrid .stage-card[data-id="{stage_id}"]')
             card.scroll_into_view_if_needed()
             card.click()
-            page.wait_for_selector(f'#stageGrid .stage-card[data-id="{stage_id}"].sel', timeout=5000)
+            page.wait_for_selector(f'#stageGrid .stage-card[data-id="{stage_id}"].sel', timeout=15000)
             start_btn = page.locator("#btnStartStage")
             start_btn.scroll_into_view_if_needed()
             start_btn.click()
@@ -343,9 +359,9 @@ def run_browser_e2e(base_url: str) -> None:
             assert "階段 4/4" in page.locator("#actTxt").inner_text()
 
             # Boss warning appears immediately and finishes after ~1.6s (driven by rawDt; generous timeout for slow CI software rendering)
-            page.wait_for_selector("#bossWarning:not(.hidden)", timeout=10000)
+            page.wait_for_selector("#bossWarning:not(.hidden)", timeout=15000)
             page.wait_for_selector("#bossBarWrap:not(.hidden)", timeout=15000)
-            page.wait_for_selector("#bossWarning.hidden", state="attached", timeout=10000)
+            page.wait_for_selector("#bossWarning.hidden", state="attached", timeout=15000)
             boss_name = page.locator("#bossName").inner_text()
             assert expected_boss in boss_name, f"Expected boss '{expected_boss}' in '{boss_name}'"
             assert page.locator("#bossX").inner_text().strip() == "x3"
@@ -628,7 +644,7 @@ def run_browser_e2e(base_url: str) -> None:
             card = page.locator(f'#stageGrid .stage-card[data-id="{boss_stage_id}"]')
             card.scroll_into_view_if_needed()
             card.click()
-            page.wait_for_selector(f'#stageGrid .stage-card[data-id="{boss_stage_id}"].sel', timeout=5000)
+            page.wait_for_selector(f'#stageGrid .stage-card[data-id="{boss_stage_id}"].sel', timeout=15000)
             page.click("#btnStartStage")
             page.wait_for_selector("#bossBarWrap:not(.hidden)", timeout=15000)
 
@@ -669,7 +685,7 @@ def run_browser_e2e(base_url: str) -> None:
               window.__HB_TEST__.recordBountyProgress('affixBoss', 1, 'max', true);
             }"""
         )
-        page.wait_for_selector("#bountyBanner:not(.hidden)", timeout=8000)
+        page.wait_for_selector("#bountyBanner:not(.hidden)", timeout=15000)
         page.click("#btnCloseBounty")
         page.click("#btnOpenBounty")
         assert page.locator("#bountyGrid .bounty-card.unlocked").count() >= 2, "Expected >= 2 unlocked bounties"
@@ -755,6 +771,20 @@ def run_browser_e2e(base_url: str) -> None:
         norm_cls_bad = page.evaluate("() => window.__HB_TEST__.normalizeSave({ playerClass: 'INVALID_CLASS' })")
         assert norm_cls_bad["playerClass"] == "sniper", f"Expected invalid class fallback 'sniper', got {norm_cls_bad['playerClass']}"
 
+        # 10.6.0 Armory shows gold "★ 職業專精 +25%" tag on exactly the 4 mastery weapons of the active class
+        for cls_id, wids in (("vanguard", [2, 6, 8, 10]), ("berserker", [0, 3, 5, 9]), ("sniper", [1, 4, 7, 11])):
+            page.click(f'#classGrid .class-card[data-class="{cls_id}"]')
+            page.click("#btnOpenArmory")
+            page.wait_for_selector("#armoryOverlay:not(.hidden)")
+            tags = page.locator("#weaponUpgGrid .mastery-tag")
+            assert tags.count() == 4, f"{cls_id}: expected 4 mastery tags, got {tags.count()}"
+            assert "★ 職業專精 +25%" in tags.first.inner_text()
+            for wid in wids:
+                assert page.locator(f'#weaponUpgGrid [data-wcard="{wid}"] .mastery-tag').count() == 1, f"{cls_id}: weapon {wid} missing mastery tag"
+            page.click("#btnCloseArmory")
+            page.wait_for_selector("#armoryOverlay.hidden", state="attached")
+        print("  ✓ Armory mastery tags follow active class (4 gold tags per class).")
+
         # 10.6a Ghost Sniper (sniper): select, persist, enter combat, verify HUD & 2s hologram decoy + extended dash
         page.click('#classGrid .class-card[data-class="sniper"]')
         page.goto(base_url, wait_until="networkidle")
@@ -765,8 +795,16 @@ def run_browser_e2e(base_url: str) -> None:
         assert "幽靈狙擊者" in page.locator("#hudClassTag").inner_text()
         assert page.locator("#hudShieldRow.hidden").count() == 1, "Sniper should not show personal shield bar"
         sniper_res = page.evaluate("() => window.__HB_TEST__.simulateClassTest('sniper')")
-        assert sniper_res and sniper_res["hasDecoyImmediate"] is True and sniper_res["decoyLifeImmediate"] == 2.0, f"Sniper decoy failed: {sniper_res}"
+        assert sniper_res and sniper_res["hasDecoyImmediate"] is True and sniper_res["decoyLifeImmediate"] == 3.0, f"Sniper 3s decoy failed: {sniper_res}"
         assert sniper_res["dashDist"] > 150, f"Sniper extended dash too short: {sniper_res}"
+
+        mastery_sniper = [page.evaluate(f"() => window.__HB_TEST__.masteryProbe({i})") for i in range(12)]
+        assert_mastery("sniper", mastery_sniper, [4, 7, 1, 11], proj_bonus=1.20)
+        hunt = page.evaluate("() => window.__HB_TEST__.huntMarkProbe()")
+        assert hunt and hunt["pickedHighest"] is True and hunt["aHit"] is True and hunt["aCrit"] is True and hunt["pierced"] is True and hunt["interval"] == 4.0, f"Hunter's Mark (highest-HP lock / forced crit / pierce) failed: {hunt}"
+        blind = page.evaluate("() => window.__HB_TEST__.blindProbe()")
+        assert blind and blind["lifeStart"] == 3.0 and blind["blinded"] is True and blind["decoyGone"] is True, f"Decoy 3s self-detonation blind failed: {blind}"
+        print("  ✓ Sniper: mastery +25% / +20% proj, Hunter's Mark crit+pierce, 3s decoy blind verified.")
 
         # 10.6b Inferno Berserker (berserker): select, persist across reload, enter combat, verify blade wave + bullet slice + flame ram
         page.goto(base_url, wait_until="networkidle")
@@ -782,6 +820,13 @@ def run_browser_e2e(base_url: str) -> None:
         berk_res = page.evaluate("() => window.__HB_TEST__.simulateClassTest('berserker')")
         assert berk_res and berk_res["wavesSpawned"] >= 1 and berk_res["eBulletsAfterSlash"] == 0 and berk_res["rammedEnemy"] is True, f"Berserker mechanics failed: {berk_res}"
 
+        mastery_berk = [page.evaluate(f"() => window.__HB_TEST__.masteryProbe({i})") for i in range(12)]
+        assert_mastery("berserker", mastery_berk, [0, 3, 5, 9])
+        stack = page.evaluate("() => window.__HB_TEST__.berserkerStackProbe()")
+        assert stack and abs(stack["steps"][0] - 0.08) < 1e-6 and abs(stack["maxBonus"] - 0.40) < 1e-6 and stack["stacks"] == 5, f"Berserker +40% kill stacks failed: {stack}"
+        assert berk_res["shieldGained"] > 0 and berk_res["meteorFired"] is True, f"Berserker blade->shield / flame meteor failed: {berk_res}"
+        print("  ✓ Berserker: mastery +25%, 160° bullet-slice -> shield, kill stacks +40%, flame meteor verified.")
+
         # 10.6c Aegis Vanguard (vanguard): select, persist across reload, enter combat, verify HUD shield bar + absorb + 6s regen + 5.4s drone overload
         page.goto(base_url, wait_until="networkidle")
         page.wait_for_selector("#hubOverlay:not(.hidden)")
@@ -791,13 +836,20 @@ def run_browser_e2e(base_url: str) -> None:
         assert page.evaluate("() => window.__HB_TEST__.getSave().playerClass") == "vanguard"
         page.click("#btnStartStage")
         page.wait_for_selector("#hud:not(.hidden)")
-        assert "聖盾先鋒" in page.locator("#hudClassTag").inner_text()
+        assert "聖盾戰術官" in page.locator("#hudClassTag").inner_text()
         page.wait_for_selector("#hudShieldRow:not(.hidden)")
         van_res = page.evaluate("() => window.__HB_TEST__.simulateClassTest('vanguard')")
         assert van_res and van_res["maxSh"] > 0 and van_res["shAfterHit"] < van_res["shBefore"] and van_res["hpAfterHit"] == van_res["hpBefore"], f"Vanguard shield absorb failed: {van_res}"
         assert van_res["delayAfterHit"] == 6.0 and van_res["shAfterRegen"] > van_res["shAfterHit"], f"Vanguard 6s shield regen failed: {van_res}"
-        assert van_res["ovDur"] == 5.4, f"Vanguard +35% drone overload duration failed: {van_res}"
+        assert van_res["ovDur"] == 6.0, f"Vanguard +50% drone overload duration failed: {van_res}"
         assert van_res["maxHp"] > berk_res["maxHp"] > sniper_res["maxHp"], f"Expected HP ordering Vanguard > Berserker > Sniper: {van_res['maxHp']}, {berk_res['maxHp']}, {sniper_res['maxHp']}"
+        mastery_van = [page.evaluate(f"() => window.__HB_TEST__.masteryProbe({i})") for i in range(12)]
+        assert_mastery("vanguard", mastery_van, [6, 2, 8, 10], elem_bonus=1.40)
+        orb = page.evaluate("() => window.__HB_TEST__.orbitalProbe()")
+        assert orb and orb["queued"] >= 1 and orb["enemyDamaged"] is True, f"Orbital laser bombardment on weapon swap failed: {orb}"
+        assert van_res["droneCount"] == 2 and van_res["ov2"] == 6.0, f"Tactician must deploy 2 drones sharing +50% overload: {van_res}"
+        assert van_res["reflected"] >= 1, f"Hex shield reflect failed: {van_res}"
+        print("  ✓ Tactician: mastery +25%, +40% elemental combo, dual drones (+50% overload), hex reflect, orbital laser verified.")
         print("  ✓ Three Playable Mech Classes (Sniper / Berserker / Vanguard) switching, combat mechanics, HUD shield & save persistence verified.")
 
         # 11. Verify Mobile Small-Screen (390x664) UI vertical scrolling & Audio unlock/visibility resume
@@ -807,6 +859,7 @@ def run_browser_e2e(base_url: str) -> None:
             has_touch=True,
             is_mobile=True,
         )
+        mobile_ctx.set_default_timeout(15000)
         m_page = mobile_ctx.new_page()
         m_page.on("console", lambda msg: console_errors.append(f"[mobile console.{msg.type}] {msg.text}") if msg.type == "error" else None)
         m_page.on("pageerror", lambda err: page_errors.append(f"[mobile pageerror] {err}"))
