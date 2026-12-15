@@ -145,7 +145,8 @@ const startGame = (mode, idx = 0) => {
     updateActLabel();
     spawnPortalPack(10);
     AudioSys.setTempoBoost(1.0);
-    AudioSys.setTrack(mode === 'endless' ? 3 : 1);
+    const battleTracks = [1, 3, 4, 5, 1, 4, 3, 5];
+    AudioSys.setTrack(mode === 'endless' ? 3 : (battleTracks[stageObj.id] ?? 1));
   }
 };
 
@@ -644,7 +645,7 @@ const explodeAt = (x, y, r, dmg, wId, src, shieldMult = 1.2, elem = null) => {
 const detonateBarrel = (idx) => {
   const b = barrels[idx]; if (!b) return;
   barrels.splice(idx, 1);
-  AudioSys.sfx('boom'); addStyle(16);
+  AudioSys.sfx('barrel'); addStyle(16);
   Vfx.addShockwave(b.x, b.y, 200, '#ff6a00', { lineWidth: 7, life: 0.38 });
   Vfx.addDebris(b.x, b.y, '#ef5350', 8, 1.2);
   Vfx.addExplosionGlow(b.x, b.y, '#ff5722', 200, 0.35);
