@@ -2174,8 +2174,9 @@ const update = (rawDt) => {
       if (b.lifesteal) {
         const liveBoss = enemies.find(en => en.type === 'boss' && !en.dying);
         if (liveBoss) {
+          const phaseCap = liveBoss.phase === 3 ? liveBoss.maxHp : liveBoss.phase === 2 ? Math.round(liveBoss.maxHp * 0.667) : Math.round(liveBoss.maxHp * 0.333);
           const heal = Math.round(liveBoss.maxHp * 0.012);
-          liveBoss.hp = Math.min(liveBoss.maxHp, liveBoss.hp + heal);
+          liveBoss.hp = Math.min(phaseCap, liveBoss.hp + heal);
           Vfx.addBeam(player.x, player.y - 10, liveBoss.x, liveBoss.y - 10, '#f43f5e', 8, 0.28);
           Vfx.addText(liveBoss.x, liveBoss.y - 44, `+${heal} 🩸吸血回復!`, '#fb7185', 14);
         }
@@ -3177,6 +3178,10 @@ window.__HB_TEST__ = {
   simulateClassTest: (classId) => {
     if (!player || player.classId !== classId) return null;
     if (classId === 'sniper') {
+      enemies = []; eBullets = [];
+      player.x = WORLD_W / 2; player.y = WORLD_H - 180;
+      player.vx = 0; player.vy = 0;
+      player.ang = 0;
       player.dashCd = 0;
       const startX = player.x, startY = player.y;
       doDash();
@@ -3187,7 +3192,10 @@ window.__HB_TEST__ = {
       return { classId, hasDecoyImmediate, decoyLifeImmediate, dashDist, maxHp: player.maxHp };
     }
     if (classId === 'berserker') {
+      enemies = [];
       slashWaves = [];
+      player.x = WORLD_W / 2; player.y = WORLD_H - 180;
+      player.vx = 0; player.vy = 0;
       player.bladeCd = 0;
       player.fireCd = 0;
       player.ang = 0;
@@ -3363,8 +3371,9 @@ window.__HB_TEST__ = {
     };
   },
   triggerBossKillUnderDot: () => {
+    if (state !== 'play') return { ok: false, reason: 'not_in_play', state };
     const boss = enemies.find(e => e.type === 'boss');
-    if (!boss) return { ok: false, reason: 'no_boss' };
+    if (!boss) return { ok: false, reason: 'no_boss', state };
     boss.phase = 1;
     boss.phaseInvulnTimer = 0;
     boss.shield = 0;

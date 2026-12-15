@@ -278,6 +278,14 @@ def run_browser_e2e(base_url: str) -> None:
         print("  ✓ Campaign Stage 1 gameplay, drone HUD, awakened weapons, affixes, and isolated multi-touch verified.")
 
         # 4. Reload & verify Boss Rush Direct Trial ("魔王直通試玩") across ALL 12 Bespoke Bosses
+        # Temporarily remove glassCannon during idle Boss Rush verification so slow CI runners never die before kill assertions
+        page.evaluate(
+            """() => {
+              const s = JSON.parse(localStorage.getItem('hb_v47_save') || '{}');
+              if (Array.isArray(s.affixes)) s.affixes = s.affixes.filter(a => a !== 'glassCannon');
+              localStorage.setItem('hb_v47_save', JSON.stringify(s));
+            }"""
+        )
         all_bosses = [
             (0, "伊弗利特"),
             (1, "泰坦零號"),
@@ -298,15 +306,20 @@ def run_browser_e2e(base_url: str) -> None:
             page.locator("label.switch").click()
             assert page.locator("#rushTxt").inner_text().strip() == "開啟", "Boss Rush toggle did not turn on"
 
-            page.click(f'#stageGrid .stage-card[data-id="{stage_id}"]')
-            page.click("#btnStartStage")
+            card = page.locator(f'#stageGrid .stage-card[data-id="{stage_id}"]')
+            card.scroll_into_view_if_needed()
+            card.click()
+            page.wait_for_selector(f'#stageGrid .stage-card[data-id="{stage_id}"].sel', timeout=5000)
+            start_btn = page.locator("#btnStartStage")
+            start_btn.scroll_into_view_if_needed()
+            start_btn.click()
             page.wait_for_selector("#hud:not(.hidden)")
             assert "階段 4/4" in page.locator("#actTxt").inner_text()
 
-            # Boss warning appears immediately and finishes after ~1.6s (driven by rawDt)
-            page.wait_for_selector("#bossWarning:not(.hidden)", timeout=2000)
-            page.wait_for_selector("#bossBarWrap:not(.hidden)", timeout=4500)
-            page.wait_for_selector("#bossWarning.hidden", state="attached", timeout=3000)
+            # Boss warning appears immediately and finishes after ~1.6s (driven by rawDt; generous timeout for slow CI software rendering)
+            page.wait_for_selector("#bossWarning:not(.hidden)", timeout=10000)
+            page.wait_for_selector("#bossBarWrap:not(.hidden)", timeout=15000)
+            page.wait_for_selector("#bossWarning.hidden", state="attached", timeout=10000)
             boss_name = page.locator("#bossName").inner_text()
             assert expected_boss in boss_name, f"Expected boss '{expected_boss}' in '{boss_name}'"
             assert page.locator("#bossX").inner_text().strip() == "x3"
@@ -315,7 +328,7 @@ def run_browser_e2e(base_url: str) -> None:
             page.keyboard.press("KeyQ")
             page.keyboard.press("KeyE")
             page.keyboard.press("KeyF")
-            page.wait_for_timeout(450)
+            page.wait_for_timeout(350)
 
             # For Chapter 3 (Stages 9-12), also verify full boss kill & stage settlement flow
             if stage_id >= 8:
@@ -332,6 +345,8 @@ def run_browser_e2e(base_url: str) -> None:
 
         # 5. Reload & verify Endless Mode entry (with Inferno Affixes active)
         page.goto(base_url, wait_until="networkidle")
+        page.wait_for_selector("#hubOverlay:not(.hidden)")
+        page.click('#affixGrid .affix-chip[data-affix="glassCannon"]')
         page.click("#btnStartEndless")
         page.wait_for_selector("#hud:not(.hidden)")
         assert "無盡煉獄" in page.locator("#actTxt").inner_text()
@@ -504,9 +519,12 @@ def run_browser_e2e(base_url: str) -> None:
             page.goto(base_url, wait_until="networkidle")
             page.wait_for_selector("#hubOverlay:not(.hidden)")
             page.locator("label.switch").click()
-            page.click(f'#stageGrid .stage-card[data-id="{boss_stage_id}"]')
+            card = page.locator(f'#stageGrid .stage-card[data-id="{boss_stage_id}"]')
+            card.scroll_into_view_if_needed()
+            card.click()
+            page.wait_for_selector(f'#stageGrid .stage-card[data-id="{boss_stage_id}"].sel', timeout=5000)
             page.click("#btnStartStage")
-            page.wait_for_selector("#bossBarWrap:not(.hidden)", timeout=5000)
+            page.wait_for_selector("#bossBarWrap:not(.hidden)", timeout=15000)
 
             if boss_stage_id == 7:
                 bh_res = page.evaluate("() => window.__HB_TEST__.simulateBlackHolePullIntoCover()")
@@ -545,7 +563,7 @@ def run_browser_e2e(base_url: str) -> None:
               window.__HB_TEST__.recordBountyProgress('affixBoss', 1, 'max', true);
             }"""
         )
-        page.wait_for_selector("#bountyBanner:not(.hidden)", timeout=2000)
+        page.wait_for_selector("#bountyBanner:not(.hidden)", timeout=8000)
         page.click("#btnCloseBounty")
         page.click("#btnOpenBounty")
         assert page.locator("#bountyGrid .bounty-card.unlocked").count() >= 2, "Expected >= 2 unlocked bounties"

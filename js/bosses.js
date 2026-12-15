@@ -386,8 +386,9 @@ export const updateBossAI = (e, rawDt, simDt, dx, dy, d, spd, runTime, hooks) =>
         if (player.invuln <= 0) {
           hooks.hitPlayer(12);
           Vfx.addBurst(player.x, player.y, '#f43f5e', 8, 160);
+          const phaseCap = e.phase === 3 ? e.maxHp : e.phase === 2 ? Math.round(e.maxHp * 0.667) : Math.round(e.maxHp * 0.333);
           const heal = Math.round(e.maxHp * 0.008);
-          e.hp = Math.min(e.maxHp, e.hp + heal);
+          e.hp = Math.min(phaseCap, e.hp + heal);
           Vfx.addText(e.x, e.y - 44, `+${heal} 🩸血月汲取`, '#fb7185', 13);
         }
       }
