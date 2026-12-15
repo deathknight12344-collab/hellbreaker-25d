@@ -90,6 +90,114 @@ export const ENEMY_CONFIGS = {
   golden:    { r: 20, hp: 260, spd: 215, col: '#ffd600' }
 };
 
+export const WEAPON_MAX_LV = 5;
+
+// 8 Main Weapons A / B Awakening Branches (unlocked at weapon Lv.5)
+export const WEAPON_AWAKENINGS = {
+  0: {
+    A: { id: 'dragonsBreath', name: '龍息燃燒海', desc: '彈丸增至 8 發大扇形散射，命中留存高溫燃燒火海持續灼燒敵人！' },
+    B: { id: 'heavySlug',     name: '重裝破盾獨頭彈', desc: '凝聚為單發穿甲獨頭彈，3.6x 傷害、貫穿 2 敵且無視舉盾格擋並 2.4x 破盾！' }
+  },
+  1: {
+    A: { id: 'burstVolley',   name: '過載三連點射', desc: '每次開火齊射 3 發高頻扇形脈衝彈，傾瀉極限火力壓制怪潮！' },
+    B: { id: 'homingNeedles', name: '追蹤電磁針', desc: '轉化為自動鎖敵的追蹤電磁針，單發傷害 +45%、射速 +15% 並強化破盾！' }
+  },
+  2: {
+    A: { id: 'frostShatter',  name: '寒冰碎片風暴', desc: '命中時爆裂出 3 枚四散冰晶碎片造成二次穿刺傷害，極速大範圍凍結！' },
+    B: { id: 'cryoLance',     name: '絕對零度穿刺柱', desc: '超長距高壓極凍貫穿光束，穿透 6 敵、傷害 2.2x 且凍結減速 4.5 秒！' }
+  },
+  3: {
+    A: { id: 'acidDeluge',    name: '劇毒沼澤擴散', desc: '酸液毒池半徑 +65%、持續時間延至 5.5 秒且毒傷 +40%，封鎖全場！' },
+    B: { id: 'corrosiveNova', name: '高壓腐蝕爆彈', desc: '改為直接引爆高壓腐蝕衝擊波（半徑 118），傷害 +75% 並大幅腐蝕護盾！' }
+  },
+  4: {
+    A: { id: 'twinRail',      name: '雙軌齊射', desc: '並行發射兩道高能磁軌貫穿光束，覆蓋超寬戰線並造成雙重貫穿打擊！' },
+    B: { id: 'railSniper',    name: '超電磁狙殺', desc: '傷害 +85%、暴擊率額外 +35%，命中目標時觸發高壓電磁範圍震爆！' }
+  },
+  5: {
+    A: { id: 'clusterRocket', name: '集束子母彈', desc: '主火箭引爆後分裂出 4 枚火焰子彈向四周爆射，清場極致爽快！' },
+    B: { id: 'thermobaric',   name: '溫壓核爆彈', desc: '爆炸半徑擴大至 175、傷害 +55%，並於爆心留下持續燃燒焦土火海！' }
+  },
+  6: {
+    A: { id: 'chainArc',      name: '連鎖電弧', desc: '電漿命中後自動向周圍最多 3 名敵人跳躍高壓連鎖閃電並附加電擊！' },
+    B: { id: 'megaOrb',       name: '超大爆裂球', desc: '發射巨型高能電漿球（半徑 16），爆炸範圍擴大至 155 且傷害 2.1x！' }
+  },
+  7: {
+    A: { id: 'gravityWell',   name: '重力黑洞井', desc: '奇點球飛行中強力牽引 240px 內怪群至中心並高頻虛空絞殺！' },
+    B: { id: 'binaryCollapse',name: '雙星坍縮彈', desc: '齊發兩顆高速坍縮奇點（速度 +75%、射速 +22%），終點引發虛空坍縮爆破！' }
+  }
+};
+
+// 3 Tactical Drones (3-choose-1 active deployment, unlock & upgrade with Soul Coins)
+export const DRONE_DEFS = [
+  {
+    id: 'vulcan',
+    ico: '🔫',
+    name: '火神自動機槍僚機',
+    col: '#ff9100',
+    unlockCost: 180,
+    upgBase: 120,
+    maxLv: 5,
+    desc: '環繞獵手自動鎖定最近敵人傾瀉火神機槍彈幕，升級提升射速與火力（Lv.4 起雙聯射擊）！'
+  },
+  {
+    id: 'medic',
+    ico: '💚',
+    name: '醫療奈米無人機',
+    col: '#4ade80',
+    unlockCost: 180,
+    upgBase: 120,
+    maxLv: 5,
+    desc: '每 15 秒（滿級 10.2 秒）於身邊空投一顆奈米補血球，升級縮短間隔並提高回復量！'
+  },
+  {
+    id: 'aegis',
+    ico: '🛡️',
+    name: '電磁護盾無人機',
+    col: '#00e5ff',
+    unlockCost: 220,
+    upgBase: 135,
+    maxLv: 5,
+    desc: '每 18 秒（滿級 12 秒）充能一次電磁護盾，受擊自動抵擋傷害、釋放震波並觸發短暫無敵！'
+  }
+];
+
+// Toggleable Inferno Affixes for Campaign & Endless Mode
+export const INFERNO_AFFIXES = [
+  {
+    id: 'doubleHorde',
+    ico: '👹',
+    name: '雙倍怪潮',
+    tag: '魂幣 +60%',
+    coinBonus: 0.60,
+    desc: '怪潮密度翻倍且刷新加速，魂幣掉落與通關獎金 +60%！'
+  },
+  {
+    id: 'turbo',
+    ico: '⚡',
+    name: '全場極速 +30%',
+    tag: '魂幣 +35%',
+    coinBonus: 0.35,
+    desc: '全場敵我移速與敵方彈速全面 +30%，極限高速交火，魂幣 +35%！'
+  },
+  {
+    id: 'glassCannon',
+    ico: '💀',
+    name: '玻璃大砲',
+    tag: '魂幣 +50%',
+    coinBonus: 0.50,
+    desc: '玩家造成傷害 2.0x，承受傷害亦為 2.0x，高風險極致秒殺，魂幣 +50%！'
+  },
+  {
+    id: 'ironBoss',
+    ico: '🛡️',
+    name: '鐵壁霸體',
+    tag: '魂幣 +40%',
+    coinBonus: 0.40,
+    desc: '敵人生命 +45%、魔王護盾 +50%，硬核攻堅挑戰，魂幣 +40%！'
+  }
+];
+
 export const createDefaultSave = () => ({
   coins: 200,
   cleared: {},
@@ -97,5 +205,12 @@ export const createDefaultSave = () => ({
   upg: { tier: 0, dmg: 0, spd: 0, cdr: 0, crit: 0 },
   allUnlock: false,
   endlessBestTime: 0,
-  endlessBestKills: 0
+  endlessBestKills: 0,
+  drones: {
+    equipped: null,
+    levels: { vulcan: 0, medic: 0, aegis: 0 }
+  },
+  weaponUpg: {},
+  weaponBranch: {},
+  affixes: []
 });

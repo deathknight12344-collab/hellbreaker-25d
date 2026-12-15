@@ -20,6 +20,8 @@
       <div class="bar-row"><span style="color:#ff5c5c;width:24px">生命</span><div class="bar-track"><div id="hpFill" class="bar-fill bar-hp"></div></div><span id="hpTxt" style="width:36px;text-align:right">120</span></div>
       <div class="bar-row"><span style="color:#ffd000;width:24px">超載</span><div class="bar-track"><div id="ovFill" class="bar-fill bar-ov" style="width:0%"></div></div><span id="ovTxt" style="width:36px;text-align:right">待命</span></div>
       <div id="qdBuff" class="hidden">⚡ 快拔 +35% 增傷中</div>
+      <div id="frenzyBuff" class="hidden">🔥 狂暴無限火力</div>
+      <div id="droneHud" class="hidden">🤖 無人機待命</div>
     </div>
     <div class="hud-mid">
       <div id="actTxt" class="act-txt">階段 1/4 前哨壓境</div>
@@ -72,6 +74,7 @@
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
         <span class="badge gold">🪙 魂幣：<b id="hubCoins">0</b></span>
         <span class="badge cyan">🛡️ 裝甲：<b id="hubTier">MK-1</b></span>
+        <span class="badge purple">🤖 僚機：<b id="hubDrone">未裝備</b></span>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <button id="btnDiffNorm" class="btn sec active">普通</button>
@@ -89,6 +92,15 @@
         <div id="endlessRecTxt" class="endless-rec">最佳存活時間：00:00 ｜ 最高擊殺數：0</div>
       </div>
       <button id="btnStartEndless" class="btn endless" style="padding:10px 18px;font-size:14px">🔥 挑戰無盡煉獄</button>
+    </div>
+
+    <!-- Toggleable Inferno Affixes (Applies to Campaign & Endless) -->
+    <div id="affixBox" class="affix-box">
+      <div class="affix-head">
+        <span>🔥 煉獄詞綴（戰役與無盡模式皆生效，自由勾選疊加魂幣！）</span>
+        <span id="affixSummary" class="affix-sum">未啟用詞綴</span>
+      </div>
+      <div id="affixGrid" class="affix-grid"></div>
     </div>
 
     <!-- Boss Rush Direct Trial Toggle -->
@@ -124,7 +136,12 @@
         <button id="btnCloseArmory" class="btn sec">返回</button>
       </div>
     </div>
+    <div class="arm-sec-title">🛡️ 動力裝甲與核心模組</div>
     <div id="armoryGrid" class="armory-grid"></div>
+    <div class="arm-sec-title">🤖 戰術無人機（3 選 1 出戰）</div>
+    <div id="droneGrid" class="drone-grid"></div>
+    <div class="arm-sec-title">🔫 主武器強化與覺醒改造（滿級 Lv.5 開放 A / B 雙分支自由切換）</div>
+    <div id="weaponUpgGrid" class="wupg-grid"></div>
   </div>
 </div>
 
