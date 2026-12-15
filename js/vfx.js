@@ -1,4 +1,4 @@
-/* ==================== VFX, PARTICLES, SCREEN SHAKE & FLOOR TEXTURE CACHE ==================== */
+/* ==================== VFX, DYNAMIC LIGHTING, PHYSICS DEBRIS, AMBIENT PARTICLES & FLOOR CACHE ==================== */
 
 export const safeArc = (ctx, x, y, r, s = 0, e = Math.PI * 2) => {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return;
@@ -79,13 +79,110 @@ export const buildFloorCache = (ctx, st) => {
   return pattern;
 };
 
+/* ==================== OFFSCREEN RADIAL GLOW & VIGNETTE CACHES (60 FPS MOBILE) ==================== */
+const glowSpriteCache = {};
+const vignetteCache = {};
+
+const THEME_AMBIENCE = {
+  lava:    { edge: 'rgba(54,10,4,0.72)',  mid: 'rgba(130,30,6,0.14)',  wash: 'rgba(255,77,26,0.045)',  glow: '#ff4d1a' },
+  reactor: { edge: 'rgba(4,16,38,0.74)',  mid: 'rgba(0,78,125,0.14)',  wash: 'rgba(0,229,255,0.04)',   glow: '#00e5ff' },
+  cryo:    { edge: 'rgba(6,24,44,0.70)',  mid: 'rgba(42,130,175,0.14)',wash: 'rgba(124,232,255,0.045)',glow: '#7ce8ff' },
+  toxic:   { edge: 'rgba(8,28,8,0.74)',   mid: 'rgba(44,108,12,0.14)', wash: 'rgba(118,255,3,0.04)',   glow: '#76ff03' },
+  emp:     { edge: 'rgba(22,8,44,0.74)',  mid: 'rgba(92,30,145,0.15)', wash: 'rgba(192,132,252,0.045)',glow: '#c084fc' },
+  flesh:   { edge: 'rgba(46,4,12,0.76)',  mid: 'rgba(130,12,28,0.15)', wash: 'rgba(255,23,68,0.05)',   glow: '#ff1744' },
+  orbital: { edge: 'rgba(10,14,24,0.74)', mid: 'rgba(58,28,14,0.12)',  wash: 'rgba(255,40,40,0.035)',  glow: '#facc15' },
+  throne:  { edge: 'rgba(34,4,14,0.78)',  mid: 'rgba(115,18,28,0.16)', wash: 'rgba(255,42,0,0.05)',    glow: '#ffd000' }
+};
+
+const hexToRgb = (col) => {
+  if (typeof col !== 'string') return [255, 255, 255];
+  if (col[0] === '#') {
+    const h = col.length === 4
+      ? col[1] + col[1] + col[2] + col[2] + col[3] + col[3]
+      : col.slice(1, 7);
+    const num = parseInt(h, 16);
+    if (Number.isFinite(num)) return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+  }
+  return [255, 220, 140];
+};
+
+const getGlowSprite = (col) => {
+  const key = col || '#ffffff';
+  if (glowSpriteCache[key]) return glowSpriteCache[key];
+
+  const [r, g, b] = hexToRgb(key);
+  const oc = document.createElement('canvas');
+  oc.width = 64;
+  oc.height = 64;
+  const c = oc.getContext('2d');
+  const grad = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, `rgba(255,255,255,0.85)`);
+  grad.addColorStop(0.24, `rgba(${r},${g},${b},0.65)`);
+  grad.addColorStop(0.62, `rgba(${r},${g},${b},0.22)`);
+  grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+  c.fillStyle = grad;
+  c.fillRect(0, 0, 64, 64);
+
+  glowSpriteCache[key] = oc;
+  return oc;
+};
+
+const getVignetteCanvas = (theme) => {
+  const key = THEME_AMBIENCE[theme] ? theme : 'lava';
+  if (vignetteCache[key]) return vignetteCache[key];
+
+  const meta = THEME_AMBIENCE[key];
+  const oc = document.createElement('canvas');
+  oc.width = 256;
+  oc.height = 256;
+  const c = oc.getContext('2d');
+  const grad = c.createRadialGradient(128, 128, 56, 128, 128, 178);
+  grad.addColorStop(0, 'rgba(0,0,0,0)');
+  grad.addColorStop(0.58, meta.mid);
+  grad.addColorStop(1, meta.edge);
+  c.fillStyle = grad;
+  c.fillRect(0, 0, 256, 256);
+
+  vignetteCache[key] = oc;
+  return oc;
+};
+
+const drawGlowSprite = (ctx, x, y, r, col, alpha = 0.6) => {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || r <= 1 || alpha <= 0.01) return;
+  const spr = getGlowSprite(col);
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.drawImage(spr, x - r, y - r, r * 2, r * 2);
+};
+
 export const Vfx = (() => {
+  // Strict object pool caps (GAME_RULES.md Rule 4)
+  const MAX_PARTICLES = 120;
+  const MAX_TEXTS = 24;
+  const MAX_DECALS = 36;
+  const MAX_SHOCKWAVES = 16;
+  const MAX_SHELLS = 32;
+  const MAX_DEBRIS = 40;
+  const MAX_FLASH_GLOWS = 24;
+  const AMBIENT_COUNT = 30;
+
   let particles = [];
   let texts = [];
   let decals = [];
   let beams = [];
   let portals = [];
+  let shockwaves = [];
+  let shells = [];
+  let debris = [];
+  let flashGlows = [];
+  let ambient = [];
+  let ambientTheme = '';
+
+  // RawDt-driven screen-space effects (never stall or freeze)
   let shake = 0;
+  let chromaTimer = 0;
+  let chromaMax = 0.12;
+  let chromaIntensity = 1.0;
+  let screenFlash = null; // { col, timer, maxDur, alpha }
 
   const reset = () => {
     particles = [];
@@ -93,7 +190,17 @@ export const Vfx = (() => {
     decals = [];
     beams = [];
     portals = [];
+    shockwaves = [];
+    shells = [];
+    debris = [];
+    flashGlows = [];
+    ambient = [];
+    ambientTheme = '';
     shake = 0;
+    chromaTimer = 0;
+    chromaMax = 0.12;
+    chromaIntensity = 1.0;
+    screenFlash = null;
   };
 
   const addShake = (amount) => {
@@ -114,41 +221,237 @@ export const Vfx = (() => {
     y: shake > 0.1 ? (Math.random() - 0.5) * shake : 0
   });
 
+  const triggerChromatic = (duration = 0.12, intensity = 1.0) => {
+    chromaTimer = Math.max(chromaTimer, duration);
+    chromaMax = Math.max(0.06, duration);
+    chromaIntensity = Math.max(chromaIntensity, intensity);
+  };
+
+  const triggerScreenFlash = (col = '#ffffff', duration = 0.16, alpha = 0.45) => {
+    const dur = Math.max(0.05, duration);
+    if (!screenFlash || alpha >= screenFlash.alpha * (screenFlash.timer / Math.max(0.01, screenFlash.maxDur))) {
+      screenFlash = { col, timer: dur, maxDur: dur, alpha };
+    } else {
+      screenFlash.timer = Math.max(screenFlash.timer, dur * 0.6);
+    }
+  };
+
   const addText = (x, y, txt, col = '#fff', sz = 14) => {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    if (texts.length >= 24) texts.shift();
+    if (texts.length >= MAX_TEXTS) texts.shift();
     texts.push({ x, y, txt, col, sz, vy: -48, life: 0.78 });
   };
 
-  const addDecal = (x, y, col, r) => {
-    decals.push({ x, y, col, r: Math.max(2, r) });
-    if (decals.length > 36) decals.shift();
+  const addDecal = (x, y, col, r, kind = 'blood') => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const rad = Math.max(3, r);
+    const blobs = [];
+    const blobCnt = kind === 'scorch' ? 2 : 3;
+    for (let i = 0; i < blobCnt; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const dist = rad * (0.45 + Math.random() * 0.65);
+      blobs.push({
+        ox: Math.cos(a) * dist,
+        oy: Math.sin(a) * dist * 0.68,
+        rx: rad * (0.24 + Math.random() * 0.28),
+        ry: rad * (0.16 + Math.random() * 0.20)
+      });
+    }
+    decals.push({ x, y, col, r: rad, kind, blobs });
+    if (decals.length > MAX_DECALS) decals.shift();
   };
 
   const addBurst = (x, y, col, n = 8, spd = 200) => {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const cnt = Math.min(n, 28);
     for (let i = 0; i < cnt; i++) {
-      if (particles.length >= 120) break;
+      if (particles.length >= MAX_PARTICLES) break;
       const a = Math.random() * Math.PI * 2;
       const s = 35 + Math.random() * spd;
+      const life = 0.18 + Math.random() * 0.24;
       particles.push({
         x, y,
         vx: Math.cos(a) * s,
         vy: Math.sin(a) * s,
         col,
         r: 2 + Math.random() * 3.0,
-        life: 0.18 + Math.random() * 0.22
+        life,
+        maxLife: life
       });
     }
   };
 
+  const addShell = (x, y, gunAng, col = '#facc15', count = 1) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const n = Math.min(3, Math.max(1, count));
+    for (let i = 0; i < n; i++) {
+      if (shells.length >= MAX_SHELLS) shells.shift();
+      // Eject roughly perpendicular to barrel right side
+      const ejectAng = gunAng + Math.PI * 0.55 + (Math.random() - 0.5) * 0.55;
+      const spd = 75 + Math.random() * 75;
+      shells.push({
+        x: x + Math.cos(gunAng) * 8,
+        y: y + Math.sin(gunAng) * 8,
+        vx: Math.cos(ejectAng) * spd,
+        vy: Math.sin(ejectAng) * spd,
+        z: 11 + Math.random() * 4,
+        vz: 95 + Math.random() * 75,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() > 0.5 ? 1 : -1) * (10 + Math.random() * 14),
+        col,
+        life: 0.72 + Math.random() * 0.28,
+        maxLife: 1.0
+      });
+    }
+  };
+
+  const addDebris = (x, y, col = '#94a3b8', count = 6, scale = 1.0) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const n = Math.min(16, Math.max(1, count));
+    for (let i = 0; i < n; i++) {
+      if (debris.length >= MAX_DEBRIS) debris.shift();
+      const a = Math.random() * Math.PI * 2;
+      const spd = (80 + Math.random() * 190) * scale;
+      const isArmor = i % 3 !== 0;
+      const w = (3.5 + Math.random() * 4.5) * Math.min(1.5, scale);
+      const h = (2.2 + Math.random() * 3.0) * Math.min(1.5, scale);
+      const life = 0.65 + Math.random() * 0.45;
+      debris.push({
+        x, y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        z: 10 + Math.random() * 12,
+        vz: (125 + Math.random() * 135) * Math.min(1.4, scale),
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 22,
+        w, h,
+        col: isArmor ? col : '#334155',
+        edge: isArmor ? '#ffffff' : col,
+        life,
+        maxLife: life
+      });
+    }
+  };
+
+  const addShockwave = (x, y, maxR, col = '#ffffff', opts = {}) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (shockwaves.length >= MAX_SHOCKWAVES) shockwaves.shift();
+    const life = opts.life || 0.34;
+    shockwaves.push({
+      x, y,
+      startR: opts.startR || 12,
+      maxR: Math.max(24, maxR),
+      col,
+      lineWidth: opts.lineWidth || 5,
+      life,
+      maxLife: life,
+      useRawDt: !!opts.useRawDt,
+      innerRing: opts.innerRing !== false
+    });
+  };
+
+  const addExplosionGlow = (x, y, col = '#ff8a00', r = 135, life = 0.28, useRawDt = false) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (flashGlows.length >= MAX_FLASH_GLOWS) flashGlows.shift();
+    flashGlows.push({
+      x, y, col, r: Math.max(20, r),
+      life, maxLife: life,
+      useRawDt: !!useRawDt
+    });
+  };
+
   const addBeam = (x1, y1, x2, y2, col, w, life) => {
-    beams.push({ x1, y1, x2, y2, col, w, life });
+    beams.push({ x1, y1, x2, y2, col, w, life, maxLife: life });
   };
 
   const addPortal = (x, y, life) => {
     portals.push({ x, y, life });
+  };
+
+  /* ==================== 8-STAGE AMBIENT PARTICLES ==================== */
+  const makeAmbientParticle = (theme, W, H, randPos = true) => {
+    const x = Math.random() * W;
+    const y = randPos ? Math.random() * H : (theme === 'cryo' ? -8 : H + 8);
+    const par = 0.25 + Math.random() * 0.45;
+    const phase = Math.random() * Math.PI * 2;
+    if (theme === 'lava') {
+      return { x, y, vx: (Math.random() - 0.5) * 18, vy: -(28 + Math.random() * 44), r: 1.6 + Math.random() * 2.4, par, phase, col: Math.random() < 0.35 ? '#ffe600' : '#ff5722', alpha: 0.45 + Math.random() * 0.45 };
+    }
+    if (theme === 'reactor') {
+      return { x, y, vx: (Math.random() - 0.5) * 32, vy: -(12 + Math.random() * 24), r: 1.4 + Math.random() * 2.2, par, phase, col: Math.random() < 0.3 ? '#ffffff' : '#00e5ff', alpha: 0.4 + Math.random() * 0.45 };
+    }
+    if (theme === 'cryo') {
+      return { x, y, vx: -18 - Math.random() * 22, vy: 28 + Math.random() * 38, r: 1.6 + Math.random() * 2.8, par, phase, col: Math.random() < 0.4 ? '#ffffff' : '#bae6fd', alpha: 0.45 + Math.random() * 0.4 };
+    }
+    if (theme === 'toxic') {
+      return { x, y, vx: (Math.random() - 0.5) * 14, vy: -(10 + Math.random() * 20), r: 2.2 + Math.random() * 3.0, par, phase, col: Math.random() < 0.3 ? '#bef264' : '#76ff03', alpha: 0.35 + Math.random() * 0.4 };
+    }
+    if (theme === 'emp') {
+      return { x, y, vx: (Math.random() - 0.5) * 48, vy: (Math.random() - 0.5) * 48, r: 1.5 + Math.random() * 2.2, par, phase, col: Math.random() < 0.35 ? '#facc15' : '#c084fc', alpha: 0.45 + Math.random() * 0.45 };
+    }
+    if (theme === 'flesh') {
+      return { x, y, vx: (Math.random() - 0.5) * 12, vy: -(14 + Math.random() * 22), r: 2.0 + Math.random() * 3.0, par, phase, col: Math.random() < 0.35 ? '#ff5252' : '#ff1744', alpha: 0.36 + Math.random() * 0.38 };
+    }
+    if (theme === 'orbital') {
+      return { x, y, vx: -(20 + Math.random() * 30), vy: 6 + Math.random() * 14, r: 1.3 + Math.random() * 2.2, par, phase, col: Math.random() < 0.38 ? '#ff2a3c' : '#facc15', alpha: 0.4 + Math.random() * 0.45 };
+    }
+    // throne / endless
+    return { x, y, vx: (Math.random() - 0.5) * 24, vy: -(24 + Math.random() * 42), r: 1.8 + Math.random() * 2.6, par, phase, col: Math.random() < 0.4 ? '#ffd000' : (Math.random() < 0.5 ? '#ff2a55' : '#e040fb'), alpha: 0.45 + Math.random() * 0.45 };
+  };
+
+  const initAmbient = (theme, W, H) => {
+    ambientTheme = theme || 'lava';
+    ambient = [];
+    for (let i = 0; i < AMBIENT_COUNT; i++) {
+      ambient.push(makeAmbientParticle(ambientTheme, Math.max(320, W), Math.max(240, H), true));
+    }
+  };
+
+  const updateAmbient = (dt, theme, W, H, camDx = 0, camDy = 0) => {
+    if (ambientTheme !== theme || ambient.length === 0) {
+      initAmbient(theme, W, H);
+    }
+    const pad = 16;
+    for (let i = 0; i < ambient.length; i++) {
+      const p = ambient[i];
+      p.phase += dt * (theme === 'emp' ? 6.5 : 2.6);
+      const sway = theme === 'cryo' || theme === 'toxic' || theme === 'lava' || theme === 'throne'
+        ? Math.sin(p.phase) * (theme === 'cryo' ? 20 : 14)
+        : (theme === 'emp' ? Math.cos(p.phase * 1.7) * 28 : 0);
+
+      p.x += (p.vx + sway) * dt - camDx * p.par;
+      p.y += p.vy * dt - camDy * p.par;
+
+      if (p.x < -pad) p.x += W + pad * 2;
+      else if (p.x > W + pad) p.x -= W + pad * 2;
+      if (p.y < -pad) p.y += H + pad * 2;
+      else if (p.y > H + pad) p.y -= H + pad * 2;
+    }
+  };
+
+  /* ==================== UPDATE TIMERS ==================== */
+  const updateScreenFx = (rawDt) => {
+    decayShake(rawDt);
+    if (chromaTimer > 0) {
+      chromaTimer = Math.max(0, chromaTimer - rawDt);
+      if (chromaTimer <= 0) chromaIntensity = 1.0;
+    }
+    if (screenFlash) {
+      screenFlash.timer -= rawDt;
+      if (screenFlash.timer <= 0) screenFlash = null;
+    }
+    for (let i = shockwaves.length - 1; i >= 0; i--) {
+      if (shockwaves[i].useRawDt) {
+        shockwaves[i].life -= rawDt;
+        if (shockwaves[i].life <= 0) shockwaves.splice(i, 1);
+      }
+    }
+    for (let i = flashGlows.length - 1; i >= 0; i--) {
+      if (flashGlows[i].useRawDt) {
+        flashGlows[i].life -= rawDt;
+        if (flashGlows[i].life <= 0) flashGlows.splice(i, 1);
+      }
+    }
   };
 
   const updatePortals = (simDt) => {
@@ -162,10 +465,13 @@ export const Vfx = (() => {
   };
 
   const updateParticlesAndTexts = (simDt) => {
+    const drag = Math.max(0.5, 1 - simDt * 3.0);
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
       p.x += p.vx * simDt;
       p.y += p.vy * simDt;
+      p.vx *= drag;
+      p.vy *= drag;
       if ((p.life -= simDt) <= 0) particles.splice(i, 1);
     }
     for (let i = texts.length - 1; i >= 0; i--) {
@@ -173,15 +479,139 @@ export const Vfx = (() => {
       t.y += t.vy * simDt;
       if ((t.life -= simDt) <= 0) texts.splice(i, 1);
     }
+    // Bouncing miniature shell casings
+    for (let i = shells.length - 1; i >= 0; i--) {
+      const s = shells[i];
+      s.x += s.vx * simDt;
+      s.y += s.vy * simDt;
+      s.vz -= 520 * simDt;
+      s.z += s.vz * simDt;
+      s.rot += s.vrot * simDt;
+      if (s.z <= 0) {
+        s.z = 0;
+        if (Math.abs(s.vz) > 28) {
+          s.vz = -s.vz * 0.44;
+          s.vx *= 0.64;
+          s.vy *= 0.64;
+          s.vrot *= 0.55;
+        } else {
+          s.vz = 0;
+          s.vx *= 0.82;
+          s.vy *= 0.82;
+          s.vrot *= 0.6;
+        }
+      }
+      if ((s.life -= simDt) <= 0) shells.splice(i, 1);
+    }
+    // Bouncing armor/gore debris shards
+    for (let i = debris.length - 1; i >= 0; i--) {
+      const d = debris[i];
+      d.x += d.vx * simDt;
+      d.y += d.vy * simDt;
+      d.vz -= 640 * simDt;
+      d.z += d.vz * simDt;
+      d.rot += d.vrot * simDt;
+      if (d.z <= 0) {
+        d.z = 0;
+        if (Math.abs(d.vz) > 36) {
+          d.vz = -d.vz * 0.48;
+          d.vx *= 0.62;
+          d.vy *= 0.62;
+          d.vrot *= 0.55;
+        } else {
+          d.vz = 0;
+          d.vx *= 0.80;
+          d.vy *= 0.80;
+          d.vrot = 0;
+        }
+      }
+      if ((d.life -= simDt) <= 0) debris.splice(i, 1);
+    }
+    // SimDt shockwaves & flashGlows
+    for (let i = shockwaves.length - 1; i >= 0; i--) {
+      if (!shockwaves[i].useRawDt) {
+        shockwaves[i].life -= simDt;
+        if (shockwaves[i].life <= 0) shockwaves.splice(i, 1);
+      }
+    }
+    for (let i = flashGlows.length - 1; i >= 0; i--) {
+      if (!flashGlows[i].useRawDt) {
+        flashGlows[i].life -= simDt;
+        if (flashGlows[i].life <= 0) flashGlows.splice(i, 1);
+      }
+    }
   };
 
+  /* ==================== WORLD-SPACE RENDERERS ==================== */
   const renderDecals = (ctx) => {
     for (const d of decals) {
       ctx.fillStyle = d.col;
       ctx.beginPath();
       ctx.ellipse(d.x, d.y + 4, Math.max(1, d.r), Math.max(1, d.r * 0.65), 0, 0, Math.PI * 2);
       ctx.fill();
+      if (d.blobs) {
+        for (const b of d.blobs) {
+          ctx.beginPath();
+          ctx.ellipse(d.x + b.ox, d.y + 4 + b.oy, Math.max(1, b.rx), Math.max(1, b.ry), 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      if (d.kind === 'scorch') {
+        ctx.fillStyle = 'rgba(0,0,0,0.34)';
+        ctx.beginPath();
+        ctx.ellipse(d.x, d.y + 4, Math.max(1, d.r * 0.55), Math.max(1, d.r * 0.35), 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
+  };
+
+  const renderShellsAndDebris = (ctx) => {
+    // Miniature brass/energy shells
+    for (const s of shells) {
+      const alpha = Math.max(0, Math.min(1, s.life * 2.5));
+      ctx.globalAlpha = alpha * 0.35;
+      ctx.fillStyle = '#000';
+      ctx.beginPath();
+      ctx.ellipse(s.x, s.y + 2, 2.6, 1.3, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(s.x, s.y - s.z);
+      ctx.rotate(s.rot);
+      ctx.fillStyle = s.col;
+      ctx.fillRect(-2.4, -1.0, 4.8, 2.0);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-1.0, -0.8, 1.8, 0.8);
+      ctx.restore();
+    }
+    // Bouncing armor shards
+    for (const d of debris) {
+      const alpha = Math.max(0, Math.min(1, (d.life / d.maxLife) * 2.2));
+      ctx.globalAlpha = alpha * 0.38;
+      ctx.fillStyle = '#000';
+      ctx.beginPath();
+      ctx.ellipse(d.x, d.y + 3, Math.max(1.5, d.w * 0.55), Math.max(1, d.h * 0.4), 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(d.x, d.y - d.z);
+      ctx.rotate(d.rot);
+      ctx.fillStyle = d.col;
+      ctx.beginPath();
+      ctx.moveTo(-d.w * 0.6, -d.h * 0.45);
+      ctx.lineTo(d.w * 0.65, -d.h * 0.15);
+      ctx.lineTo(d.w * 0.25, d.h * 0.6);
+      ctx.lineTo(-d.w * 0.5, d.h * 0.35);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = d.edge;
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
   };
 
   const renderPortals = (ctx) => {
@@ -196,23 +626,53 @@ export const Vfx = (() => {
 
   const renderBeams = (ctx) => {
     for (const bm of beams) {
+      const frac = Math.max(0, bm.life / Math.max(0.05, bm.maxLife || 0.4));
       ctx.strokeStyle = bm.col;
-      ctx.lineWidth = Math.max(1, bm.w * (bm.life * 2.5));
+      ctx.lineWidth = Math.max(1, bm.w * frac * 1.15);
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(bm.x1, bm.y1);
       ctx.lineTo(bm.x2, bm.y2);
       ctx.stroke();
       ctx.strokeStyle = '#fff';
-      ctx.lineWidth = Math.max(1, bm.w * 0.35 * (bm.life * 2.5));
+      ctx.lineWidth = Math.max(1, bm.w * 0.38 * frac);
       ctx.stroke();
     }
+  };
+
+  const renderShockwaves = (ctx) => {
+    if (!shockwaves.length) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const sw of shockwaves) {
+      const prog = 1 - Math.max(0, sw.life / Math.max(0.01, sw.maxLife));
+      // Ease-out expansion for snappy shockwave punch
+      const ease = 1 - Math.pow(1 - prog, 2.6);
+      const curR = sw.startR + (sw.maxR - sw.startR) * ease;
+      const alpha = Math.max(0, (1 - prog) * 0.92);
+      ctx.strokeStyle = sw.col;
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = Math.max(1, sw.lineWidth * (1 - prog * 0.72));
+      ctx.beginPath();
+      safeArc(ctx, sw.x, sw.y - 6, curR);
+      ctx.stroke();
+
+      if (sw.innerRing && curR > 22) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = alpha * 0.55;
+        ctx.lineWidth = Math.max(1, sw.lineWidth * 0.35 * (1 - prog));
+        ctx.beginPath();
+        safeArc(ctx, sw.x, sw.y - 6, curR * 0.76);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
   };
 
   const renderParticlesAndTexts = (ctx) => {
     for (const p of particles) {
       ctx.fillStyle = p.col;
-      ctx.globalAlpha = Math.max(0, Math.min(1, p.life * 2));
+      ctx.globalAlpha = Math.max(0, Math.min(1, p.life * 2.6));
       ctx.beginPath();
       safeArc(ctx, p.x, p.y - 8, p.r);
       ctx.fill();
@@ -226,23 +686,320 @@ export const Vfx = (() => {
     }
   };
 
+  /* ==================== DYNAMIC ADDITIVE LIGHTING LAYER (lighter) ==================== */
+  const renderDynamicLighting = (ctx, cam, W, H, data) => {
+    const {
+      stageObj, player, bullets, eBullets, zones, altar,
+      activeEvent, mines, pickups, pillars, boss, bossKillSeq, runTime
+    } = data;
+
+    const minX = cam.x - 160, maxX = cam.x + W + 160;
+    const minY = cam.y - 160, maxY = cam.y + H + 160;
+    const inView = (x, y, pad = 0) => x >= minX - pad && x <= maxX + pad && y >= minY - pad && y <= maxY + pad;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    // 1. Subtle themed pillar & lava/reactor accent glows
+    if (pillars && stageObj) {
+      const pCol = stageObj.pal[2];
+      const pulse = 0.16 + Math.sin(runTime * 3.2) * 0.04;
+      for (const p of pillars) {
+        const cx = p.x + p.w * 0.5, cy = p.y + p.h - 24;
+        if (inView(cx, cy, 80)) {
+          drawGlowSprite(ctx, cx, cy, Math.max(p.w, p.h) * 0.72, pCol, pulse);
+        }
+      }
+    }
+
+    // 2. Lava / Toxic Zones & Altar Circle & Portals & Active Events
+    if (zones) {
+      const zPulse = 0.42 + Math.sin(runTime * 6.5) * 0.08;
+      for (const z of zones) {
+        if (inView(z.x, z.y, z.r)) {
+          drawGlowSprite(ctx, z.x, z.y, z.r * 1.48, z.hostile ? '#ff4d1a' : '#76ff03', zPulse);
+        }
+      }
+    }
+    if (altar && inView(altar.x, altar.y, altar.r * 1.6)) {
+      drawGlowSprite(ctx, altar.x, altar.y, altar.r * (1.55 + Math.sin(runTime * 7) * 0.12), '#ffd000', 0.48);
+    }
+    for (const pt of portals) {
+      if (inView(pt.x, pt.y, 80)) {
+        drawGlowSprite(ctx, pt.x, pt.y, 46 + pt.life * 28, '#ff2a55', Math.min(0.65, pt.life * 0.6));
+      }
+    }
+    if (activeEvent && activeEvent.type !== 'golden' && inView(activeEvent.x, activeEvent.y, 120)) {
+      const evCol = activeEvent.type === 'berserk' ? '#ff3d00' : activeEvent.type === 'rift' ? '#e040fb' : '#00e5ff';
+      drawGlowSprite(ctx, activeEvent.x, activeEvent.y, (activeEvent.r || 42) * 1.9, evCol, 0.48 + Math.sin(runTime * 6) * 0.1);
+    }
+    if (mines) {
+      for (const m of mines) {
+        if (inView(m.x, m.y, 50)) {
+          drawGlowSprite(ctx, m.x, m.y, 34 + (1 - m.t) * 28, '#ff3d00', 0.55);
+        }
+      }
+    }
+    if (pickups) {
+      for (const pk of pickups) {
+        if (inView(pk.x, pk.y, 20)) {
+          drawGlowSprite(ctx, pk.x, pk.y, 18, pk.type === 'coin' ? '#ffd600' : '#4ade80', 0.34);
+        }
+      }
+    }
+
+    // 3. Player Muzzle Flash & Power Aura
+    if (player) {
+      if (player.muzzle > 0) {
+        const mx = player.x + Math.cos(player.ang) * 30;
+        const my = player.y - 10 + Math.sin(player.ang) * 30;
+        const mCol = player.ovTime > 0 ? '#ffe600' : '#ffb74d';
+        drawGlowSprite(ctx, mx, my, 58 + Math.sin(runTime * 60) * 6, mCol, 0.82);
+        drawGlowSprite(ctx, mx, my, 24, '#ffffff', 0.72);
+      }
+      if (player.ovTime > 0 || player.berserk > 0 || player.inAltar) {
+        const aCol = player.ovTime > 0 || player.inAltar ? '#ffe600' : '#ff3d00';
+        drawGlowSprite(ctx, player.x, player.y - 10, 56 + Math.sin(runTime * 14) * 6, aCol, 0.36);
+      }
+    }
+
+    // 4. Bullets & Enemy Bullets Dynamic Glow
+    if (bullets) {
+      for (const b of bullets) {
+        if (!inView(b.x, b.y, 40)) continue;
+        const gr = b.bfg ? (b.ov ? 68 : 54) : (b.blast ? 30 : (b.pierce ? 26 : 19));
+        drawGlowSprite(ctx, b.x, b.y - 10, gr, b.col, b.ov ? 0.62 : 0.48);
+      }
+    }
+    if (eBullets) {
+      for (const b of eBullets) {
+        if (!inView(b.x, b.y, 28)) continue;
+        drawGlowSprite(ctx, b.x, b.y - 10, Math.max(18, b.r * 3.1), b.col, 0.46);
+      }
+    }
+
+    // 5. Boss Aura, Skills (Bombs, Charge, Sweeping Laser) & Finisher Flare
+    if (boss) {
+      const bossCol = boss.dying ? '#ffffff' : (boss.isStunned ? '#ffe600' : boss.col);
+      const bossGlowR = boss.dying ? 155 : (boss.phase <= 2 ? 125 : 95);
+      const bossGlowA = boss.dying ? 0.75 : (boss.phase === 1 ? 0.52 : 0.34);
+      if (inView(boss.x, boss.y, bossGlowR)) {
+        drawGlowSprite(ctx, boss.x, boss.y - 10, bossGlowR + Math.sin(runTime * 8) * 10, bossCol, bossGlowA);
+      }
+      if (boss.bombs) {
+        for (const bm of boss.bombs) {
+          if (inView(bm.x, bm.y, bm.r * 1.4)) {
+            const urgency = Math.max(0.25, 1 - bm.t);
+            drawGlowSprite(ctx, bm.x, bm.y, bm.r * (0.9 + urgency * 0.55), '#ff2a00', 0.28 + urgency * 0.45);
+          }
+        }
+      }
+      if (boss.charge) {
+        const cCol = boss.charge.stage === 'dash' ? '#ff5722' : '#ff1744';
+        drawGlowSprite(ctx, boss.x, boss.y - 10, boss.charge.stage === 'dash' ? 120 : 88, cCol, 0.65);
+      }
+      if (boss.laser) {
+        const isFire = boss.laser.stage === 'fire';
+        const lx = boss.x + Math.cos(boss.laser.ang) * 750;
+        const ly = boss.y + Math.sin(boss.laser.ang) * 750;
+        ctx.strokeStyle = isFire ? '#ff2a55' : '#ffd000';
+        ctx.globalAlpha = isFire ? 0.52 : 0.28;
+        ctx.lineWidth = isFire ? 44 : 12;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(boss.x, boss.y - 10);
+        ctx.lineTo(lx, ly);
+        ctx.stroke();
+        drawGlowSprite(ctx, boss.x, boss.y - 10, isFire ? 110 : 62, isFire ? '#ff1744' : '#ffe600', isFire ? 0.8 : 0.5);
+      }
+    }
+
+    // 6. Beams Additive Outer Halo (Player #2 Plasma Cannon & Ult Orbital Strikes)
+    for (const bm of beams) {
+      const frac = Math.max(0, bm.life / Math.max(0.05, bm.maxLife || 0.4));
+      ctx.strokeStyle = bm.col;
+      ctx.globalAlpha = 0.42 * frac;
+      ctx.lineWidth = Math.max(4, bm.w * 2.1 * frac);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(bm.x1, bm.y1);
+      ctx.lineTo(bm.x2, bm.y2);
+      ctx.stroke();
+      drawGlowSprite(ctx, bm.x2, bm.y2, bm.w * 3.2, bm.col, 0.55 * frac);
+    }
+
+    // 7. Explosion / Impact Flash Glows
+    for (const fg of flashGlows) {
+      if (!inView(fg.x, fg.y, fg.r)) continue;
+      const frac = Math.max(0, fg.life / Math.max(0.01, fg.maxLife));
+      drawGlowSprite(ctx, fg.x, fg.y - 8, fg.r * (0.75 + (1 - frac) * 0.45), fg.col, frac * 0.85);
+    }
+
+    // 8. Boss Finisher Extra Blazing Core
+    if (bossKillSeq && bossKillSeq.boss && inView(bossKillSeq.boss.x, bossKillSeq.boss.y, 240)) {
+      const prog = 1 - Math.max(0, bossKillSeq.timer / Math.max(0.1, bossKillSeq.duration));
+      drawGlowSprite(ctx, bossKillSeq.boss.x, bossKillSeq.boss.y - 10, 110 + prog * 180, '#ffffff', 0.45 + prog * 0.45);
+    }
+
+    ctx.restore();
+  };
+
+  /* ==================== SCREEN-SPACE ENVIRONMENT VIGNETTE & AMBIENT PARTICLES ==================== */
+  const renderEnvironmentLayer = (ctx, W, H, theme, runTime) => {
+    const key = THEME_AMBIENCE[theme] ? theme : 'lava';
+    const meta = THEME_AMBIENCE[key];
+
+    // 1. Cached soft theme vignette (single fast quad draw)
+    const vig = getVignetteCanvas(key);
+    ctx.drawImage(vig, 0, 0, W, H);
+
+    // 2. Subtle breathing ambient edge atmosphere
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = meta.wash;
+    ctx.globalAlpha = 0.55 + Math.sin(runTime * 1.9) * 0.25;
+    ctx.fillRect(0, 0, W, H);
+
+    // Orbital Ruins Stage: rhythmic red emergency alert warning beacons
+    if (key === 'orbital') {
+      const blink = Math.max(0, Math.sin(runTime * 4.2));
+      if (blink > 0.08) {
+        const a = blink * blink * 0.34;
+        drawGlowSprite(ctx, W * 0.08, H * 0.14, Math.min(W, H) * 0.34, '#ff1744', a);
+        drawGlowSprite(ctx, W * 0.92, H * 0.14, Math.min(W, H) * 0.34, '#ff1744', a);
+      }
+    }
+
+    // 3. Stage-specific Ambient Particles
+    const additiveAmbient = key !== 'cryo';
+    if (!additiveAmbient) ctx.globalCompositeOperation = 'source-over';
+
+    for (let i = 0; i < ambient.length; i++) {
+      const p = ambient[i];
+      const flicker = 0.65 + 0.35 * Math.sin(p.phase * 2.1);
+      ctx.globalAlpha = p.alpha * flicker;
+
+      if (key === 'cryo') {
+        // Shimmering snow / ice crystals
+        ctx.fillStyle = p.col;
+        ctx.beginPath();
+        safeArc(ctx, p.x, p.y, p.r);
+        ctx.fill();
+      } else if (key === 'reactor' || key === 'emp') {
+        // Electric sparks & micro-streaks
+        ctx.strokeStyle = p.col;
+        ctx.lineWidth = Math.max(1, p.r * 0.75);
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x - p.vx * 0.09, p.y - p.vy * 0.09);
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        safeArc(ctx, p.x, p.y, p.r * 0.6);
+        ctx.fill();
+      } else if (key === 'toxic') {
+        // Glowing toxic spores with hollow bubble halo
+        drawGlowSprite(ctx, p.x, p.y, p.r * 3.8, p.col, p.alpha * flicker * 0.45);
+        ctx.fillStyle = p.col;
+        ctx.globalAlpha = p.alpha * flicker;
+        ctx.beginPath();
+        safeArc(ctx, p.x, p.y, p.r * 0.85);
+        ctx.fill();
+      } else if (key === 'orbital') {
+        // Drifting debris sparks + blinking red alert dots
+        drawGlowSprite(ctx, p.x, p.y, p.r * 4.2, p.col, p.alpha * flicker * 0.5);
+        ctx.fillStyle = p.col;
+        ctx.globalAlpha = p.alpha * flicker;
+        ctx.fillRect(p.x - p.r * 0.6, p.y - p.r * 0.6, p.r * 1.4, p.r * 1.4);
+      } else {
+        // lava embers, flesh blood-sparks, throne cinders
+        drawGlowSprite(ctx, p.x, p.y, p.r * 3.6, p.col, p.alpha * flicker * 0.55);
+        ctx.fillStyle = p.col;
+        ctx.globalAlpha = p.alpha * flicker;
+        ctx.beginPath();
+        safeArc(ctx, p.x, p.y, p.r * 0.85);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  };
+
+  /* ==================== SCREEN-SPACE CHROMATIC FLASH & WHITE FLASH ==================== */
+  const renderScreenFx = (ctx, W, H) => {
+    // 1. 0.12s Lightweight Chromatic Aberration Flash (Zero getImageData, Mobile 60 FPS)
+    if (chromaTimer > 0) {
+      const frac = Math.max(0, Math.min(1, chromaTimer / Math.max(0.01, chromaMax)));
+      const strength = frac * Math.min(1.6, chromaIntensity);
+      const band = Math.max(6, Math.round(14 * strength));
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Left Cyan / Right Crimson chromatic edge split
+      ctx.fillStyle = `rgba(0,240,255,${(0.18 * strength).toFixed(3)})`;
+      ctx.fillRect(0, 0, band, H);
+      ctx.fillStyle = `rgba(255,20,85,${(0.18 * strength).toFixed(3)})`;
+      ctx.fillRect(W - band, 0, band, H);
+
+      // Top / Bottom subtle RGB fringe
+      ctx.fillStyle = `rgba(0,229,255,${(0.09 * strength).toFixed(3)})`;
+      ctx.fillRect(0, 0, W, Math.max(3, band * 0.5));
+      ctx.fillStyle = `rgba(255,40,80,${(0.09 * strength).toFixed(3)})`;
+      ctx.fillRect(0, H - Math.max(3, band * 0.5), W, Math.max(3, band * 0.5));
+
+      // Subtle chromatic horizontal glitch streaks
+      const y1 = ((chromaTimer * 970) % Math.max(100, H - 40)) + 20;
+      const y2 = ((chromaTimer * 1540 + H * 0.45) % Math.max(100, H - 40)) + 20;
+      ctx.fillStyle = `rgba(0,240,255,${(0.11 * strength).toFixed(3)})`;
+      ctx.fillRect(0, y1, W, 3);
+      ctx.fillStyle = `rgba(255,30,80,${(0.11 * strength).toFixed(3)})`;
+      ctx.fillRect(0, y2, W, 3);
+
+      ctx.restore();
+    }
+
+    // 2. Crisp Impact / Boss Finisher White Flash
+    if (screenFlash && screenFlash.timer > 0) {
+      const frac = Math.max(0, screenFlash.timer / Math.max(0.01, screenFlash.maxDur));
+      ctx.save();
+      ctx.fillStyle = screenFlash.col;
+      ctx.globalAlpha = Math.max(0, Math.min(0.92, screenFlash.alpha * frac * frac));
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    }
+  };
+
   return {
     reset,
     addShake,
     setShake,
     decayShake,
     getShakeOffset,
+    triggerChromatic,
+    triggerScreenFlash,
     addText,
     addDecal,
     addBurst,
+    addShell,
+    addDebris,
+    addShockwave,
+    addExplosionGlow,
     addBeam,
     addPortal,
+    initAmbient,
+    updateAmbient,
+    updateScreenFx,
     updatePortals,
     updateBeams,
     updateParticlesAndTexts,
     renderDecals,
+    renderShellsAndDebris,
     renderPortals,
     renderBeams,
-    renderParticlesAndTexts
+    renderShockwaves,
+    renderParticlesAndTexts,
+    renderDynamicLighting,
+    renderEnvironmentLayer,
+    renderScreenFx
   };
 })();

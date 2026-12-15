@@ -56,7 +56,7 @@ let state = 'hub'; // hub, play, rune, pause, result
 let gameMode = 'campaign'; // 'campaign' | 'endless'
 let stageObj = STAGES[0], act = 1, actKills = 0, actQuota = 45, stageCoins = 0, kills = 0, runTime = 0;
 let endlessWave = 0, endlessBossTimer = 60, endlessBossKills = 0, pendingEndlessBoss = null;
-let hitStop = 0, bossWarnTimer = 0, eventBannerTimer = 0, activeEvent = null;
+let hitStop = 0, bossWarnTimer = 0, eventBannerTimer = 0, activeEvent = null, bossKillSeq = null;
 let styleTier = 0, styleMeter = 0, barrelTimer = 5, altarTimer = 16, spawnTimer = 0;
 let cam = { x: 0, y: 0 };
 let player, enemies = [], bullets = [], eBullets = [], pickups = [];
@@ -118,9 +118,10 @@ const startGame = (mode, idx = 0) => {
   enemies = []; bullets = []; eBullets = []; pickups = [];
   zones = []; barrels = []; mines = []; altar = null;
   Vfx.reset();
+  Vfx.initAmbient(stageObj.theme, W, H);
   runRunes = {}; act = 1; actKills = 0; actQuota = 45; stageCoins = 0; kills = 0; runTime = 0;
   endlessWave = 0; endlessBossTimer = 60; endlessBossKills = 0; pendingEndlessBoss = null;
-  hitStop = 0; bossWarnTimer = 0; activeEvent = null; eventBannerTimer = 0;
+  hitStop = 0; bossWarnTimer = 0; activeEvent = null; eventBannerTimer = 0; bossKillSeq = null;
   styleTier = 0; styleMeter = 0; barrelTimer = 4; altarTimer = 14; spawnTimer = 0;
   state = 'play';
 
@@ -257,6 +258,7 @@ const advanceAct = (nextAct) => {
 const findNearestEnemy = (maxD = 820) => {
   let best = null, bd = maxD;
   for (const e of enemies) {
+    if (e.dying) continue;
     const d = Math.hypot(e.x - player.x, e.y - player.y);
     if (d < bd) { bd = d; best = e; }
   }
@@ -299,6 +301,8 @@ const firePrimary = () => {
   const count = (ov && w.id === 0 ? 8 : w.pellets) + (ov && w.id !== 0 && w.pellets === 1 ? 1 : 0);
   AudioSys.sfx('shoot', w.id);
   Vfx.addShake(w.id === 0 || w.id === 4 || w.id === 5 || w.id === 7 ? 3.5 : 1.2);
+  const shellCol = (w.id === 0 || w.id === 5) ? '#facc15' : (ov ? '#ffe600' : w.col);
+  Vfx.addShell(player.x, player.y, player.ang, shellCol, w.id === 0 ? 2 : 1);
 
   for (let i = 0; i < count; i++) {
     const spread = (ov && count > 1 ? Math.max(0.18, w.spread * 1.2) : w.spread);
@@ -359,9 +363,11 @@ const doSub2 = () => {
   if (player.sub2Cd > 0) return;
   player.sub2Max = 12.0 * getCdrMult(); player.sub2Cd = player.sub2Max;
   AudioSys.sfx('sub2'); Vfx.addShake(10); addStyle(14);
+  Vfx.triggerChromatic(0.12, 0.95);
   const dmg = 165 * getDmgMult();
   const tx = player.x + Math.cos(player.ang) * 780, ty = player.y + Math.sin(player.ang) * 780;
   Vfx.addBeam(player.x, player.y, tx, ty, '#c47aff', 22, 0.28);
+  Vfx.addShockwave(player.x, player.y, 82, '#00e5ff', { lineWidth: 4, life: 0.24, innerRing: false });
   let detX = player.x + Math.cos(player.ang) * 380, detY = player.y + Math.sin(player.ang) * 380;
   for (const e of [...enemies]) {
     if (pointToSegDist(e.x, e.y, player.x, player.y, tx, ty) < e.r + 24) {
@@ -369,6 +375,8 @@ const doSub2 = () => {
       damageEnemy(e, dmg, -1, 'sub2', 3.4, null, null, 'volt');
     }
   }
+  Vfx.addShockwave(detX, detY, 175, '#c47aff', { lineWidth: 6.5, life: 0.36 });
+  Vfx.addExplosionGlow(detX, detY, '#c47aff', 180, 0.32);
   explodeAt(detX, detY, 138, dmg * 0.65, -1, 'sub2', 2.6, 'volt');
   if (runRunes.dualSub) fireSub1Volley();
 };
@@ -378,6 +386,8 @@ const doUlt = () => {
   player.ultMax = 40.0 * getCdrMult(); player.ultCd = player.ultMax;
   player.ovTime = 5.0;
   AudioSys.sfx('ult'); Vfx.setShake(16); addStyle(20);
+  Vfx.triggerChromatic(0.12, 1.25);
+  Vfx.triggerScreenFlash('#fff4b8', 0.14, 0.28);
   showBanner('☄️ 軌道煉獄殲滅砲＋5秒主武覺醒超載！', 3.0);
   const dmg = 260 * getDmgMult();
   const boss = enemies.find(e => e.type === 'boss');
@@ -387,6 +397,8 @@ const doUlt = () => {
     const bx = tgt ? tgt.x + (Math.random() - 0.5) * 40 : player.x + (Math.random() - 0.5) * 420;
     const by = tgt ? tgt.y + (Math.random() - 0.5) * 40 : player.y + (Math.random() - 0.5) * 320;
     Vfx.addBeam(bx, by - 650, bx, by, '#ffe600', 36, 0.45);
+    Vfx.addShockwave(bx, by, 185, '#ffe600', { lineWidth: 6, life: 0.38 });
+    Vfx.addExplosionGlow(bx, by, '#ffe600', 195, 0.36);
     explodeAt(bx, by, 145, dmg, -1, 'ult', 2.2, 'fire');
   }
 };
@@ -449,8 +461,43 @@ const bossPhaseHooks = {
   showBanner
 };
 
+const startBossKillSequence = (b, src) => {
+  if (!b || b.dying || bossKillSeq) return;
+  b.hp = 0;
+  b.dying = true;
+  b.charge = null;
+  b.laser = null;
+  b.bombs = [];
+  b.isStunned = false;
+  b.phaseInvulnTimer = 0;
+  eBullets = [];
+  hitStop = 0;
+  player.invuln = Math.max(player.invuln, 2.2);
+
+  bossKillSeq = {
+    boss: b,
+    timer: 1.5,
+    duration: 1.5,
+    boomCd: 0.04,
+    boomCount: 0,
+    finalBlastDone: false,
+    src
+  };
+
+  Vfx.setShake(18);
+  Vfx.triggerScreenFlash('#ffffff', 0.22, 0.55);
+  Vfx.triggerChromatic(0.12, 1.3);
+  Vfx.addShockwave(b.x, b.y, 260, '#ffffff', { lineWidth: 8, life: 0.52, useRawDt: true });
+  Vfx.addShockwave(b.x, b.y, 195, b.col || '#ffe600', { lineWidth: 5, life: 0.44, useRawDt: true });
+  Vfx.addExplosionGlow(b.x, b.y, '#ffffff', 220, 0.45, true);
+  Vfx.addDebris(b.x, b.y, b.col || '#ff4d1a', 10, 1.4);
+  AudioSys.sfx('break');
+  AudioSys.sfx('ult');
+  showBanner(`💥 史詩斬殺：${b.name}！`, 1.7);
+};
+
 const damageEnemy = (e, dmg, wId, src, shieldMult = 1.0, hitX = null, hitY = null, elem = null) => {
-  if (!e || e.hp <= 0 || !Number.isFinite(dmg)) return;
+  if (!e || e.hp <= 0 || e.dying || !Number.isFinite(dmg)) return;
   if (e.type === 'boss' && e.phaseInvulnTimer > 0) { Vfx.addText(e.x, e.y - 42, '霸體無敵！', '#ff9100', 14); return; }
 
   if (e.type === 'shield' && src === 'pri' && hitX !== null) {
@@ -489,14 +536,32 @@ const damageEnemy = (e, dmg, wId, src, shieldMult = 1.0, hitX = null, hitY = nul
         hitStop = 0.035; // Micro non-blocking hitStop strictly for Boss Shield Break
         Vfx.setShake(14); AudioSys.sfx('break'); addStyle(25);
         Vfx.addBurst(e.x, e.y, '#ffe600', 24, 300);
+        Vfx.addDebris(e.x, e.y, '#e2e8f0', 10, 1.35);
+        Vfx.addShockwave(e.x, e.y, 230, '#ffe600', { lineWidth: 8, life: 0.42, useRawDt: true });
+        Vfx.addShockwave(e.x, e.y, 160, '#ffffff', { lineWidth: 5, life: 0.32, useRawDt: true });
+        Vfx.addExplosionGlow(e.x, e.y, '#ffe600', 220, 0.35, true);
+        Vfx.triggerChromatic(0.12, 1.15);
+        Vfx.triggerScreenFlash('#ffffff', 0.12, 0.32);
         Vfx.addText(e.x, e.y - 54, '💥 破防暈眩！傷害 1.8x', '#ffe600', 18);
       }
     } else if (e.isStunned) {
       dmg *= 1.8;
     }
     const nextHp = e.hp - dmg, t66 = e.maxHp * 0.667, t33 = e.maxHp * 0.333;
-    if (e.phase === 3 && nextHp <= t66) { e.hp = t66; triggerBossPhaseShift(e, 2, bossPhaseHooks); return; }
-    if (e.phase === 2 && nextHp <= t33) { e.hp = t33; triggerBossPhaseShift(e, 1, bossPhaseHooks); return; }
+    if (e.phase === 3 && nextHp <= t66) {
+      e.hp = t66;
+      Vfx.addShockwave(e.x, e.y, 240, '#ff2a00', { lineWidth: 7, life: 0.42, useRawDt: true });
+      Vfx.addExplosionGlow(e.x, e.y, '#ff2a00', 220, 0.38, true);
+      triggerBossPhaseShift(e, 2, bossPhaseHooks);
+      return;
+    }
+    if (e.phase === 2 && nextHp <= t33) {
+      e.hp = t33;
+      Vfx.addShockwave(e.x, e.y, 260, '#ff1744', { lineWidth: 7.5, life: 0.44, useRawDt: true });
+      Vfx.addExplosionGlow(e.x, e.y, '#ff1744', 240, 0.4, true);
+      triggerBossPhaseShift(e, 1, bossPhaseHooks);
+      return;
+    }
   }
 
   e.hp -= dmg; e.flash = 0.07;
@@ -508,7 +573,10 @@ const damageEnemy = (e, dmg, wId, src, shieldMult = 1.0, hitX = null, hitY = nul
   else if (e.type === 'boss' || e.type === 'miniboss') Vfx.addText(e.x + (Math.random() - 0.5) * 18, e.y - 22, `${Math.round(dmg)}`, '#fff', 12);
 
   if (elem && src !== 'combo' && e.hp > 0) applyElementAndReact(e, elem, dmg);
-  if (e.hp <= 0) killEnemy(e, src);
+  if (e.hp <= 0) {
+    if (e.type === 'boss') startBossKillSequence(e, src);
+    else killEnemy(e, src);
+  }
 };
 
 const killEnemy = (e, src) => {
@@ -516,8 +584,11 @@ const killEnemy = (e, src) => {
   if (idx === -1) return;
   enemies.splice(idx, 1);
   kills++; actKills++; addStyle(e.type === 'miniboss' ? 35 : e.type === 'shield' ? 12 : 7);
-  Vfx.addDecal(e.x, e.y, e.type === 'boss' ? 'rgba(255,60,0,0.45)' : 'rgba(130,15,20,0.34)', e.r * 0.9);
+  const isScorch = e.type === 'bomber' || e.type === 'boss';
+  Vfx.addDecal(e.x, e.y, isScorch ? 'rgba(28,16,14,0.52)' : 'rgba(135,14,22,0.38)', e.r * 0.95, isScorch ? 'scorch' : 'blood');
   Vfx.addBurst(e.x, e.y, e.col, e.type === 'boss' ? 28 : 8, e.type === 'boss' ? 320 : 190);
+  Vfx.addDebris(e.x, e.y, e.col, e.type === 'boss' ? 14 : e.type === 'miniboss' ? 12 : e.type === 'shield' ? 8 : 5, e.type === 'miniboss' || e.type === 'boss' ? 1.35 : 1.0);
+  Vfx.addExplosionGlow(e.x, e.y, e.col, Math.max(36, e.r * 2.4), 0.18);
 
   if (e.type === 'bomber') {
     AudioSys.sfx('boom'); Vfx.addText(e.x, e.y - 26, '連鎖爆破!', '#ff6d00', 15);
@@ -559,9 +630,11 @@ const killEnemy = (e, src) => {
 };
 
 const explodeAt = (x, y, r, dmg, wId, src, shieldMult = 1.2, elem = null) => {
+  const glowCol = src === 'sub2' ? '#c47aff' : elem === 'toxic' ? '#76ff03' : '#ff6a00';
   Vfx.addShake(7.5);
-  Vfx.addDecal(x, y, 'rgba(20,15,15,0.42)', r * 0.38);
-  Vfx.addBurst(x, y, src === 'sub2' ? '#c47aff' : elem === 'toxic' ? '#76ff03' : '#ff6a00', 12, 230);
+  Vfx.addDecal(x, y, 'rgba(20,15,15,0.44)', r * 0.38, 'scorch');
+  Vfx.addBurst(x, y, glowCol, 12, 230);
+  Vfx.addExplosionGlow(x, y, glowCol, r * 1.25, 0.28);
   for (const e of [...enemies]) if (Math.hypot(e.x - x, e.y - y) < r + e.r) damageEnemy(e, dmg, wId, src, shieldMult, null, null, elem);
   for (let i = barrels.length - 1; i >= 0; i--) {
     if (Math.hypot(barrels[i].x - x, barrels[i].y - y) < r + barrels[i].r) detonateBarrel(i);
@@ -572,11 +645,16 @@ const detonateBarrel = (idx) => {
   const b = barrels[idx]; if (!b) return;
   barrels.splice(idx, 1);
   AudioSys.sfx('boom'); addStyle(16);
+  Vfx.addShockwave(b.x, b.y, 200, '#ff6a00', { lineWidth: 7, life: 0.38 });
+  Vfx.addDebris(b.x, b.y, '#ef5350', 8, 1.2);
+  Vfx.addExplosionGlow(b.x, b.y, '#ff5722', 200, 0.35);
+  Vfx.triggerChromatic(0.12, 0.9);
   Vfx.addText(b.x, b.y - 26, '🛢️ 連鎖爆破!', '#ff5722', 16);
   explodeAt(b.x, b.y, 175, 220 * getDmgMult(), -1, 'barrel', 3.6, 'fire');
 };
 
 const hitPlayer = (dmg) => {
+  if (bossKillSeq) return;
   const red = 1 - save.upg.tier * 0.06;
   const d = Math.max(4, Math.round(dmg * red * (difficulty ? 1.25 : 1)));
   player.invuln = 0.48; Vfx.setShake(8.5); player.hp -= d;
@@ -686,15 +764,66 @@ const moveWithWallSlide = (ent, dx, dy) => {
 const update = (rawDt) => {
   if (state !== 'play') return;
 
+  // Screen-space VFX (shake, 0.12s chromatic flash, white flash, rawDt shockwaves) ALWAYS tick on rawDt
+  Vfx.updateScreenFx(rawDt);
+
   // Micro hitStop ticks strictly via rawDt (max 0.035s, never freezes)
   if (hitStop > 0) {
     hitStop = Math.max(0, hitStop - rawDt);
     return;
   }
-  const simDt = rawDt;
+
+  // True 0.25x slow-motion during 1.5s Boss Finisher while countdown uses strict rawDt (never stalls!)
+  const simDt = bossKillSeq ? rawDt * 0.25 : rawDt;
   runTime += simDt;
-  Vfx.decayShake(rawDt);
   if (eventBannerTimer > 0) { eventBannerTimer -= rawDt; if (eventBannerTimer <= 0) document.getElementById('eventBanner').classList.add('hidden'); }
+
+  if (bossKillSeq) {
+    const b = bossKillSeq.boss;
+    b.flash = 0.08;
+    bossKillSeq.timer -= rawDt;
+    bossKillSeq.boomCd -= rawDt;
+
+    if (bossKillSeq.boomCd <= 0 && bossKillSeq.timer > 0.22) {
+      bossKillSeq.boomCd = 0.17;
+      bossKillSeq.boomCount++;
+      const bx = b.x + (Math.random() - 0.5) * 116;
+      const by = b.y + (Math.random() - 0.5) * 96;
+      const blastCol = bossKillSeq.boomCount % 2 === 0 ? '#ffe600' : (b.col || '#ff4d1a');
+      AudioSys.sfx(bossKillSeq.boomCount % 2 === 0 ? 'boom' : 'sub2');
+      Vfx.addShake(14 + Math.min(8, bossKillSeq.boomCount * 1.2));
+      Vfx.addBurst(bx, by, blastCol, 16, 290);
+      Vfx.addDebris(bx, by, b.col || '#ff4d1a', 6, 1.35);
+      Vfx.addDecal(bx, by, 'rgba(18,12,12,0.52)', 22 + Math.random() * 18, 'scorch');
+      Vfx.addShockwave(bx, by, 150 + Math.random() * 70, blastCol, { lineWidth: 5.5, life: 0.36, useRawDt: true });
+      Vfx.addExplosionGlow(bx, by, '#ffaa44', 155, 0.28, true);
+      Vfx.triggerScreenFlash('#ffffff', 0.1, 0.26);
+    }
+
+    if (bossKillSeq.timer <= 0.22 && !bossKillSeq.finalBlastDone) {
+      bossKillSeq.finalBlastDone = true;
+      AudioSys.sfx('ult');
+      AudioSys.sfx('boom');
+      Vfx.setShake(24);
+      Vfx.triggerScreenFlash('#ffffff', 0.38, 0.88);
+      Vfx.triggerChromatic(0.14, 1.5);
+      Vfx.addShockwave(b.x, b.y, 420, '#ffffff', { lineWidth: 12, life: 0.5, useRawDt: true });
+      Vfx.addShockwave(b.x, b.y, 310, '#ffe600', { lineWidth: 7, life: 0.44, useRawDt: true });
+      Vfx.addShockwave(b.x, b.y, 220, b.col || '#ff3d00', { lineWidth: 5, life: 0.38, useRawDt: true });
+      Vfx.addBurst(b.x, b.y, '#ffe600', 28, 380);
+      Vfx.addDebris(b.x, b.y, b.col || '#ff4d1a', 16, 1.6);
+      Vfx.addExplosionGlow(b.x, b.y, '#ffffff', 320, 0.45, true);
+      Vfx.addDecal(b.x, b.y, 'rgba(15,10,10,0.62)', 62, 'scorch');
+    }
+
+    if (bossKillSeq.timer <= 0) {
+      const seq = bossKillSeq;
+      bossKillSeq = null;
+      killEnemy(seq.boss, seq.src);
+      updateHUD();
+      return;
+    }
+  }
 
   // Style Meter Decay
   if (styleMeter > 0 || styleTier > 0) {
@@ -707,6 +836,7 @@ const update = (rawDt) => {
 
   if (bossWarnTimer > 0) {
     bossWarnTimer -= rawDt;
+    Vfx.updateAmbient(rawDt, stageObj.theme, W, H, 0, 0);
     if (bossWarnTimer <= 0) {
       document.getElementById('bossWarning').classList.add('hidden');
       if (gameMode === 'endless' && pendingEndlessBoss) {
@@ -735,7 +865,7 @@ const update = (rawDt) => {
   }
 
   // Spawner Logic (Endless vs Campaign)
-  if (gameMode === 'endless') {
+  if (!bossKillSeq && gameMode === 'endless') {
     const targetDensity = Math.min(34, 20 + Math.floor(runTime / 25) * 2);
     spawnTimer -= simDt;
     if (enemies.length < targetDensity && spawnTimer <= 0) {
@@ -755,7 +885,7 @@ const update = (rawDt) => {
         AudioSys.sfx('siren');
       }
     }
-  } else if (act <= 3) {
+  } else if (!bossKillSeq && act <= 3) {
     const targetDensity = difficulty ? 32 : 22;
     spawnTimer -= simDt;
     if (enemies.length < targetDensity && spawnTimer <= 0) {
@@ -796,12 +926,14 @@ const update = (rawDt) => {
   }
   moveWithWallSlide(player, player.vx * simDt, player.vy * simDt);
 
-  // Smooth Frame-Rate Independent Camera Follow
+  // Smooth Frame-Rate Independent Camera Follow + Parallax Ambient Particles
+  const prevCamX = cam.x, prevCamY = cam.y;
   const targetCamX = Math.max(0, Math.min(WORLD_W - W, player.x - W / 2));
   const targetCamY = Math.max(0, Math.min(WORLD_H - H, player.y - H / 2));
   const camLerp = 1 - Math.exp(-10 * rawDt);
   cam.x += (targetCamX - cam.x) * camLerp;
   cam.y += (targetCamY - cam.y) * camLerp;
+  Vfx.updateAmbient(simDt, stageObj.theme, W, H, cam.x - prevCamX, cam.y - prevCamY);
 
   player.afterimages = player.afterimages.filter(a => (a.life -= simDt) > 0);
   Vfx.updatePortals(simDt);
@@ -817,7 +949,7 @@ const update = (rawDt) => {
   while (angDiff < -Math.PI) angDiff += Math.PI * 2;
   player.ang += angDiff * (1 - Math.exp(-22 * rawDt));
 
-  if ((firing || mouse.down || keys.Space || (autoFire && target)) && player.fireCd <= 0) firePrimary();
+  if (!bossKillSeq && (firing || mouse.down || keys.Space || (autoFire && target)) && player.fireCd <= 0) firePrimary();
 
   // Mines
   for (let i = mines.length - 1; i >= 0; i--) {
@@ -849,12 +981,15 @@ const update = (rawDt) => {
   for (let i = bullets.length - 1; i >= 0; i--) {
     const b = bullets[i]; b.life -= simDt;
     if (b.homing && enemies.length) {
-      const t = enemies[0], ta = Math.atan2(t.y - b.y, t.x - b.x), spd = Math.hypot(b.vx, b.vy);
-      b.vx = b.vx * 0.86 + Math.cos(ta) * spd * 0.14; b.vy = b.vy * 0.86 + Math.sin(ta) * spd * 0.14;
+      const t = enemies.find(e => !e.dying);
+      if (t) {
+        const ta = Math.atan2(t.y - b.y, t.x - b.x), spd = Math.hypot(b.vx, b.vy);
+        b.vx = b.vx * 0.86 + Math.cos(ta) * spd * 0.14; b.vy = b.vy * 0.86 + Math.sin(ta) * spd * 0.14;
+      }
     }
     b.x += b.vx * simDt; b.y += b.vy * simDt;
     if (b.bfg) {
-      for (const e of [...enemies]) if (Math.hypot(e.x - b.x, e.y - b.y) < (b.ov ? 210 : 140) && Math.random() < 0.25) damageEnemy(e, b.dmg * 0.22, 7, 'pri', 1.2, null, null, 'void');
+      for (const e of [...enemies]) if (!e.dying && Math.hypot(e.x - b.x, e.y - b.y) < (b.ov ? 210 : 140) && Math.random() < 0.25) damageEnemy(e, b.dmg * 0.22, 7, 'pri', 1.2, null, null, 'void');
     }
     let hitWall = false;
     for (const p of pillars) if (b.x > p.x && b.x < p.x + p.w && b.y > p.y && b.y < p.y + p.h) hitWall = true;
@@ -885,7 +1020,7 @@ const update = (rawDt) => {
       continue;
     }
     for (const e of [...enemies]) {
-      if (b.hitSet.has(e)) continue;
+      if (e.dying || b.hitSet.has(e)) continue;
       if (Math.hypot(b.x - e.x, b.y - e.y) < e.r + b.r) {
         b.hitSet.add(e);
         if (b.slow) e.slow = b.slow;
@@ -899,7 +1034,7 @@ const update = (rawDt) => {
         if (b.pool) zones.push({ x: b.x, y: b.y, r: b.ov ? 110 : 68, dmg: b.dmg * 0.55, life: 3.2, tick: 0, hostile: false });
 
         if (b.bounces > 0) {
-          const next = enemies.find(ne => !b.hitSet.has(ne) && Math.hypot(ne.x - e.x, ne.y - e.y) < 280);
+          const next = enemies.find(ne => !ne.dying && !b.hitSet.has(ne) && Math.hypot(ne.x - e.x, ne.y - e.y) < 280);
           if (next) {
             b.bounces--;
             const spd = Math.hypot(b.vx, b.vy), na = Math.atan2(next.y - b.y, next.x - b.x);
@@ -920,7 +1055,7 @@ const update = (rawDt) => {
       if (z.hostile) {
         if (Math.hypot(player.x - z.x, player.y - z.y) < z.r && player.invuln <= 0) hitPlayer(12);
       } else {
-        for (const e of [...enemies]) if (Math.hypot(e.x - z.x, e.y - z.y) < z.r + e.r) damageEnemy(e, z.dmg, 3, 'pri', 1.0, null, null, 'toxic');
+        for (const e of [...enemies]) if (!e.dying && Math.hypot(e.x - z.x, e.y - z.y) < z.r + e.r) damageEnemy(e, z.dmg, 3, 'pri', 1.0, null, null, 'toxic');
       }
     }
     if (z.life <= 0) zones.splice(i, 1);
@@ -944,6 +1079,7 @@ const update = (rawDt) => {
 
   for (let i = enemies.length - 1; i >= 0; i--) {
     const e = enemies[i];
+    if (e.dying) continue;
     if (e.flash > 0) e.flash -= simDt;
     if (e.slow > 0) e.slow -= simDt;
     if (e.stunMob > 0) { e.stunMob -= simDt; continue; }
@@ -1125,7 +1261,15 @@ const drawSlayer = (p) => {
 
 const drawEnemy = (e) => {
   if (e.type === 'boss') {
-    drawBespokeBoss(ctx, e, runTime);
+    if (e.dying && bossKillSeq && bossKillSeq.finalBlastDone) return;
+    if (e.dying) {
+      ctx.save();
+      ctx.translate((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12);
+      drawBespokeBoss(ctx, e, runTime);
+      ctx.restore();
+    } else {
+      drawBespokeBoss(ctx, e, runTime);
+    }
   } else {
     ctx.fillStyle = 'rgba(0,0,0,0.48)';
     ctx.beginPath(); ctx.ellipse(e.x, e.y + e.r * 0.5, Math.max(1, e.r * 0.9), Math.max(1, e.r * 0.45), 0, 0, Math.PI * 2); ctx.fill();
@@ -1194,6 +1338,7 @@ const render = () => {
 
   for (const m of mines) { ctx.fillStyle = '#ff3d00'; ctx.beginPath(); safeArc(ctx, m.x, m.y, 9); ctx.fill(); ctx.strokeStyle = '#ffe600'; ctx.lineWidth = 2; ctx.beginPath(); safeArc(ctx, m.x, m.y, m.r * Math.max(0.05, 1 - m.t)); ctx.stroke(); }
   for (const p of pickups) { ctx.fillStyle = p.type === 'coin' ? '#ffd600' : '#4ade80'; ctx.beginPath(); safeArc(ctx, p.x, p.y, 7); ctx.fill(); }
+  Vfx.renderShellsAndDebris(ctx);
 
   const tgt = findNearestEnemy();
   if (tgt) {
@@ -1216,11 +1361,24 @@ const render = () => {
 
   for (const b of bullets) { ctx.fillStyle = b.col; ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r); ctx.fill(); }
   for (const b of eBullets) { ctx.fillStyle = b.col; ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r); ctx.fill(); }
+
+  // Dynamic Additive Lighting Layer (lighter blend mode) + Expanding Shockwaves
+  Vfx.renderDynamicLighting(ctx, cam, W, H, {
+    stageObj, player, bullets, eBullets, zones, altar,
+    activeEvent, mines, pickups, pillars, boss, bossKillSeq, runTime
+  });
+  Vfx.renderShockwaves(ctx);
   Vfx.renderParticlesAndTexts(ctx);
   ctx.restore();
 
+  // Dynamic Environmental Vignette + 8-Stage Ambient Particles
+  Vfx.renderEnvironmentLayer(ctx, W, H, stageObj.theme, runTime);
+
+  // Screen-space 0.12s Chromatic Aberration & White Impact/Finisher Flash
+  Vfx.renderScreenFx(ctx, W, H);
+
   // Off-screen Directional Arrow
-  const arrowTarget = activeEvent ? (activeEvent.type === 'golden' ? enemies.find(e => e.type === 'golden') : activeEvent) : enemies[0];
+  const arrowTarget = activeEvent ? (activeEvent.type === 'golden' ? enemies.find(e => e.type === 'golden') : activeEvent) : enemies.find(e => !e.dying);
   if (arrowTarget) {
     const sx = arrowTarget.x - cam.x, sy = arrowTarget.y - cam.y;
     if (sx < 24 || sx > W - 24 || sy < 24 || sy > H - 24) {
