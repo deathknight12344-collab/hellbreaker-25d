@@ -12,7 +12,7 @@ button { touch-action: manipulation; user-select: none; -webkit-user-select: non
 /* Overlays (Smooth mobile vertical scrolling, never locked by global touch-action: none) */
 .overlay { position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; background: radial-gradient(circle at center, rgba(48,10,16,0.92), rgba(6,4,9,0.98)); padding: 10px; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; }
 .panel { width: 100%; max-width: 900px; max-height: calc(100dvh - 20px); margin: auto 0; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; background: var(--panel); border: 1.5px solid rgba(255,42,31,0.68); border-radius: 12px; padding: 14px 16px 20px; box-shadow: 0 0 38px rgba(255,35,0,0.28), inset 0 0 24px rgba(255,42,31,0.08); }
-.overlay button, .overlay .btn, .overlay .branch-btn, .overlay .stage-card, .overlay .affix-chip, .overlay .drone-card, .overlay .wupg-card, .overlay .arm-item, .overlay .rune-card, .overlay .switch, .overlay .class-card { touch-action: pan-y; }
+.overlay button, .overlay .btn, .overlay .branch-btn, .overlay .stage-card, .overlay .affix-chip, .overlay .drone-card, .overlay .wupg-card, .overlay .arm-item, .overlay .rune-card, .overlay .switch, .overlay .class-card, .overlay .subw-card { touch-action: pan-y; }
 .title-main { font-size: clamp(19px, 4.5vw, 31px); font-weight: 900; letter-spacing: 1.4px; text-align: center; background: linear-gradient(180deg, #fff 10%, #ff9100 55%, #ff1e00 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
 .subtitle { text-align: center; font-size: 11px; color: var(--gold); letter-spacing: 0.8px; margin: 2px 0 10px; font-weight: 800; }
 
@@ -111,8 +111,11 @@ button { touch-action: manipulation; user-select: none; -webkit-user-select: non
 #shieldWrap { margin-top: 3px; height: 6px; background: rgba(255,255,255,0.14); border-radius: 3px; overflow: hidden; }
 #shieldFill { height: 100%; width: 100%; background: linear-gradient(90deg, #d0e8ff, #ffffff); transition: width 0.08s; }
 #shieldFill.broken { background: #ffd000; }
+#resWrap { margin-top: 3px; height: 4px; background: rgba(255,145,0,0.18); border-radius: 3px; overflow: hidden; }
+#resFill { height: 100%; width: 0%; background: linear-gradient(90deg, #f59e0b, #ff9100, #ffe600); transition: width 0.08s; }
+#resFill.vuln { background: linear-gradient(90deg, #ff1744, #ff9100); box-shadow: 0 0 8px #ff9100; }
 
-#eventBanner { position: absolute; top: 112px; left: 50%; transform: translateX(-50%); background: linear-gradient(90deg, rgba(165,18,0,0.95), rgba(255,120,0,0.95)); color: #fff; font-size: 12px; font-weight: 900; padding: 5px 14px; border-radius: 7px; border: 1px solid #ffe066; box-shadow: 0 0 18px rgba(255,110,0,0.55); white-space: nowrap; }
+#eventBanner { position: absolute; top: 118px; left: 50%; transform: translateX(-50%); background: linear-gradient(90deg, rgba(165,18,0,0.95), rgba(255,120,0,0.95)); color: #fff; font-size: 12px; font-weight: 900; padding: 5px 14px; border-radius: 7px; border: 1px solid #ffe066; box-shadow: 0 0 18px rgba(255,110,0,0.55); white-space: nowrap; }
 #bossWarning { position: fixed; inset: 0; z-index: 24; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(140,0,0,0.32); pointer-events: none; animation: warnFlash 0.35s infinite alternate; }
 #bossWarning h1 { font-size: clamp(26px, 7vw, 52px); font-weight: 900; color: #ff2a00; text-shadow: 0 0 24px #ff0000, 0 2px 0 #fff; letter-spacing: 3px; }
 #bossWarning p { font-size: 15px; font-weight: 900; color: #ffe600; margin-top: 6px; text-shadow: 0 2px 8px #000; }
@@ -125,9 +128,7 @@ button { touch-action: manipulation; user-select: none; -webkit-user-select: non
 #weaponBar { position: absolute; bottom: 6px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px; max-width: 96vw; overflow-x: auto; -webkit-overflow-scrolling: touch; touch-action: pan-x; padding: 4px; background: rgba(10,8,14,0.84); border-radius: 10px; border: 1px solid rgba(255,255,255,0.16); pointer-events: auto; z-index: 15; }
 .w-slot { position: relative; min-width: 58px; padding: 5px 6px; border-radius: 7px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.15); color: #ddd; font-size: 10px; font-weight: 800; text-align: center; cursor: pointer; flex-shrink: 0; touch-action: pan-x; }
 .w-slot.act { background: rgba(255,55,20,0.4); border-color: #ff6b3d; color: #fff; box-shadow: 0 0 10px rgba(255,55,20,0.45); }
-.w-slot.weak-glow { border-color: #ffd000; box-shadow: 0 0 10px rgba(255,208,0,0.65); }
 .w-slot.locked { opacity: 0.25; pointer-events: none; }
-.w-weak { position: absolute; top: -5px; right: -2px; background: #ffd000; color: #1a0c00; font-size: 8.5px; font-weight: 900; padding: 1px 4px; border-radius: 3px; }
 
 /* Right Side Ergonomic Arc Cluster */
 #ctrlRight { position: absolute; right: 10px; bottom: 54px; width: 215px; height: 205px; pointer-events: none; z-index: 15; }
@@ -167,6 +168,19 @@ button { touch-action: manipulation; user-select: none; -webkit-user-select: non
 .affix-desc { font-size: 10px; color: #d6c8c2; line-height: 1.3; }
 
 .arm-sec-title { font-size: 12.5px; font-weight: 900; color: var(--cyan); margin: 12px 0 6px; padding-bottom: 4px; border-bottom: 1px solid rgba(0,229,255,0.22); }
+.subw-wrap { display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px; touch-action: pan-y; }
+.subw-col { background: rgba(255,255,255,0.025); border: 1px solid rgba(255,255,255,0.12); border-radius: 9px; padding: 8px 9px 9px; touch-action: pan-y; }
+.subw-col-head { font-size: 11.5px; font-weight: 900; color: #ffe082; margin-bottom: 7px; }
+.subw-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+.subw-card { display: flex; flex-direction: column; justify-content: space-between; gap: 5px; background: rgba(255,255,255,0.035); border: 1.5px solid rgba(255,255,255,0.14); border-radius: 8px; padding: 8px 9px; cursor: pointer; transition: border-color 0.12s, background 0.12s, box-shadow 0.12s; min-width: 0; }
+.subw-card.sel { border-color: var(--sub-col, #ffd000); background: rgba(255,208,0,0.11); box-shadow: 0 0 12px rgba(255,208,0,0.22); }
+.subw-top { display: flex; justify-content: space-between; align-items: center; gap: 4px; }
+.subw-name { font-size: 12.5px; font-weight: 900; color: #fff; }
+.subw-tag { font-size: 9px; font-weight: 900; color: #0a0a0f; background: var(--sub-col, #00e5ff); padding: 1px 5px; border-radius: 4px; white-space: nowrap; }
+.subw-desc { font-size: 10.5px; color: #dcd0ca; line-height: 1.35; }
+.subw-foot { text-align: right; font-size: 10px; font-weight: 900; color: var(--muted); }
+.subw-card.sel .subw-foot { color: var(--gold); }
+
 .drone-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(245px, 1fr)); gap: 8px; margin-bottom: 10px; }
 .drone-card { background: rgba(0,229,255,0.045); border: 1px solid rgba(0,229,255,0.22); border-radius: 9px; padding: 10px; display: flex; flex-direction: column; justify-content: space-between; gap: 7px; }
 .drone-card.equipped { border-color: #ffd000; background: rgba(255,208,0,0.1); box-shadow: 0 0 14px rgba(255,208,0,0.24); }
@@ -192,7 +206,7 @@ button { touch-action: manipulation; user-select: none; -webkit-user-select: non
   .overlay { padding: 6px; }
   .panel { max-height: calc(100dvh - 12px); padding: 12px 10px 26px; }
   .chapter-grid, .affix-grid { grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); }
-  .armory-grid, .drone-grid, .wupg-grid, .bounty-grid, .pause-chip-grid, .class-grid { grid-template-columns: 1fr; }
+  .armory-grid, .drone-grid, .wupg-grid, .bounty-grid, .pause-chip-grid, .class-grid, .subw-grid { grid-template-columns: 1fr; }
   .branch-wrap { grid-template-columns: 1fr; }
   .settings-bar { flex-direction: column; align-items: stretch; }
 }

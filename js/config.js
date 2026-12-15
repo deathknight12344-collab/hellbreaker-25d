@@ -11,16 +11,20 @@ export const ELEM_META = {
   void:  { ico: '🌌', col: '#e040fb', name: '虛空' }
 };
 
-// 8 Weapons aligned with the 8 Stage Bosses
+// 12 Main Weapons aligned with the 12 Campaign Stages (v6.2 Resonance & Arsenal)
 export const WEAPONS = [
-  { id:0, name:'雙管散彈槍',     short:'散彈', elem:'fire',  cd:0.44, dmg:18, spd:820,  col:'#ff6d3d', pellets:5, spread:0.32, range:460, kb:150 },
-  { id:1, name:'脈衝突擊槍',     short:'脈衝', elem:'volt',  cd:0.14, dmg:19, spd:900,  col:'#00e5ff', pellets:1, spread:0.05, range:720 },
-  { id:2, name:'絕對零度光束',   short:'極凍', elem:'ice',   cd:0.18, dmg:19, spd:850,  col:'#7ce8ff', pellets:2, spread:0.11, range:620, slow:2.5 },
-  { id:3, name:'腐蝕酸液砲',     short:'酸液', elem:'toxic', cd:0.30, dmg:25, spd:680,  col:'#76ff03', pellets:1, spread:0.07, range:640, pool:true },
-  { id:4, name:'磁軌貫穿砲',     short:'磁軌', elem:'volt',  cd:0.64, dmg:80, spd:1560, col:'#c084fc', pellets:1, spread:0,    range:960, pierce:true },
-  { id:5, name:'爆裂火箭筒',     short:'火箭', elem:'fire',  cd:0.60, dmg:62, spd:640,  col:'#ff3d00', pellets:1, spread:0.03, range:780, blast:106 },
-  { id:6, name:'重型電漿加農',   short:'電漿', elem:'volt',  cd:0.26, dmg:36, spd:780,  col:'#38bdf8', pellets:1, spread:0.04, range:760, blast:64 },
-  { id:7, name:'末日奇點砲',     short:'奇點', elem:'void',  cd:0.95, dmg:96, spd:360,  col:'#e040fb', pellets:1, spread:0,    range:880, bfg:true }
+  { id:0,  name:'雙管散彈槍',   short:'散彈',   elem:'fire',  cd:0.44, dmg:18, spd:820,  col:'#ff6d3d', pellets:5, spread:0.32, range:460, kb:150 },
+  { id:1,  name:'脈衝突擊槍',   short:'脈衝',   elem:'volt',  cd:0.14, dmg:19, spd:900,  col:'#00e5ff', pellets:1, spread:0.05, range:720 },
+  { id:2,  name:'絕對零度光束', short:'極凍',   elem:'ice',   cd:0.18, dmg:19, spd:850,  col:'#7ce8ff', pellets:2, spread:0.11, range:620, slow:2.5 },
+  { id:3,  name:'腐蝕酸液砲',   short:'酸液',   elem:'toxic', cd:0.30, dmg:25, spd:680,  col:'#76ff03', pellets:1, spread:0.07, range:640, pool:true },
+  { id:4,  name:'磁軌貫穿砲',   short:'磁軌',   elem:'volt',  cd:0.64, dmg:80, spd:1560, col:'#c084fc', pellets:1, spread:0,    range:960, pierce:true },
+  { id:5,  name:'爆裂火箭筒',   short:'火箭',   elem:'fire',  cd:0.60, dmg:62, spd:640,  col:'#ff3d00', pellets:1, spread:0.03, range:780, blast:106 },
+  { id:6,  name:'重型電漿加農', short:'電漿',   elem:'volt',  cd:0.26, dmg:36, spd:780,  col:'#38bdf8', pellets:1, spread:0.04, range:760, blast:64 },
+  { id:7,  name:'末日奇點砲',   short:'奇點',   elem:'void',  cd:0.95, dmg:96, spd:360,  col:'#e040fb', pellets:1, spread:0,    range:880, bfg:true },
+  { id:8,  name:'轉輪加特林',   short:'加特林', elem:'fire',  cd:0.15, dmg:15, spd:960,  col:'#fb923c', pellets:1, spread:0.11, range:720, spinup:true },
+  { id:9,  name:'幽能斬艦刀',   short:'斬艦刀', elem:'void',  cd:0.36, dmg:52, spd:680,  col:'#38bdf8', pellets:1, spread:0.02, range:380, pierce:true, bladeWave:true, sliceBullets:true },
+  { id:10, name:'天網蜂群飛彈', short:'蜂群',   elem:'volt',  cd:0.50, dmg:24, spd:580,  col:'#facc15', pellets:4, spread:0.68, range:840, blast:54, swarm:true },
+  { id:11, name:'次元重力砲',   short:'重力砲', elem:'ice',   cd:0.78, dmg:68, spd:500,  col:'#a855f7', pellets:1, spread:0,    range:760, pierce:true, slow:3.0, gravityCannon:true }
 ];
 
 // 3 Campaign Chapters (12 Stages total, v6.2)
@@ -31,35 +35,36 @@ export const CHAPTERS = [
 ];
 
 // 12 Themed Stages with distinct floor styles, obstacle aesthetics, and bespoke Boss IDs (0..11)
+// All weapons deal full 100% base damage to every Boss via the universal Armor-Break Resonance system
 export const STAGES = [
-  { id:0,  chapter:1, name:'煉獄熔爐',   boss:'熔核巨魔「伊弗利特」',     rewardW:0, weak:2, weakTxt:'❄️冰凍', theme:'lava',
+  { id:0,  chapter:1, name:'煉獄熔爐',   boss:'熔核巨魔「伊弗利特」',     rewardW:0,  theme:'lava',
     pal:['#21100e','#331814','#ff4d1a'], obs:[[450,350,115,82],[1115,350,115,82],[775,720,145,82]] },
-  { id:1,  chapter:1, name:'幽暗反應爐', boss:'電弧機甲「泰坦零號」',     rewardW:1, weak:3, weakTxt:'☠️毒素', theme:'reactor',
+  { id:1,  chapter:1, name:'幽暗反應爐', boss:'電弧機甲「泰坦零號」',     rewardW:1,  theme:'reactor',
     pal:['#0e1826','#17273d','#00e5ff'], obs:[[430,525,105,110],[1145,525,105,110],[775,310,135,72],[775,795,135,72]] },
-  { id:2,  chapter:1, name:'極寒冰封窖', boss:'寒霜巫妖「霜骸領主」',     rewardW:2, weak:0, weakTxt:'🔥火焰', theme:'cryo',
+  { id:2,  chapter:1, name:'極寒冰封窖', boss:'寒霜巫妖「霜骸領主」',     rewardW:2,  theme:'cryo',
     pal:['#0f212e','#1a374a','#7ce8ff'], obs:[[435,370,105,82],[1140,370,105,82],[435,745,105,82],[1140,745,105,82]] },
-  { id:3,  chapter:1, name:'腐蝕毒霧沼', boss:'劇毒母體「瘟疫蛛后」',     rewardW:3, weak:0, weakTxt:'🔥火焰', theme:'toxic',
+  { id:3,  chapter:1, name:'腐蝕毒霧沼', boss:'劇毒母體「瘟疫蛛后」',     rewardW:3,  theme:'toxic',
     pal:['#111e10','#1b3019','#76ff03'], obs:[[775,510,140,110],[390,330,95,95],[1185,720,95,95]] },
-  { id:4,  chapter:2, name:'電磁高塔',   boss:'風暴核心「磁暴女武神」',   rewardW:4, weak:2, weakTxt:'❄️冰凍', theme:'emp',
+  { id:4,  chapter:2, name:'電磁高塔',   boss:'風暴核心「磁暴女武神」',   rewardW:4,  theme:'emp',
     pal:['#181028','#281a42','#c084fc'], obs:[[510,500,115,120],[1055,500,115,120]] },
-  { id:5,  chapter:2, name:'血肉祭壇',   boss:'深紅屠夫「嗜血魔神」',     rewardW:5, weak:1, weakTxt:'⚡電擊', theme:'flesh',
+  { id:5,  chapter:2, name:'血肉祭壇',   boss:'深紅屠夫「嗜血魔神」',     rewardW:5,  theme:'flesh',
     pal:['#260c10','#3b141a','#ff1744'], obs:[[530,350,120,76],[1030,350,120,76],[530,730,120,76],[1030,730,120,76]] },
-  { id:6,  chapter:2, name:'軌道廢墟',   boss:'殲星戰艦「虛空監察者」',   rewardW:6, weak:3, weakTxt:'☠️毒素', theme:'orbital',
+  { id:6,  chapter:2, name:'軌道廢墟',   boss:'殲星戰艦「虛空監察者」',   rewardW:6,  theme:'orbital',
     pal:['#1a1e24','#293038','#facc15'], obs:[[780,350,120,82],[515,650,115,92],[1050,650,115,92]] },
-  { id:7,  chapter:2, name:'煉獄王座',   boss:'煉獄大君「阿薩托斯・改」', rewardW:7, weak:-1, weakTxt:'⚡元素連攜', theme:'throne',
+  { id:7,  chapter:2, name:'煉獄王座',   boss:'煉獄大君「阿薩托斯・改」', rewardW:7,  theme:'throne',
     pal:['#16070d','#290d16','#ffd000'], obs:[[480,430,112,112],[1088,430,112,112],[775,775,145,82]] },
-  { id:8,  chapter:3, name:'骸骨荒原',   boss:'骨龍霸主・尼德霍格',       rewardW:-1, rewardTxt:'🪙 終焉賞金', weak:0, weakTxt:'🔥火焰', theme:'bone',
+  { id:8,  chapter:3, name:'骸骨荒原',   boss:'骨龍霸主・尼德霍格',       rewardW:8,  theme:'bone',
     pal:['#1a1613','#2c2520','#e7d7c1'], obs:[[440,380,108,86],[1132,380,108,86],[780,740,132,80]] },
-  { id:9,  chapter:3, name:'量子迷宮',   boss:'鏡像幻影・零度分身',       rewardW:-1, rewardTxt:'🪙 終焉賞金', weak:1, weakTxt:'⚡電擊', theme:'quantum',
+  { id:9,  chapter:3, name:'量子迷宮',   boss:'鏡像幻影・零度分身',       rewardW:9,  theme:'quantum',
     pal:['#071521','#0f283d','#22d3ee'], obs:[[470,490,96,116],[1114,490,96,116],[785,320,120,70],[785,780,120,70]] },
-  { id:10, chapter:3, name:'血月尖塔',   boss:'猩紅女皇・卡蜜拉',         rewardW:-1, rewardTxt:'🪙 終焉賞金', weak:2, weakTxt:'❄️冰凍', theme:'bloodmoon',
+  { id:10, chapter:3, name:'血月尖塔',   boss:'猩紅女皇・卡蜜拉',         rewardW:10, theme:'bloodmoon',
     pal:['#1c0710','#320d1c','#f43f5e'], obs:[[455,365,108,84],[1115,365,108,84],[455,740,108,84],[1115,740,108,84]] },
-  { id:11, chapter:3, name:'次元終點',   boss:'創世機神・歐米茄零式',     rewardW:-1, rewardTxt:'🏆 終焉聖冠', weak:-1, weakTxt:'⚡元素連攜', theme:'omega',
+  { id:11, chapter:3, name:'次元終點',   boss:'創世機神・歐米茄零式',     rewardW:11, theme:'omega',
     pal:['#0a081c','#161338','#f59e0b'], obs:[[470,415,112,96],[1098,415,112,96],[780,765,140,78]] }
 ];
 
 export const ENDLESS_ARENA = {
-  id: 99, name: '無盡煉獄競技場', boss: '隨機專屬魔王', rewardW: -1, weak: -1, weakTxt: '元素連攜', theme: 'throne',
+  id: 99, name: '無盡煉獄競技場', boss: '隨機專屬魔王', rewardW: -1, theme: 'throne',
   pal: ['#1a080c', '#2e0e14', '#ff2a00'],
   obs: [[460,360,110,80],[1110,360,110,80],[460,720,110,80],[1110,720,110,80]]
 };
@@ -68,8 +73,8 @@ export const ENDLESS_ARENA = {
 export const RUNES = [
   { id:'dashMine',  gold:true, ico:'💣', name:'衝刺爆破',   desc:'每次衝刺在原地留下一顆延時高爆核彈，炸飛追兵！' },
   { id:'ricochet',  gold:true, ico:'⚡', name:'彈幕彈射',   desc:'主武器命中敵人後，自動折射彈跳至附近最多 2 隻怪！' },
-  { id:'dualSub',   gold:true, ico:'🚀', name:'雙副武連動', desc:'施放 #2 電漿砲時，自動免費加碼齊射一輪 #1 微飛彈！' },
-  { id:'chainSub1', gold:true, ico:'💥', name:'連鎖引爆',   desc:'被 #1 微飛彈擊殺的敵人，會引發二次範圍高爆衝擊！' },
+  { id:'dualSub',   gold:true, ico:'🚀', name:'雙副武連動', desc:'施放 #2 中冷卻副武時，自動免費加碼發動一次 #1 副武！' },
+  { id:'chainSub1', gold:true, ico:'💥', name:'連鎖引爆',   desc:'被 #1 副武擊殺的敵人，會引發二次範圍高爆衝擊！' },
   { id:'grazeHeal', gold:true, ico:'✨', name:'極限擦彈',   desc:'衝刺閃過敵方子彈時，回復 5% 最大生命並縮短大絕 2秒冷卻！' },
   { id:'bloodRage', gold:true, ico:'🩸', name:'血怒狂戰',   desc:'血量越低越狂暴，最高提升 +60% 射速與暴擊率！' },
   { id:'dmg',       gold:false, ico:'🔥', name:'火力強化',  desc:'所有武器與技能傷害 +22%' },
@@ -140,8 +145,88 @@ export const WEAPON_AWAKENINGS = {
   7: {
     A: { id: 'gravityWell',   name: '重力黑洞井', desc: '奇點球飛行中強力牽引 240px 內怪群至中心並高頻虛空絞殺！' },
     B: { id: 'binaryCollapse',name: '雙星坍縮彈', desc: '齊發兩顆高速坍縮奇點（速度 +75%、射速 +22%），終點引發虛空坍縮爆破！' }
+  },
+  8: {
+    A: { id: 'incendiaryBelt', name: '燃燒彈鏈', desc: '加特林全速傾瀉燃燒穿甲彈，傷害 +28%、破盾 +35%，高轉速命中留存烈焰焦土！' },
+    B: { id: 'twinRotary',     name: '雙聯超頻機砲', desc: '升級為雙管並行掃射（2 發/次）並提升最高轉速射速 +25%，彈幕極限傾瀉！' }
+  },
+  9: {
+    A: { id: 'phantomCrescent', name: '幻影三連斬', desc: '揮出三道扇形穿透月牙劍氣，大範圍橫掃敵陣並同時劈碎整排敵方彈幕！' },
+    B: { id: 'voidCleaver',     name: '虛空斷界斬', desc: '釋放巨型斷界斬波（傷害 1.85x、射程 +45%、無視舉盾並 2.0x 破盾）！' }
+  },
+  10: {
+    A: { id: 'hiveBarrage',     name: '蜂巢飽和齊射', desc: '單輪發射增至 7 枚多目標自動追蹤微飛彈，全面鎖定並覆蓋整片戰場！' },
+    B: { id: 'empTorpedo',      name: '電磁破甲魚雷', desc: '轉化為 3 枚重型電磁魚雷（傷害 1.9x、爆炸半徑 96、2.2x 破盾並觸發連鎖電弧）！' }
+  },
+  11: {
+    A: { id: 'eventHorizon',    name: '視界坍縮場', desc: '延時空間坍縮半徑擴大至 210、傷害 +55%，強烈牽引怪群並留下極凍力場！' },
+    B: { id: 'chronoPulse',     name: '時空雙重震爆', desc: '射速 +22%，命中即刻引發一次重力震爆並於 0.65 秒後再度引爆 2.0x 破盾坍縮！' }
   }
 };
+
+// Customizable Subweapon Loadouts (v6.2, saved to localStorage, backward-compatible)
+export const DEFAULT_SUB1_ID = 'missile';
+export const DEFAULT_SUB2_ID = 'plasma';
+
+export const SUB1_DEFS = [
+  {
+    id: 'missile',
+    ico: '🚀',
+    name: '追蹤微飛彈',
+    tag: '擊殺掉血球',
+    btnLabel: '🚀<br>微飛彈',
+    col: '#ff9100',
+    desc: '原版 5 枚追蹤微飛彈齊射＋近身震爆，擊殺敵人必定掉落補血球！'
+  },
+  {
+    id: 'chainsaw',
+    ico: '🪚',
+    name: '鏈鋸衝擊波',
+    tag: '切彈＋吸血',
+    btnLabel: '🪚<br>鏈鋸波',
+    col: '#ff1744',
+    desc: '向前方釋放寬扇形電鋸衝擊波，劈碎敵彈、造成高額撕裂傷害並直接吸血回復！'
+  },
+  {
+    id: 'arcChain',
+    ico: '⚡',
+    name: '閃電弧光鎖鏈',
+    tag: '彈跳麻痺',
+    btnLabel: '⚡<br>電弧鏈',
+    col: '#00e5ff',
+    desc: '釋放高壓閃電鎖鏈於最多 6 名敵人間高速彈跳麻痺目標，擊殺掉落補血球！'
+  }
+];
+
+export const SUB2_DEFS = [
+  {
+    id: 'plasma',
+    ico: '🔮',
+    name: '貫穿電漿砲',
+    tag: '超高破盾',
+    btnLabel: '🔮<br>電漿砲',
+    col: '#c47aff',
+    desc: '原版超高破盾貫穿電漿光束＋終點高壓電磁震爆（觸發無人機超載）！'
+  },
+  {
+    id: 'singularityMine',
+    ico: '🌌',
+    name: '奇點黑洞雷',
+    tag: '聚怪坍縮',
+    btnLabel: '🌌<br>黑洞雷',
+    col: '#a855f7',
+    desc: '投擲重力奇點黑洞雷，持續 1.2 秒強力聚怪牽引後引發毀滅性空間坍縮爆破！'
+  },
+  {
+    id: 'orbitalBarrage',
+    ico: '☄️',
+    name: '軌道高爆霰彈幕',
+    tag: '扇形轟炸',
+    btnLabel: '☄️<br>高爆幕',
+    col: '#ff5722',
+    desc: '向前方大扇形連發高爆破盾轟炸彈幕，覆蓋廣域並重創魔王護盾與共振值！'
+  }
+];
 
 // 3 Tactical Drones (3-choose-1 active deployment, unlock & upgrade with Soul Coins)
 export const DRONE_DEFS = [
@@ -346,6 +431,10 @@ export const createDefaultSave = () => {
     drones: {
       equipped: null,
       levels: { vulcan: 0, medic: 0, aegis: 0 }
+    },
+    subWeapons: {
+      sub1: DEFAULT_SUB1_ID,
+      sub2: DEFAULT_SUB2_ID
     },
     weaponUpg,
     weaponBranch,

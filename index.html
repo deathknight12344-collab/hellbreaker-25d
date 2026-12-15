@@ -48,6 +48,7 @@
     <div class="boss-head"><span id="bossName">BOSS</span><span id="bossX" class="boss-x">x3</span></div>
     <div id="bossTrack"><div id="bossBgFill"></div><div id="bossFill"></div></div>
     <div id="shieldWrap"><div id="shieldFill"></div></div>
+    <div id="resWrap" title="火力破甲共振條（滿值引爆真傷＋4秒易傷+25%）"><div id="resFill"></div></div>
   </div>
   <div id="eventBanner" class="hidden">⚡ 戰場突變</div>
 
@@ -71,7 +72,7 @@
 <div id="hubOverlay" class="overlay">
   <div class="panel">
     <div class="title-main">HELLBREAKER 2.5D：煉獄獵殺</div>
-    <div class="subtitle">v6.2 第 3 章「終焉星域」12 大史詩戰役｜三大機甲職業＋十二大專屬動態魔王決戰</div>
+    <div class="subtitle">v6.2 終焉星域 12 關｜三機甲職業＋12 把覺醒主武＋副武自由裝配＋火力破甲共振</div>
     <div class="top-bar">
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
         <span class="badge gold">🪙 魂幣：<b id="hubCoins">0</b></span>
@@ -144,8 +145,8 @@
       <button id="btnStartStage" class="btn" style="padding:10px 28px;font-size:15px">⚔️ 進入戰役關卡</button>
     </div>
     <div style="text-align:center;font-size:11px;color:var(--muted);margin-top:8px">
-      元素連攜：❄️+🔥 碎冰重擊(2.8x) ｜ ☠️+⚡ 毒氣引爆 ｜ 🔥+⚡ 超載震爆 ｜ #2/大絕招同步觸發無人機 4 秒超載！<br>
-      電腦操作：WASD移動、左鍵/Space射擊、Shift衝刺、Q #1、E #2、R大絕、F或1-8切槍、ESC/P暫停
+      💥 火力破甲共振：任意主武皆對魔王造成 100% 傷害，持續命中與元素連攜滿值即引爆範圍真傷＋4秒易傷(+25%)！<br>
+      電腦操作：WASD移動、左鍵/Space射擊、Shift衝刺、Q #1、E #2、R大絕、F或1-0/-/=切槍、ESC/P暫停
     </div>
   </div>
 </div>
@@ -154,7 +155,7 @@
 <div id="armoryOverlay" class="overlay hidden">
   <div class="panel">
     <div class="top-bar">
-      <h3 style="color:var(--gold)">⚙️ 煉獄軍械庫（永久強化）</h3>
+      <h3 style="color:var(--gold)">⚙️ 煉獄軍械庫（永久強化與配裝）</h3>
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
         <span class="badge gold">🪙 <b id="armCoins">0</b></span>
         <button id="btnGiveCoins" class="btn gold">💰 +5000 試玩魂幣</button>
@@ -164,9 +165,11 @@
     </div>
     <div class="arm-sec-title">🛡️ 動力裝甲與核心模組</div>
     <div id="armoryGrid" class="armory-grid"></div>
+    <div class="arm-sec-title">💥 副武器技能自由裝配（#1 短冷卻 3 選 1 ｜ #2 中冷卻 3 選 1）</div>
+    <div id="subWeaponGrid" class="subw-wrap"></div>
     <div class="arm-sec-title">🤖 戰術無人機（3 選 1 出戰｜施放 #2 / 大絕招觸發 4 秒連攜超載）</div>
     <div id="droneGrid" class="drone-grid"></div>
-    <div class="arm-sec-title">🔫 主武器強化與覺醒改造（滿級 Lv.5 開放 A / B 雙分支自由切換）</div>
+    <div class="arm-sec-title">🔫 12 把主武器強化與覺醒改造（滿級 Lv.5 開放 A / B 雙分支自由切換）</div>
     <div id="weaponUpgGrid" class="wupg-grid"></div>
   </div>
 </div>
