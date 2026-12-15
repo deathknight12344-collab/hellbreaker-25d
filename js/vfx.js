@@ -67,6 +67,63 @@ export const buildFloorCache = (ctx, st) => {
     c.fillStyle = st.pal[2];
     c.globalAlpha = 0.22;
     for (let i = 0; i < 256; i += 32) c.fillRect(i, 124, 14, 6);
+  } else if (st.theme === 'bone') {
+    // Fossilized rib-cracks & skeletal dust markings
+    c.strokeStyle = st.pal[2];
+    c.lineWidth = 2.2;
+    c.globalAlpha = 0.22;
+    c.beginPath();
+    c.moveTo(16, 48); c.lineTo(84, 72); c.lineTo(140, 44); c.lineTo(232, 80);
+    c.moveTo(40, 196); c.lineTo(118, 168); c.lineTo(192, 212);
+    c.stroke();
+    c.fillStyle = st.pal[2];
+    c.globalAlpha = 0.14;
+    c.beginPath();
+    c.ellipse(64, 128, 16, 6, 0.35, 0, Math.PI * 2);
+    c.ellipse(192, 128, 14, 5, -0.4, 0, Math.PI * 2);
+    c.fill();
+  } else if (st.theme === 'quantum') {
+    // Holographic diamond lattice & quantum nodes
+    c.strokeStyle = st.pal[2];
+    c.lineWidth = 1.6;
+    c.globalAlpha = 0.28;
+    c.beginPath();
+    c.moveTo(128, 0); c.lineTo(256, 128); c.lineTo(128, 256); c.lineTo(0, 128); c.closePath();
+    c.moveTo(64, 64); c.lineTo(192, 64); c.lineTo(192, 192); c.lineTo(64, 192); c.closePath();
+    c.stroke();
+    c.fillStyle = '#a855f7';
+    c.globalAlpha = 0.22;
+    c.fillRect(124, 124, 8, 8);
+  } else if (st.theme === 'bloodmoon') {
+    // Gothic crimson ritual arcs & blood-spire tiling
+    c.strokeStyle = st.pal[2];
+    c.lineWidth = 2;
+    c.globalAlpha = 0.26;
+    c.beginPath();
+    c.arc(128, 128, 72, 0, Math.PI * 2);
+    c.moveTo(0, 128); c.lineTo(256, 128);
+    c.moveTo(128, 0); c.lineTo(128, 256);
+    c.stroke();
+    c.fillStyle = '#fb7185';
+    c.globalAlpha = 0.12;
+    c.beginPath();
+    c.arc(128, 128, 22, 0, Math.PI * 2);
+    c.fill();
+  } else if (st.theme === 'omega') {
+    // Celestial dimensional star-grid & gold/cyan core rings
+    c.strokeStyle = st.pal[2];
+    c.lineWidth = 1.8;
+    c.globalAlpha = 0.26;
+    c.beginPath();
+    c.arc(128, 128, 96, 0, Math.PI * 2);
+    c.arc(128, 128, 42, 0, Math.PI * 2);
+    c.stroke();
+    c.strokeStyle = '#38bdf8';
+    c.globalAlpha = 0.2;
+    c.beginPath();
+    c.moveTo(0, 0); c.lineTo(256, 256);
+    c.moveTo(256, 0); c.lineTo(0, 256);
+    c.stroke();
   } else {
     c.beginPath();
     c.moveTo(0, 128); c.lineTo(256, 128);
@@ -84,14 +141,18 @@ const glowSpriteCache = {};
 const vignetteCache = {};
 
 const THEME_AMBIENCE = {
-  lava:    { edge: 'rgba(54,10,4,0.72)',  mid: 'rgba(130,30,6,0.14)',  wash: 'rgba(255,77,26,0.045)',  glow: '#ff4d1a' },
-  reactor: { edge: 'rgba(4,16,38,0.74)',  mid: 'rgba(0,78,125,0.14)',  wash: 'rgba(0,229,255,0.04)',   glow: '#00e5ff' },
-  cryo:    { edge: 'rgba(6,24,44,0.70)',  mid: 'rgba(42,130,175,0.14)',wash: 'rgba(124,232,255,0.045)',glow: '#7ce8ff' },
-  toxic:   { edge: 'rgba(8,28,8,0.74)',   mid: 'rgba(44,108,12,0.14)', wash: 'rgba(118,255,3,0.04)',   glow: '#76ff03' },
-  emp:     { edge: 'rgba(22,8,44,0.74)',  mid: 'rgba(92,30,145,0.15)', wash: 'rgba(192,132,252,0.045)',glow: '#c084fc' },
-  flesh:   { edge: 'rgba(46,4,12,0.76)',  mid: 'rgba(130,12,28,0.15)', wash: 'rgba(255,23,68,0.05)',   glow: '#ff1744' },
-  orbital: { edge: 'rgba(10,14,24,0.74)', mid: 'rgba(58,28,14,0.12)',  wash: 'rgba(255,40,40,0.035)',  glow: '#facc15' },
-  throne:  { edge: 'rgba(34,4,14,0.78)',  mid: 'rgba(115,18,28,0.16)', wash: 'rgba(255,42,0,0.05)',    glow: '#ffd000' }
+  lava:      { edge: 'rgba(54,10,4,0.72)',  mid: 'rgba(130,30,6,0.14)',  wash: 'rgba(255,77,26,0.045)',  glow: '#ff4d1a' },
+  reactor:   { edge: 'rgba(4,16,38,0.74)',  mid: 'rgba(0,78,125,0.14)',  wash: 'rgba(0,229,255,0.04)',   glow: '#00e5ff' },
+  cryo:      { edge: 'rgba(6,24,44,0.70)',  mid: 'rgba(42,130,175,0.14)',wash: 'rgba(124,232,255,0.045)',glow: '#7ce8ff' },
+  toxic:     { edge: 'rgba(8,28,8,0.74)',   mid: 'rgba(44,108,12,0.14)', wash: 'rgba(118,255,3,0.04)',   glow: '#76ff03' },
+  emp:       { edge: 'rgba(22,8,44,0.74)',  mid: 'rgba(92,30,145,0.15)', wash: 'rgba(192,132,252,0.045)',glow: '#c084fc' },
+  flesh:     { edge: 'rgba(46,4,12,0.76)',  mid: 'rgba(130,12,28,0.15)', wash: 'rgba(255,23,68,0.05)',   glow: '#ff1744' },
+  orbital:   { edge: 'rgba(10,14,24,0.74)', mid: 'rgba(58,28,14,0.12)',  wash: 'rgba(255,40,40,0.035)',  glow: '#facc15' },
+  throne:    { edge: 'rgba(34,4,14,0.78)',  mid: 'rgba(115,18,28,0.16)', wash: 'rgba(255,42,0,0.05)',    glow: '#ffd000' },
+  bone:      { edge: 'rgba(24,18,14,0.76)', mid: 'rgba(98,80,62,0.15)',  wash: 'rgba(231,215,193,0.04)', glow: '#e7d7c1' },
+  quantum:   { edge: 'rgba(4,14,32,0.76)',  mid: 'rgba(14,116,144,0.16)',wash: 'rgba(34,211,238,0.045)', glow: '#22d3ee' },
+  bloodmoon: { edge: 'rgba(42,4,16,0.80)',  mid: 'rgba(159,18,57,0.18)', wash: 'rgba(244,63,94,0.055)',  glow: '#f43f5e' },
+  omega:     { edge: 'rgba(8,6,28,0.78)',   mid: 'rgba(67,56,202,0.16)', wash: 'rgba(245,158,11,0.045)', glow: '#f59e0b' }
 };
 
 const hexToRgb = (col) => {
@@ -374,7 +435,7 @@ export const Vfx = (() => {
     portals.push({ x, y, life });
   };
 
-  /* ==================== 8-STAGE AMBIENT PARTICLES ==================== */
+  /* ==================== 12-STAGE AMBIENT PARTICLES ==================== */
   const makeAmbientParticle = (theme, W, H, randPos = true) => {
     const x = Math.random() * W;
     const y = randPos ? Math.random() * H : (theme === 'cryo' ? -8 : H + 8);
@@ -401,6 +462,23 @@ export const Vfx = (() => {
     if (theme === 'orbital') {
       return { x, y, vx: -(20 + Math.random() * 30), vy: 6 + Math.random() * 14, r: 1.3 + Math.random() * 2.2, par, phase, col: Math.random() < 0.38 ? '#ff2a3c' : '#facc15', alpha: 0.4 + Math.random() * 0.45 };
     }
+    if (theme === 'bone') {
+      // Drifting pale bone ash & ghostly necrotic embers
+      return { x, y, vx: -16 - Math.random() * 24, vy: -(8 + Math.random() * 18), r: 1.8 + Math.random() * 2.6, par, phase, col: Math.random() < 0.32 ? '#34d399' : '#e7d7c1', alpha: 0.38 + Math.random() * 0.4 };
+    }
+    if (theme === 'quantum') {
+      // Shimmering holographic quantum diamonds
+      const horiz = Math.random() < 0.5;
+      return { x, y, vx: horiz ? (Math.random() < 0.5 ? -36 : 36) : 0, vy: horiz ? 0 : (Math.random() < 0.5 ? -32 : 32), r: 1.8 + Math.random() * 2.4, par, phase, col: Math.random() < 0.38 ? '#a855f7' : '#22d3ee', alpha: 0.45 + Math.random() * 0.45 };
+    }
+    if (theme === 'bloodmoon') {
+      // Rising crimson blood-mist petals & ruby sparks
+      return { x, y, vx: (Math.random() - 0.5) * 20, vy: -(18 + Math.random() * 32), r: 2.0 + Math.random() * 2.8, par, phase, col: Math.random() < 0.35 ? '#fda4af' : '#f43f5e', alpha: 0.42 + Math.random() * 0.45 };
+    }
+    if (theme === 'omega') {
+      // Dimensional golden star-motes & cyan cosmic streaks
+      return { x, y, vx: (Math.random() - 0.5) * 34, vy: -(20 + Math.random() * 36), r: 1.6 + Math.random() * 2.6, par, phase, col: Math.random() < 0.45 ? '#f59e0b' : (Math.random() < 0.5 ? '#38bdf8' : '#e879f9'), alpha: 0.48 + Math.random() * 0.45 };
+    }
     // throne / endless
     return { x, y, vx: (Math.random() - 0.5) * 24, vy: -(24 + Math.random() * 42), r: 1.8 + Math.random() * 2.6, par, phase, col: Math.random() < 0.4 ? '#ffd000' : (Math.random() < 0.5 ? '#ff2a55' : '#e040fb'), alpha: 0.45 + Math.random() * 0.45 };
   };
@@ -420,8 +498,8 @@ export const Vfx = (() => {
     const pad = 16;
     for (let i = 0; i < ambient.length; i++) {
       const p = ambient[i];
-      p.phase += dt * (theme === 'emp' ? 6.5 : 2.6);
-      const sway = theme === 'cryo' || theme === 'toxic' || theme === 'lava' || theme === 'throne'
+      p.phase += dt * (theme === 'emp' || theme === 'quantum' ? 6.0 : 2.6);
+      const sway = theme === 'cryo' || theme === 'toxic' || theme === 'lava' || theme === 'throne' || theme === 'bone' || theme === 'bloodmoon' || theme === 'omega'
         ? Math.sin(p.phase) * (theme === 'cryo' ? 20 : 14)
         : (theme === 'emp' ? Math.cos(p.phase * 1.7) * 28 : 0);
 
@@ -842,6 +920,19 @@ export const Vfx = (() => {
         ctx.stroke();
         drawGlowSprite(ctx, boss.x, boss.y - 10, isFire ? 110 : 62, isFire ? '#ff1744' : '#ffe600', isFire ? 0.8 : 0.5);
       }
+      if (boss.bloodMoon && inView(boss.bloodMoon.x, boss.bloodMoon.y, boss.bloodMoon.r * 1.4)) {
+        drawGlowSprite(ctx, boss.bloodMoon.x, boss.bloodMoon.y, boss.bloodMoon.r * 1.25, '#f43f5e', 0.42 + Math.sin(runTime * 6) * 0.08);
+      }
+      if (boss.crossBeams && boss.crossBeams.stage === 'fire') {
+        drawGlowSprite(ctx, boss.x, boss.y - 10, 140, '#f59e0b', 0.72);
+      }
+      if (boss.constructs && boss.constructs.length) {
+        for (const c of boss.constructs) {
+          if (!inView(c.x, c.y, 70)) continue;
+          const cCol = c.kind === 'mirage' ? '#22d3ee' : c.kind === 'boneSpike' ? '#e7d7c1' : c.kind === 'pylon' ? '#facc15' : '#00e5ff';
+          drawGlowSprite(ctx, c.x, c.y - 10, c.r * 2.1, cCol, c.kind === 'mirage' ? 0.52 : 0.28);
+        }
+      }
     }
 
     // 6. Beams Additive Outer Halo (Player #2 Plasma Cannon & Ult Orbital Strikes)
@@ -898,10 +989,19 @@ export const Vfx = (() => {
         drawGlowSprite(ctx, W * 0.08, H * 0.14, Math.min(W, H) * 0.34, '#ff1744', a);
         drawGlowSprite(ctx, W * 0.92, H * 0.14, Math.min(W, H) * 0.34, '#ff1744', a);
       }
+    } else if (key === 'bloodmoon') {
+      // Blood Moon Spire: ominous crimson moon halo at top-center horizon
+      const pulse = 0.22 + Math.sin(runTime * 2.4) * 0.07;
+      drawGlowSprite(ctx, W * 0.5, H * 0.06, Math.min(W, H) * 0.45, '#f43f5e', pulse);
+    } else if (key === 'omega') {
+      // Dimensional Terminus: dual cosmic horizon beacons (gold & cyan)
+      const pulse = 0.18 + Math.sin(runTime * 3.0) * 0.06;
+      drawGlowSprite(ctx, W * 0.16, H * 0.12, Math.min(W, H) * 0.36, '#38bdf8', pulse);
+      drawGlowSprite(ctx, W * 0.84, H * 0.12, Math.min(W, H) * 0.36, '#f59e0b', pulse);
     }
 
     // 3. Stage-specific Ambient Particles
-    const additiveAmbient = key !== 'cryo';
+    const additiveAmbient = key !== 'cryo' && key !== 'bone';
     if (!additiveAmbient) ctx.globalCompositeOperation = 'source-over';
 
     for (let i = 0; i < ambient.length; i++) {
@@ -909,8 +1009,8 @@ export const Vfx = (() => {
       const flicker = 0.65 + 0.35 * Math.sin(p.phase * 2.1);
       ctx.globalAlpha = p.alpha * flicker;
 
-      if (key === 'cryo') {
-        // Shimmering snow / ice crystals
+      if (key === 'cryo' || key === 'bone') {
+        // Shimmering snow crystals / drifting skeletal ash motes
         ctx.fillStyle = p.col;
         ctx.beginPath();
         safeArc(ctx, p.x, p.y, p.r);
@@ -927,6 +1027,18 @@ export const Vfx = (() => {
         ctx.beginPath();
         safeArc(ctx, p.x, p.y, p.r * 0.6);
         ctx.fill();
+      } else if (key === 'quantum') {
+        // Holographic diamond shards
+        drawGlowSprite(ctx, p.x, p.y, p.r * 3.4, p.col, p.alpha * flicker * 0.48);
+        ctx.fillStyle = p.col;
+        ctx.globalAlpha = p.alpha * flicker;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y - p.r * 1.4);
+        ctx.lineTo(p.x + p.r * 1.1, p.y);
+        ctx.lineTo(p.x, p.y + p.r * 1.4);
+        ctx.lineTo(p.x - p.r * 1.1, p.y);
+        ctx.closePath();
+        ctx.fill();
       } else if (key === 'toxic') {
         // Glowing toxic spores with hollow bubble halo
         drawGlowSprite(ctx, p.x, p.y, p.r * 3.8, p.col, p.alpha * flicker * 0.45);
@@ -935,14 +1047,14 @@ export const Vfx = (() => {
         ctx.beginPath();
         safeArc(ctx, p.x, p.y, p.r * 0.85);
         ctx.fill();
-      } else if (key === 'orbital') {
-        // Drifting debris sparks + blinking red alert dots
+      } else if (key === 'orbital' || key === 'omega') {
+        // Drifting debris sparks / golden dimensional star-motes
         drawGlowSprite(ctx, p.x, p.y, p.r * 4.2, p.col, p.alpha * flicker * 0.5);
         ctx.fillStyle = p.col;
         ctx.globalAlpha = p.alpha * flicker;
         ctx.fillRect(p.x - p.r * 0.6, p.y - p.r * 0.6, p.r * 1.4, p.r * 1.4);
       } else {
-        // lava embers, flesh blood-sparks, throne cinders
+        // lava embers, flesh/bloodmoon sparks, throne cinders
         drawGlowSprite(ctx, p.x, p.y, p.r * 3.6, p.col, p.alpha * flicker * 0.55);
         ctx.fillStyle = p.col;
         ctx.globalAlpha = p.alpha * flicker;

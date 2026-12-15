@@ -21,6 +21,10 @@ const pushBossZone = (zones, zone) => {
 export const createBossEntity = (bStage, sMult, dMult, difficulty) => {
   const totalHp = Math.round(7000 * sMult * dMult);
   const maxShield = Math.round(totalHp * 0.22);
+  const isOmega = bStage.id === 11;
+  const initSegments = bStage.id === 8
+    ? Array.from({ length: 6 }, (_, i) => ({ x: WORLD_W / 2, y: 260 - (i + 1) * 28 }))
+    : [];
   return {
     type: 'boss',
     bossId: bStage.id,
@@ -29,7 +33,7 @@ export const createBossEntity = (bStage, sMult, dMult, difficulty) => {
     dMult,
     x: WORLD_W / 2,
     y: 260,
-    r: 56,
+    r: isOmega ? 64 : 56,
     hp: totalHp,
     maxHp: totalHp,
     shield: maxShield,
@@ -47,7 +51,7 @@ export const createBossEntity = (bStage, sMult, dMult, difficulty) => {
     laser: null,
     bombs: [],
     // Per-boss bespoke mechanics & arena hazards
-    constructs: [],       // Destructible entities: coil, icePillar, egg, pylon
+    constructs: [],       // Destructible entities: coil, icePillar, egg, pylon, boneSpike, mirage
     pendingSpawns: [],    // Ground-telegraphed construct spawns before materializing
     lavaSlam: null,       // Stage 1: cross magma fissure slam + traveling waves
     fissureWaves: [],     // Stage 1: expanding magma waves leaving burning lava zones
@@ -61,6 +65,10 @@ export const createBossEntity = (bStage, sMult, dMult, difficulty) => {
     chainsawSpin: null,   // Stage 6: berserk spinning chainsaw pursuit
     blackHole: null,      // Stage 8: central gravity singularity
     dualSpiral: null,     // Stage 8: bi-directional spiral bullet hell
+    dragonSegments: initSegments, // Stage 9: multi-segment bone dragon body
+    bloodMoon: null,      // Stage 11: blood moon domain field
+    batSpiral: null,      // Stage 11: high-speed spiral bat barrage
+    crossBeams: null,     // Stage 12: dual-track cross sweeping beams
     dashThroughCd: 0,
     slow: 0,
     stunMob: 0,
@@ -85,6 +93,8 @@ export const interruptBossSkill = (b) => {
   b.bloodHook = null;
   b.chainsawSpin = null;
   b.dualSpiral = null;
+  b.batSpiral = null;
+  b.crossBeams = null;
 };
 
 // Clears all boss hazards/constructs cleanly (called on Boss Finisher / Death)
@@ -99,6 +109,7 @@ export const clearBossState = (b) => {
   b.webs = [];
   b.afterimages = [];
   b.blackHole = null;
+  b.bloodMoon = null;
 };
 
 export const getBossConstructs = (b) => (b && Array.isArray(b.constructs) ? b.constructs : []);
@@ -126,6 +137,18 @@ export const damageBossConstruct = (b, c, dmg, hooks) => {
     AudioSys.sfx('boom');
     Vfx.addBurst(c.x, c.y, '#00e5ff', 16, 230);
     Vfx.addText(c.x, c.y - 24, '⚡ 避雷線圈摧毀!', '#00e5ff', 14);
+    if (hooks.addStyle) hooks.addStyle(12);
+  } else if (c.kind === 'boneSpike') {
+    AudioSys.sfx('break');
+    Vfx.addBurst(c.x, c.y, '#e7d7c1', 14, 210);
+    Vfx.addDebris(c.x, c.y, '#e7d7c1', 7, 1.05);
+    Vfx.addText(c.x, c.y - 24, '🦴 骨刺擊碎!', '#e7d7c1', 13);
+    if (hooks.addStyle) hooks.addStyle(8);
+  } else if (c.kind === 'mirage') {
+    AudioSys.sfx('break');
+    Vfx.addBurst(c.x, c.y, '#22d3ee', 16, 230);
+    Vfx.addShockwave(c.x, c.y, 90, '#a855f7', { lineWidth: 4, life: 0.26 });
+    Vfx.addText(c.x, c.y - 24, '💠 幻象分身破滅!', '#22d3ee', 14);
     if (hooks.addStyle) hooks.addStyle(12);
   } else if (c.kind === 'pylon') {
     AudioSys.sfx('break');
@@ -311,9 +334,66 @@ export const updateBossAI = (e, rawDt, simDt, dx, dy, d, spd, runTime, hooks) =>
         });
         AudioSys.sfx('sub2');
         Vfx.addBurst(ps.x, ps.y, '#facc15', 12, 190);
+      } else if (ps.kind === 'boneSpike') {
+        e.constructs.push({
+          kind: 'boneSpike', x: ps.x, y: ps.y, r: 24, hp: ps.hp, maxHp: ps.hp,
+          life: 11.0, maxLife: 11.0, flash: 0
+        });
+        AudioSys.sfx('boom');
+        Vfx.addBurst(ps.x, ps.y, '#e7d7c1', 10, 180);
+        if (Math.hypot(player.x - ps.x, player.y - ps.y) < ps.r + player.r && player.invuln <= 0) {
+          hooks.hitPlayer(16);
+        }
+      } else if (ps.kind === 'mirage') {
+        e.constructs.push({
+          kind: 'mirage', x: ps.x, y: ps.y, r: 30, hp: ps.hp, maxHp: ps.hp,
+          life: 14.0, maxLife: 14.0, orbitAng: ps.orbitAng || 0, orbitR: ps.orbitR || 220,
+          fireCd: 1.1 + Math.random() * 0.5, flash: 0
+        });
+        AudioSys.sfx('sub2');
+        Vfx.addBurst(ps.x, ps.y, '#22d3ee', 14, 210);
       }
       e.pendingSpawns.splice(i, 1);
     }
+  }
+
+  // Stage 9: Update multi-segment Bone Dragon body trailing behind head
+  if (id === 8 && Array.isArray(e.dragonSegments) && e.dragonSegments.length) {
+    let leadX = e.x, leadY = e.y;
+    for (let s = 0; s < e.dragonSegments.length; s++) {
+      const seg = e.dragonSegments[s];
+      const sdx = leadX - seg.x, sdy = leadY - seg.y;
+      const dist = Math.hypot(sdx, sdy);
+      const spacing = 30 - s * 1.5;
+      if (dist > spacing && Number.isFinite(dist)) {
+        const pull = dist - spacing;
+        seg.x += (sdx / dist) * pull;
+        seg.y += (sdy / dist) * pull;
+      }
+      leadX = seg.x;
+      leadY = seg.y;
+    }
+  }
+
+  // Stage 11: Update Blood Moon Domain
+  if (e.bloodMoon) {
+    const bm = e.bloodMoon;
+    bm.life -= simDt;
+    bm.tick -= simDt;
+    if (bm.tick <= 0) {
+      bm.tick = 0.55;
+      if (Math.hypot(player.x - bm.x, player.y - bm.y) < bm.r) {
+        if (player.invuln <= 0) {
+          hooks.hitPlayer(12);
+          Vfx.addBurst(player.x, player.y, '#f43f5e', 8, 160);
+          const phaseCap = e.phase === 3 ? e.maxHp : e.phase === 2 ? Math.round(e.maxHp * 0.667) : Math.round(e.maxHp * 0.333);
+          const heal = Math.round(e.maxHp * 0.008);
+          e.hp = Math.min(phaseCap, e.hp + heal);
+          Vfx.addText(e.x, e.y - 44, `+${heal} 🩸血月汲取`, '#fb7185', 13);
+        }
+      }
+    }
+    if (bm.life <= 0) e.bloodMoon = null;
   }
 
   // 4. Update Active Constructs
@@ -367,6 +447,41 @@ export const updateBossAI = (e, rawDt, simDt, dx, dy, d, spd, runTime, hooks) =>
         c.fireCd = e.phase === 1 ? 1.8 : 2.3;
         const pa = Math.atan2(player.y - c.y, player.x - c.x);
         pushBossBullet(eBullets, { x: c.x, y: c.y, vx: Math.cos(pa) * 290, vy: Math.sin(pa) * 290, r: 6.5, dmg: 13, col: '#facc15', life: 2.8 });
+      }
+    } else if (c.kind === 'boneSpike') {
+      c.life -= simDt;
+      // Destructible bone cage spike physically pushes player away if touched
+      const bdx = player.x - c.x, bdy = player.y - c.y;
+      const bd = Math.hypot(bdx, bdy);
+      if (Number.isFinite(bd) && bd > 0.01 && bd < c.r + player.r && player.dashTime <= 0) {
+        const push = (c.r + player.r - bd) + 2;
+        if (hooks.applyBossPull) hooks.applyBossPull((bdx / bd) * push, (bdy / bd) * push);
+        if (player.invuln <= 0) hooks.hitPlayer(10);
+      }
+      if (c.life <= 0) {
+        Vfx.addBurst(c.x, c.y, '#e7d7c1', 8, 140);
+        e.constructs.splice(i, 1);
+      }
+    } else if (c.kind === 'mirage') {
+      c.life -= simDt;
+      c.orbitAng += (e.phase === 1 ? 0.92 : 0.68) * simDt;
+      const pos = clampArena(e.x + Math.cos(c.orbitAng) * c.orbitR, e.y + Math.sin(c.orbitAng) * c.orbitR, 80);
+      c.x = pos.x;
+      c.y = pos.y;
+      c.fireCd -= simDt;
+      if (c.fireCd <= 0) {
+        c.fireCd = e.phase === 1 ? 1.35 : 1.75;
+        const pa = Math.atan2(player.y - c.y, player.x - c.x);
+        for (const off of [-0.14, 0, 0.14]) {
+          pushBossBullet(eBullets, {
+            x: c.x, y: c.y, vx: Math.cos(pa + off) * 310, vy: Math.sin(pa + off) * 310,
+            r: 6.5, dmg: 12, col: '#22d3ee', life: 2.8
+          });
+        }
+      }
+      if (c.life <= 0) {
+        Vfx.addBurst(c.x, c.y, '#22d3ee', 10, 150);
+        e.constructs.splice(i, 1);
       }
     }
   }
@@ -715,6 +830,59 @@ export const updateBossAI = (e, rawDt, simDt, dx, dy, d, spd, runTime, hooks) =>
     return false;
   }
 
+  if (e.batSpiral) {
+    const bs = e.batSpiral;
+    bs.t -= simDt;
+    if (bs.stage === 'windup') {
+      if (bs.t <= 0) {
+        bs.stage = 'fire';
+        bs.t = e.phase === 1 ? 3.0 : 2.5;
+        bs.tick = 0.02;
+        AudioSys.sfx('sub2');
+      }
+    } else if (bs.stage === 'fire') {
+      bs.tick -= simDt;
+      if (bs.tick <= 0) {
+        bs.tick = e.phase === 1 ? 0.11 : 0.14;
+        bs.ang += 0.42;
+        const arms = e.phase === 1 ? 4 : 3;
+        for (let k = 0; k < arms; k++) {
+          const a = bs.ang + (Math.PI * 2 / arms) * k;
+          pushBossBullet(eBullets, {
+            x: e.x, y: e.y, vx: Math.cos(a) * 340, vy: Math.sin(a) * 340,
+            r: 7.5, dmg: 15, col: k % 2 === 0 ? '#f43f5e' : '#e879f9', life: 3.0, shape: 'bat'
+          });
+        }
+      }
+      if (bs.t <= 0) e.batSpiral = null;
+    }
+    return false;
+  }
+
+  if (e.crossBeams) {
+    const cb = e.crossBeams;
+    cb.t -= simDt;
+    if (cb.stage === 'aim' && cb.t <= 0) {
+      cb.stage = 'fire';
+      cb.t = cb.dur || 2.2;
+      AudioSys.sfx('ult');
+      Vfx.addShake(11);
+    } else if (cb.stage === 'fire') {
+      cb.angA += cb.rotSpd * simDt;
+      cb.angB -= cb.rotSpd * simDt;
+      const tracks = [cb.angA, cb.angA + Math.PI, cb.angB, cb.angB + Math.PI];
+      for (const a of tracks) {
+        const lx = e.x + Math.cos(a) * 860;
+        const ly = e.y + Math.sin(a) * 860;
+        if (hooks.pointToSegDist(player.x, player.y, e.x, e.y, lx, ly) < player.r + 14 && player.invuln <= 0) {
+          hooks.hitPlayer(22);
+        }
+      }
+      if (cb.t <= 0) e.crossBeams = null;
+    }
+    return false;
+  }
+
   if (e.laser) {
     e.laser.t -= simDt;
     if (e.laser.stage === 'aim' && e.laser.t <= 0) {
@@ -741,14 +909,24 @@ export const updateBossAI = (e, rawDt, simDt, dx, dy, d, spd, runTime, hooks) =>
     e.charge.t -= simDt;
     if (e.charge.stage === 'aim' && e.charge.t <= 0) {
       e.charge.stage = 'dash';
-      e.charge.t = 0.42;
+      e.charge.t = e.charge.dur || 0.42;
       AudioSys.sfx('dash');
+      if (e.charge.swoop) Vfx.addShake(8);
     } else if (e.charge.stage === 'dash') {
-      hooks.moveWithWallSlide(e, Math.cos(e.charge.ang) * 760 * simDt, Math.sin(e.charge.ang) * 760 * simDt);
+      const dashSpd = e.charge.spd || 760;
+      hooks.moveWithWallSlide(e, Math.cos(e.charge.ang) * dashSpd * simDt, Math.sin(e.charge.ang) * dashSpd * simDt);
       if (e.charge.t <= 0) {
         if (id === 0) {
           pushBossZone(zones, { x: e.x, y: e.y, r: 64, life: 5.0, tick: 0.25, hostile: true, kind: 'lava' });
           Vfx.addBurst(e.x, e.y, '#ff5722', 14, 220);
+        } else if (id === 8 && e.charge.swoop) {
+          AudioSys.sfx('boom');
+          Vfx.addShockwave(e.x, e.y, 160, '#e7d7c1', { lineWidth: 6, life: 0.32 });
+          Vfx.addDebris(e.x, e.y, '#e7d7c1', 8, 1.1);
+          for (let k = 0; k < 8; k++) {
+            const a = (Math.PI * 2 / 8) * k;
+            pushBossBullet(eBullets, { x: e.x, y: e.y, vx: Math.cos(a) * 290, vy: Math.sin(a) * 290, r: 7, dmg: 15, col: '#e7d7c1', life: 2.6 });
+          }
         }
         e.charge = null;
       }
@@ -756,7 +934,7 @@ export const updateBossAI = (e, rawDt, simDt, dx, dy, d, spd, runTime, hooks) =>
     return false;
   }
 
-  // 11. Idle Movement & Bespoke Pattern Selection per Boss (0..7)
+  // 11. Idle Movement & Bespoke Pattern Selection per Boss (0..11)
   hooks.moveWithWallSlide(e, (dx / d) * spd * 0.52 * simDt, (dy / d) * spd * 0.52 * simDt);
   e.atkCd -= simDt;
   if (e.atkCd > 0) return false;
@@ -921,7 +1099,7 @@ export const updateBossAI = (e, rawDt, simDt, dx, dy, d, spd, runTime, hooks) =>
       }
     }
 
-  } else {
+  } else if (id === 7) {
     /* STAGE 8: 煉獄大君 — 中央黑洞引力拉扯＋雙向螺旋彈幕 */
     if (pat === 0 && !e.blackHole) {
       const t = 0.95;
@@ -934,6 +1112,149 @@ export const updateBossAI = (e, rawDt, simDt, dx, dy, d, spd, runTime, hooks) =>
       AudioSys.sfx('siren');
     } else {
       e.laser = { stage: 'aim', ang: Math.atan2(dy, dx), t: 0.85, dur: 1.9, rotSpd: 0.75, beams: 4, col: '#ffd000' };
+    }
+
+  } else if (id === 8) {
+    /* STAGE 9: 骨龍霸主・尼德霍格 — 高速紅線俯衝衝鋒＋地面升起可破壞骨刺牢籠 */
+    if (pat === 0) {
+      e.charge = {
+        stage: 'aim',
+        ang: Math.atan2(dy, dx),
+        t: e.phase === 1 ? 0.56 : 0.68,
+        dur: 0.44,
+        spd: e.phase === 1 ? 1080 : 960,
+        swoop: true
+      };
+      AudioSys.sfx('siren');
+    } else if (pat === 1) {
+      const liveSpikes = e.constructs.filter(c => c.kind === 'boneSpike').length + e.pendingSpawns.filter(p => p.kind === 'boneSpike').length;
+      const toSpawn = Math.max(0, Math.min(6, 8 - liveSpikes));
+      if (toSpawn > 0) {
+        const cageR = 138;
+        const baseA = Math.random() * Math.PI * 2;
+        for (let k = 0; k < toSpawn; k++) {
+          const a = baseA + (Math.PI * 2 / toSpawn) * k;
+          const pos = clampArena(player.x + Math.cos(a) * cageR, player.y + Math.sin(a) * cageR, 88);
+          e.pendingSpawns.push({
+            kind: 'boneSpike', x: pos.x, y: pos.y, r: 24, t: 0.72, maxT: 0.72,
+            hp: Math.round(135 * (e.sMult || 1))
+          });
+        }
+        AudioSys.sfx('siren');
+        hooks.showBanner('🦴 骨刺牢籠升起！擊碎骨刺突圍或衝刺閃避俯衝！', 2.8);
+      } else {
+        e.charge = { stage: 'aim', ang: Math.atan2(dy, dx), t: 0.6, dur: 0.42, spd: 1020, swoop: true };
+      }
+    } else {
+      const n = e.phase === 1 ? 11 : 8;
+      for (let k = 0; k < n; k++) {
+        const a = Math.atan2(dy, dx) + (k - (n - 1) / 2) * 0.14;
+        pushBossBullet(eBullets, { x: e.x, y: e.y, vx: Math.cos(a) * 335, vy: Math.sin(a) * 335, r: 7.5, dmg: 16, col: '#34d399', life: 3.0 });
+      }
+      for (let k = 0; k < 3; k++) {
+        const pos = clampArena(k === 0 ? player.x : player.x + (Math.random() - 0.5) * 300, k === 0 ? player.y : player.y + (Math.random() - 0.5) * 260, 84);
+        e.bombs.push({ x: pos.x, y: pos.y, r: 76, t: 0.88, maxT: 0.88, col: '#e7d7c1', dmg: 20 });
+      }
+    }
+
+  } else if (id === 9) {
+    /* STAGE 10: 鏡像幻影・零度分身 — 召喚 2 具低血量幻象分身協同射擊，集火真身可快速削盾 */
+    const liveMirages = e.constructs.filter(c => c.kind === 'mirage').length + e.pendingSpawns.filter(p => p.kind === 'mirage').length;
+    if (pat === 0 && liveMirages < 2) {
+      const need = 2 - liveMirages;
+      const baseA = Math.atan2(dy, dx) + Math.PI / 2;
+      for (let k = 0; k < need; k++) {
+        const a = baseA + k * Math.PI + (Math.random() - 0.5) * 0.35;
+        const pos = clampArena(e.x + Math.cos(a) * 220, e.y + Math.sin(a) * 220, 96);
+        e.pendingSpawns.push({
+          kind: 'mirage', x: pos.x, y: pos.y, r: 30, t: 0.65, maxT: 0.65,
+          orbitAng: a, orbitR: 220, hp: Math.round(145 * (e.sMult || 1))
+        });
+      }
+      AudioSys.sfx('siren');
+      hooks.showBanner('💠 鏡像幻影分裂 2 具分身！集中火力攻擊真身可快速削盾！', 3.0);
+    } else if (pat === 1 || (pat === 0 && liveMirages >= 2)) {
+      // Quantum blink + synchronized diamond volley
+      const blinkA = Math.atan2(dy, dx) + (Math.random() < 0.5 ? 1.15 : -1.15);
+      const bPos = clampArena(player.x + Math.cos(blinkA) * 300, player.y + Math.sin(blinkA) * 240, 110);
+      Vfx.addBurst(e.x, e.y, '#22d3ee', 14, 220);
+      e.x = bPos.x; e.y = bPos.y;
+      Vfx.addShockwave(e.x, e.y, 120, '#22d3ee', { lineWidth: 5, life: 0.28 });
+      const aimA = Math.atan2(player.y - e.y, player.x - e.x);
+      const cnt = e.phase === 1 ? 9 : 7;
+      for (let k = 0; k < cnt; k++) {
+        const a = aimA + (k - (cnt - 1) / 2) * 0.16;
+        pushBossBullet(eBullets, { x: e.x, y: e.y, vx: Math.cos(a) * 340, vy: Math.sin(a) * 340, r: 7, dmg: 15, col: '#22d3ee', life: 3.0 });
+      }
+      AudioSys.sfx('sub2');
+    } else {
+      e.laser = { stage: 'aim', ang: Math.atan2(dy, dx) - 0.65, t: 0.72, dur: 1.85, rotSpd: 1.05, beams: e.phase === 1 ? 3 : 2, col: '#22d3ee' };
+    }
+
+  } else if (id === 10) {
+    /* STAGE 11: 猩紅女皇・卡蜜拉 — 血月領域＋追蹤吸血光球＋高速螺旋蝙蝠彈幕 */
+    if (pat === 0) {
+      const mPos = clampArena(player.x, player.y, 150);
+      e.bloodMoon = { x: mPos.x, y: mPos.y, r: e.phase === 1 ? 168 : 146, life: 7.0, maxLife: 7.0, tick: 0.45 };
+      const orbCnt = e.phase === 1 ? 3 : 2;
+      for (let k = 0; k < orbCnt; k++) {
+        const a = Math.atan2(dy, dx) + (k - (orbCnt - 1) / 2) * 0.65;
+        pushBossBullet(eBullets, {
+          x: e.x, y: e.y, vx: Math.cos(a) * 215, vy: Math.sin(a) * 215,
+          r: 10, dmg: 18, col: '#f43f5e', life: 4.5, homing: true, turnRate: 2.6, lifesteal: true
+        });
+      }
+      AudioSys.sfx('siren');
+      hooks.showBanner('🩸 血月領域降臨！閃避追蹤吸血光球！', 2.8);
+    } else if (pat === 1) {
+      const t = 0.65;
+      e.batSpiral = { stage: 'windup', t, maxT: t, ang: runTime, tick: 0 };
+      AudioSys.sfx('siren');
+    } else {
+      e.charge = { stage: 'aim', ang: Math.atan2(dy, dx), t: 0.62, dur: 0.36, spd: 900 };
+      for (let k = 0; k < 4; k++) {
+        const pos = clampArena(k === 0 ? player.x : player.x + (Math.random() - 0.5) * 320, k === 0 ? player.y : player.y + (Math.random() - 0.5) * 260, 84);
+        e.bombs.push({ x: pos.x, y: pos.y, r: 78, t: 0.86, maxT: 0.86, col: '#f43f5e', dmg: 20 });
+      }
+    }
+
+  } else {
+    /* STAGE 12: 創世機神・歐米茄零式 — 雙軌交叉掃射光束＋四象限轟炸紅圈 */
+    if (pat === 0) {
+      const baseA = Math.atan2(dy, dx);
+      e.crossBeams = {
+        stage: 'aim',
+        angA: baseA - 0.48,
+        angB: baseA + 0.48,
+        rotSpd: e.phase === 1 ? 0.82 : 0.66,
+        t: 0.85,
+        maxT: 0.85,
+        dur: e.phase === 1 ? 2.5 : 2.1
+      };
+      AudioSys.sfx('siren');
+      hooks.showBanner('⚡ 歐米茄零式啟動雙軌交叉掃射光束！', 2.8);
+    } else if (pat === 1) {
+      // Four-quadrant bombardment red circles around arena center & player
+      const cx = WORLD_W / 2, cy = WORLD_H / 2;
+      const quads = [
+        [cx - 320, cy - 210], [cx + 320, cy - 210],
+        [cx - 320, cy + 210], [cx + 320, cy + 210]
+      ];
+      for (const [qx, qy] of quads) {
+        const pos = clampArena(qx + (Math.random() - 0.5) * 140, qy + (Math.random() - 0.5) * 110, 110);
+        e.bombs.push({ x: pos.x, y: pos.y, r: 122, t: 1.05, maxT: 1.05, col: '#f59e0b', dmg: 24 });
+      }
+      // Plus 2 targeted circles near player
+      for (let k = 0; k < (e.phase === 1 ? 3 : 2); k++) {
+        const pos = clampArena(k === 0 ? player.x : player.x + (Math.random() - 0.5) * 280, k === 0 ? player.y : player.y + (Math.random() - 0.5) * 220, 95);
+        e.bombs.push({ x: pos.x, y: pos.y, r: 88, t: 0.92, maxT: 0.92, col: '#ff2a55', dmg: 22 });
+      }
+      AudioSys.sfx('siren');
+      hooks.showBanner('☄️ 四象限軌道轟炸鎖定！快撤離紅圈！', 2.8);
+    } else {
+      const t = 0.72;
+      e.dualSpiral = { stage: 'windup', t, maxT: t, angA: runTime, angB: -runTime, tick: 0 };
+      AudioSys.sfx('siren');
     }
   }
 
@@ -1191,10 +1512,69 @@ export const renderBossTelegraphs = (ctx, boss, runTime = 0) => {
     ctx.restore();
   }
 
-  // Pending Construct Spawn Telegraphs (Coils, Ice Pillars, Eggs, Pylons)
+  // Stage 11: Blood Moon Domain Field
+  if (boss.bloodMoon) {
+    const bm = boss.bloodMoon;
+    const pulse = Math.sin(runTime * 6) * 6;
+    ctx.save();
+    ctx.fillStyle = 'rgba(159,18,57,0.28)';
+    ctx.beginPath(); safeArc(ctx, bm.x, bm.y, bm.r); ctx.fill();
+    ctx.strokeStyle = '#f43f5e'; ctx.lineWidth = 4;
+    ctx.beginPath(); safeArc(ctx, bm.x, bm.y, bm.r + pulse * 0.4); ctx.stroke();
+    ctx.strokeStyle = 'rgba(253,164,175,0.65)'; ctx.lineWidth = 2;
+    ctx.beginPath(); safeArc(ctx, bm.x, bm.y, bm.r * 0.62, runTime, runTime + Math.PI * 1.45); ctx.stroke();
+    ctx.restore();
+  }
+
+  // Stage 11: Spiral Bat Barrage Windup Circle
+  if (boss.batSpiral && boss.batSpiral.stage === 'windup') {
+    const bs = boss.batSpiral;
+    const prog = Math.max(0, Math.min(1, 1 - bs.t / Math.max(0.01, bs.maxT)));
+    ctx.save();
+    ctx.strokeStyle = '#f43f5e'; ctx.lineWidth = 4;
+    ctx.beginPath(); safeArc(ctx, boss.x, boss.y, 102, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+
+  // Stage 12: Dual-Track Cross Sweeping Beams
+  if (boss.crossBeams) {
+    const cb = boss.crossBeams;
+    const tracks = [
+      { ang: cb.angA, col: '#f59e0b' },
+      { ang: cb.angA + Math.PI, col: '#f59e0b' },
+      { ang: cb.angB, col: '#38bdf8' },
+      { ang: cb.angB + Math.PI, col: '#38bdf8' }
+    ];
+    ctx.save();
+    for (const tr of tracks) {
+      const lx = boss.x + Math.cos(tr.ang) * 860;
+      const ly = boss.y + Math.sin(tr.ang) * 860;
+      ctx.strokeStyle = cb.stage === 'aim' ? 'rgba(255,42,85,0.78)' : tr.col;
+      ctx.lineWidth = cb.stage === 'aim' ? 5 : 26;
+      if (cb.stage === 'aim') ctx.setLineDash([16, 10]);
+      ctx.beginPath();
+      ctx.moveTo(boss.x, boss.y - 10);
+      ctx.lineTo(lx, ly);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (cb.stage === 'fire') {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 8;
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  // Pending Construct Spawn Telegraphs (Coils, Ice Pillars, Eggs, Pylons, Bone Spikes, Mirages)
   for (const ps of boss.pendingSpawns) {
     const prog = Math.max(0, Math.min(1, 1 - ps.t / Math.max(0.01, ps.maxT)));
-    const col = ps.kind === 'coil' ? '#00e5ff' : ps.kind === 'icePillar' ? '#7ce8ff' : ps.kind === 'egg' ? '#76ff03' : '#facc15';
+    const col = ps.kind === 'coil' ? '#00e5ff'
+      : ps.kind === 'icePillar' ? '#7ce8ff'
+      : ps.kind === 'egg' ? '#76ff03'
+      : ps.kind === 'boneSpike' ? '#e7d7c1'
+      : ps.kind === 'mirage' ? '#22d3ee'
+      : '#facc15';
     ctx.save();
     ctx.fillStyle = 'rgba(255,30,30,0.18)';
     ctx.beginPath(); safeArc(ctx, ps.x, ps.y, ps.r + 8); ctx.fill();
@@ -1207,12 +1587,21 @@ export const renderBossTelegraphs = (ctx, boss, runTime = 0) => {
 
   // Standard Charge Red-Line Telegraph
   if (boss.charge && boss.charge.stage === 'aim') {
-    ctx.strokeStyle = 'rgba(255,30,0,0.85)';
-    ctx.lineWidth = 6;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,30,0,0.88)';
+    ctx.lineWidth = boss.charge.swoop ? 10 : 6;
     ctx.beginPath();
     ctx.moveTo(boss.x, boss.y);
-    ctx.lineTo(boss.x + Math.cos(boss.charge.ang) * 720, boss.y + Math.sin(boss.charge.ang) * 720);
+    ctx.lineTo(boss.x + Math.cos(boss.charge.ang) * (boss.charge.swoop ? 860 : 720), boss.y + Math.sin(boss.charge.ang) * (boss.charge.swoop ? 860 : 720));
     ctx.stroke();
+    if (boss.charge.swoop) {
+      ctx.strokeStyle = '#ffe600';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([14, 10]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
   }
 
   // Multi-Beam Laser Telegraph & Fire
@@ -1307,6 +1696,34 @@ export const renderBossConstructs = (ctx, boss, runTime = 0) => {
       ctx.beginPath();
       safeArc(ctx, c.x, c.y - 8, c.r + 8, -Math.PI / 2, -Math.PI / 2 + ratio * Math.PI * 2);
       ctx.stroke();
+    } else if (c.kind === 'boneSpike') {
+      // Jagged rising skeletal spike cage pillar
+      ctx.fillStyle = c.flash > 0 ? '#fff' : '#d6c7b2';
+      ctx.beginPath();
+      ctx.moveTo(c.x - 18, c.y + 8);
+      ctx.lineTo(c.x - 10, c.y - 38);
+      ctx.lineTo(c.x, c.y - 56);
+      ctx.lineTo(c.x + 11, c.y - 34);
+      ctx.lineTo(c.x + 18, c.y + 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#57534e'; ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.fillStyle = '#34d399';
+      ctx.beginPath(); safeArc(ctx, c.x, c.y - 22, 4.5); ctx.fill();
+    } else if (c.kind === 'mirage') {
+      // Quantum holographic diamond clone
+      const hover = Math.sin(runTime * 8 + c.orbitAng) * 5;
+      ctx.globalAlpha = 0.78 + Math.sin(runTime * 20) * 0.14;
+      ctx.translate(c.x, c.y - 10 + hover);
+      ctx.fillStyle = c.flash > 0 ? '#fff' : 'rgba(34,211,238,0.45)';
+      ctx.beginPath();
+      ctx.moveTo(0, -34); ctx.lineTo(24, 0); ctx.lineTo(0, 34); ctx.lineTo(-24, 0);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#a855f7'; ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.fillStyle = '#e0f2fe';
+      ctx.beginPath(); safeArc(ctx, 0, 0, 7); ctx.fill();
+      ctx.translate(-c.x, -(c.y - 10 + hover));
+      ctx.globalAlpha = 1;
     } else if (c.kind === 'pylon') {
       // Energy tether beam to Boss
       ctx.strokeStyle = 'rgba(250,204,21,0.58)';
@@ -1324,7 +1741,11 @@ export const renderBossConstructs = (ctx, boss, runTime = 0) => {
       const pct = Math.max(0, c.hp / c.maxHp);
       ctx.fillStyle = 'rgba(0,0,0,0.7)';
       ctx.fillRect(c.x - 20, c.y - c.r - 24, 40, 5);
-      ctx.fillStyle = c.kind === 'icePillar' ? '#7ce8ff' : c.kind === 'pylon' ? '#facc15' : '#76ff03';
+      ctx.fillStyle = c.kind === 'icePillar' ? '#7ce8ff'
+        : c.kind === 'pylon' ? '#facc15'
+        : c.kind === 'boneSpike' ? '#e7d7c1'
+        : c.kind === 'mirage' ? '#22d3ee'
+        : '#76ff03';
       ctx.fillRect(c.x - 20, c.y - c.r - 24, 40 * pct, 5);
     }
     ctx.restore();
@@ -1526,7 +1947,7 @@ export const drawBespokeBoss = (ctx, e, runTime) => {
     ctx.fillStyle = '#ff1744'; ctx.beginPath(); safeArc(ctx, ex, ey, 11); ctx.fill();
     ctx.fillStyle = '#ffe600'; ctx.beginPath(); safeArc(ctx, ex, ey, 4.5); ctx.fill();
 
-  } else {
+  } else if (id === 7) {
     /* STAGE 8: 煉獄大君「阿薩托斯・改」 (Overlord Azathoth) */
     ctx.save(); ctx.translate(0, 28); ctx.rotate(t * 1.1);
     ctx.strokeStyle = '#ffd000'; ctx.lineWidth = 2.5; ctx.beginPath(); safeArc(ctx, 0, 0, 72); ctx.stroke();
@@ -1550,6 +1971,177 @@ export const drawBespokeBoss = (ctx, e, runTime) => {
     ctx.strokeStyle = '#e040fb'; ctx.lineWidth = 3; ctx.beginPath(); safeArc(ctx, 0, -2, 19 + Math.sin(t * 8) * 2); ctx.stroke();
     ctx.fillStyle = '#ff3d00'; ctx.fillRect(-62, -44, 10, 74); ctx.fillStyle = '#ffd000'; ctx.fillRect(-70, 12, 26, 7);
     ctx.fillStyle = '#c084fc'; ctx.fillRect(52, -38, 8, 70); ctx.beginPath(); safeArc(ctx, 56, -44, 11); ctx.fill();
+
+  } else if (id === 8) {
+    /* STAGE 9: 骨龍霸主・尼德霍格 (Nidhogg, Multi-Segment Bone Dragon) */
+    // Multi-segment trailing skeletal spine & ribs
+    if (Array.isArray(e.dragonSegments)) {
+      for (let i = e.dragonSegments.length - 1; i >= 0; i--) {
+        const seg = e.dragonSegments[i];
+        const rx = seg.x - e.x, ry = seg.y - e.y;
+        const sr = Math.max(10, 26 - i * 2.6);
+        const sway = Math.sin(t * 6 + i * 0.9) * 3;
+        ctx.fillStyle = 'rgba(0,0,0,0.34)';
+        ctx.beginPath(); ctx.ellipse(rx, ry + 26, sr * 0.9, sr * 0.4, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = hitFlash ? '#fff' : '#d6c7b2';
+        ctx.beginPath(); safeArc(ctx, rx + sway, ry, sr); ctx.fill();
+        ctx.strokeStyle = '#57534e'; ctx.lineWidth = 2.2; ctx.stroke();
+        // Bone rib spikes
+        ctx.strokeStyle = '#e7d7c1'; ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(rx - sr * 1.3, ry - 4); ctx.lineTo(rx + sr * 1.3, ry - 4);
+        ctx.stroke();
+        ctx.fillStyle = '#34d399';
+        ctx.beginPath(); safeArc(ctx, rx + sway, ry, sr * 0.34); ctx.fill();
+      }
+    }
+    // Tattered skeletal dragon wings
+    for (let s = -1; s <= 1; s += 2) {
+      const flap = Math.sin(t * 5.2) * 0.22;
+      ctx.save(); ctx.rotate(s * (0.28 + flap));
+      ctx.fillStyle = 'rgba(52,211,153,0.18)';
+      ctx.beginPath();
+      ctx.moveTo(0, -10); ctx.lineTo(s * 90, -36); ctx.lineTo(s * 76, 8); ctx.lineTo(s * 42, 20);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#e7d7c1'; ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(0, -10); ctx.lineTo(s * 90, -36);
+      ctx.moveTo(s * 34, -20); ctx.lineTo(s * 76, 8);
+      ctx.moveTo(s * 20, -14); ctx.lineTo(s * 42, 20);
+      ctx.stroke();
+      ctx.restore();
+    }
+    // Horned Bone Dragon Skull
+    ctx.fillStyle = hitFlash ? '#fff' : '#e7d7c1';
+    ctx.beginPath();
+    ctx.moveTo(0, -44); ctx.lineTo(34, -14); ctx.lineTo(24, 34); ctx.lineTo(0, 44);
+    ctx.lineTo(-24, 34); ctx.lineTo(-34, -14); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#44403c'; ctx.lineWidth = 3; ctx.stroke();
+    // Curved dragon horns
+    ctx.strokeStyle = '#a8a29e'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-22, -30); ctx.quadraticCurveTo(-52, -52, -38, -72);
+    ctx.moveTo(22, -30); ctx.quadraticCurveTo(52, -52, 38, -72);
+    ctx.stroke();
+    // Necrotic emerald dragon eyes & soul core
+    ctx.fillStyle = '#064e3b'; ctx.fillRect(-18, -14, 12, 8); ctx.fillRect(6, -14, 12, 8);
+    ctx.fillStyle = '#34d399'; ctx.beginPath(); safeArc(ctx, -12, -10, 4.5); safeArc(ctx, 12, -10, 4.5); ctx.fill();
+    ctx.fillStyle = '#ff3d00'; ctx.beginPath(); safeArc(ctx, 0, 14, 9 + Math.sin(t * 9) * 2); ctx.fill();
+
+  } else if (id === 9) {
+    /* STAGE 10: 鏡像幻影・零度分身 (Zero Mirage, Diamond Quantum Light-Body) */
+    const hover = Math.sin(t * 4.5) * 7;
+    ctx.translate(0, hover);
+    // Counter-rotating outer holographic diamond lattices
+    ctx.save(); ctx.rotate(t * 1.2);
+    ctx.strokeStyle = 'rgba(34,211,238,0.65)'; ctx.lineWidth = 2.5;
+    ctx.strokeRect(-44, -44, 88, 88);
+    ctx.rotate(-t * 2.4);
+    ctx.strokeStyle = 'rgba(168,85,247,0.72)'; ctx.lineWidth = 2.5;
+    ctx.strokeRect(-36, -36, 72, 72);
+    ctx.restore();
+    // Orbiting quantum prism shards
+    for (let k = 0; k < 4; k++) {
+      const a = t * 2.0 + (Math.PI / 2) * k;
+      const sx = Math.cos(a) * 64, sy = Math.sin(a) * 46;
+      ctx.save(); ctx.translate(sx, sy); ctx.rotate(a + Math.PI / 4);
+      ctx.fillStyle = k % 2 === 0 ? '#22d3ee' : '#a855f7';
+      ctx.fillRect(-8, -8, 16, 16);
+      ctx.restore();
+    }
+    // Core Diamond Quantum Light-Body
+    ctx.fillStyle = hitFlash ? '#fff' : 'rgba(14,116,144,0.88)';
+    ctx.beginPath();
+    ctx.moveTo(0, -54); ctx.lineTo(42, 0); ctx.lineTo(0, 54); ctx.lineTo(-42, 0);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#67e8f9'; ctx.lineWidth = 3.5; ctx.stroke();
+    // Inner glowing crystalline prism
+    ctx.fillStyle = '#e0f2fe';
+    ctx.beginPath();
+    ctx.moveTo(0, -26); ctx.lineTo(20, 0); ctx.lineTo(0, 26); ctx.lineTo(-20, 0);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#22d3ee';
+    ctx.beginPath(); safeArc(ctx, 0, 0, 9 + Math.sin(t * 10) * 2.5); ctx.fill();
+
+  } else if (id === 10) {
+    /* STAGE 11: 猩紅女皇・卡蜜拉 (Carmilla, Blood-Wing Levitating Empress) */
+    const hover = Math.sin(t * 3.8) * 8;
+    ctx.translate(0, hover);
+    // Pulsing Blood Moon Halo behind crown
+    ctx.fillStyle = 'rgba(244,63,94,0.22)';
+    ctx.beginPath(); safeArc(ctx, 0, -22, 48 + Math.sin(t * 5) * 4); ctx.fill();
+    ctx.strokeStyle = '#f43f5e'; ctx.lineWidth = 2.5; ctx.stroke();
+    // Wide animated Crimson Blood Wings
+    for (let s = -1; s <= 1; s += 2) {
+      for (let k = 0; k < 3; k++) {
+        const flap = Math.sin(t * 5.5 + k * 0.5) * 0.2;
+        ctx.save(); ctx.rotate(s * (0.22 + k * 0.34 + flap));
+        ctx.fillStyle = k === 0 ? 'rgba(244,63,94,0.88)' : 'rgba(159,18,57,0.84)';
+        ctx.beginPath();
+        ctx.moveTo(0, -8); ctx.lineTo(s * (88 - k * 10), -34 + k * 18); ctx.lineTo(s * 48, 16);
+        ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = '#fda4af'; ctx.lineWidth = 1.8; ctx.stroke();
+        ctx.restore();
+      }
+    }
+    // Gothic Crimson Gown Silhouette
+    ctx.fillStyle = hitFlash ? '#fff' : '#3b0718';
+    ctx.beginPath();
+    ctx.moveTo(0, -44); ctx.lineTo(28, 34); ctx.lineTo(0, 44); ctx.lineTo(-28, 34);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#f43f5e'; ctx.lineWidth = 3; ctx.stroke();
+    // Ruby Spire Crown
+    ctx.fillStyle = '#fda4af';
+    ctx.beginPath();
+    ctx.moveTo(-18, -38); ctx.lineTo(-12, -58); ctx.lineTo(-4, -44); ctx.lineTo(0, -64);
+    ctx.lineTo(4, -44); ctx.lineTo(12, -58); ctx.lineTo(18, -38);
+    ctx.closePath(); ctx.fill();
+    // Glowing Vampire Eyes & Blood Core
+    ctx.fillStyle = '#ffe4e6'; ctx.beginPath(); safeArc(ctx, -8, -22, 4); safeArc(ctx, 8, -22, 4); ctx.fill();
+    ctx.fillStyle = '#f43f5e'; ctx.beginPath(); safeArc(ctx, 0, 2, 11 + Math.sin(t * 7) * 2.5); ctx.fill();
+
+  } else {
+    /* STAGE 12: 創世機神・歐米茄零式 (Omega Zero, Ultra-Giant Interstellar Transforming Core Mech) */
+    // Grand outer dimensional halo ring
+    ctx.save(); ctx.rotate(t * 0.75);
+    drawHexRing(ctx, 82, 'rgba(245,158,11,0.72)', 3);
+    ctx.rotate(-t * 1.5);
+    drawHexRing(ctx, 68, 'rgba(56,189,248,0.62)', 2.5);
+    ctx.restore();
+    // 4 Transforming Winged Thruster Pods (flare open during Phase 2/1 or Cross Beams)
+    const flare = (e.crossBeams || e.phase <= 2) ? 16 : 0;
+    for (let s = -1; s <= 1; s += 2) {
+      for (const py of [-26, 18]) {
+        ctx.fillStyle = '#1e1b4b';
+        ctx.fillRect(s * (48 + flare) - (s > 0 ? 0 : 28), py - 12, 28, 24);
+        ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 2.5;
+        ctx.strokeRect(s * (48 + flare) - (s > 0 ? 0 : 28), py - 12, 28, 24);
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath(); safeArc(ctx, s * (62 + flare), py, 6 + Math.sin(t * 10) * 1.5); ctx.fill();
+      }
+    }
+    // Ultra-Giant Armored Interstellar Chassis
+    ctx.fillStyle = hitFlash ? '#fff' : '#0f172a';
+    ctx.beginPath(); ctx.roundRect(-52, -46, 104, 86, 18); ctx.fill();
+    ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 4; ctx.stroke();
+    // Twin Shoulder Orbital Beam Cannons
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(-46, -68, 16, 26); ctx.fillRect(30, -68, 16, 26);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(-42, -72, 8, 8); ctx.fillRect(34, -72, 8, 8);
+    // Genesis Crown Crest
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.moveTo(-24, -46); ctx.lineTo(-14, -70); ctx.lineTo(0, -56); ctx.lineTo(14, -70); ctx.lineTo(24, -46);
+    ctx.closePath(); ctx.fill();
+    // Blazing Interstellar Omega Core
+    const coreR = 20 + Math.sin(t * 7) * 3.5;
+    ctx.fillStyle = '#f59e0b'; ctx.beginPath(); safeArc(ctx, 0, -2, coreR + 5); ctx.fill();
+    ctx.fillStyle = '#38bdf8'; ctx.beginPath(); safeArc(ctx, 0, -2, coreR); ctx.fill();
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); safeArc(ctx, 0, -2, coreR * 0.48); ctx.fill();
+    // Scanning Tri-Visor
+    ctx.fillStyle = '#ff2a55';
+    ctx.fillRect(-18, -32, 36, 6);
   }
 
   // Shared Boss Visual State Cues: Shield Hex Ring & Stun Ring

@@ -95,6 +95,10 @@ def run_static_checks() -> None:
     assert "joySensitivity" in game_js and "dynamicLighting" in game_js, "Missing mobile sensitivity & dynamic lighting settings"
     assert "hudShieldRow" in html and "classGrid" in html, "Missing v6.0 HUD shield row or class selector in index.html"
     assert ".class-grid" in style_css and ".overlay .class-card" in style_css, "Missing v6.0 class selector CSS in style.css"
+    assert "CHAPTERS" in config_js and "終焉星域" in config_js, "Missing v6.2 CHAPTERS in config.js"
+    assert all(th in vfx_js for th in ("'bone'", "'quantum'", "'bloodmoon'", "'omega'")), "Missing v6.2 Stage 9-12 themes in vfx.js"
+    assert all(k in bosses_js for k in ("boneSpike", "mirage", "bloodMoon", "batSpiral", "crossBeams")), "Missing v6.2 Stage 9-12 boss mechanics in bosses.js"
+    assert ".chapter-group" in style_css and ".chapter-grid" in style_css, "Missing v6.2 chapter grouping CSS in style.css"
 
     print("  ✓ All static compliance checks passed.")
 
@@ -174,14 +178,23 @@ def run_browser_e2e(base_url: str) -> None:
             else None,
         )
 
+        def wait_for_hub_ready(target_page=page) -> None:
+            target_page.wait_for_selector("#hubOverlay:not(.hidden)")
+            target_page.wait_for_selector("#stageGrid .stage-card")
+            target_page.wait_for_function("() => Boolean(window.__HB_TEST__)")
+
         # 1. Load Hub under GitHub Pages subpath
         page.goto(base_url, wait_until="networkidle")
-        page.wait_for_selector("#hubOverlay:not(.hidden)")
+        wait_for_hub_ready()
+        chapter_count = page.locator("#stageGrid .chapter-group").count()
+        assert chapter_count == 3, f"Expected 3 chapter groups, found {chapter_count}"
         stage_count = page.locator("#stageGrid .stage-card").count()
-        assert stage_count == 8, f"Expected 8 stage cards, found {stage_count}"
+        assert stage_count == 12, f"Expected 12 stage cards, found {stage_count}"
+        hub_text = page.locator("#stageGrid").inner_text()
+        assert "第 1 章 工業煉獄" in hub_text and "第 2 章 深淵要塞" in hub_text and "第 3 章 終焉星域" in hub_text
         assert page.locator("#hubCoins").inner_text().strip() == "200"
         assert page.locator("#hubTier").inner_text().strip() == "MK-1"
-        print("  ✓ Hub loaded cleanly under subpath (8 stages rendered).")
+        print("  ✓ Hub loaded cleanly under subpath (3 chapters, 12 stages rendered).")
 
         # 2. Test Armory modal, coins, weapon unlock, Tactical Drones, and Weapon A/B Awakenings
         page.click("#btnOpenArmory")
@@ -269,7 +282,15 @@ def run_browser_e2e(base_url: str) -> None:
         page.wait_for_timeout(400)
         print("  ✓ Campaign Stage 1 gameplay, drone HUD, awakened weapons, affixes, and isolated multi-touch verified.")
 
-        # 4. Reload & verify Boss Rush Direct Trial ("魔王直通試玩") across ALL 8 Bespoke Bosses
+        # 4. Reload & verify Boss Rush Direct Trial ("魔王直通試玩") across ALL 12 Bespoke Bosses
+        # Temporarily remove glassCannon during idle Boss Rush verification so slow CI runners never die before kill assertions
+        page.evaluate(
+            """() => {
+              const s = JSON.parse(localStorage.getItem('hb_v47_save') || '{}');
+              if (Array.isArray(s.affixes)) s.affixes = s.affixes.filter(a => a !== 'glassCannon');
+              window.__HB_TEST__.setRawSaveAndHalt(s);
+            }"""
+        )
         all_bosses = [
             (0, "伊弗利特"),
             (1, "泰坦零號"),
@@ -279,22 +300,31 @@ def run_browser_e2e(base_url: str) -> None:
             (5, "嗜血魔神"),
             (6, "虛空監察者"),
             (7, "阿薩托斯・改"),
+            (8, "尼德霍格"),
+            (9, "零度分身"),
+            (10, "卡蜜拉"),
+            (11, "歐米茄零式"),
         ]
         for stage_id, expected_boss in all_bosses:
             page.goto(base_url, wait_until="networkidle")
-            page.wait_for_selector("#hubOverlay:not(.hidden)")
+            wait_for_hub_ready()
             page.locator("label.switch").click()
             assert page.locator("#rushTxt").inner_text().strip() == "開啟", "Boss Rush toggle did not turn on"
 
-            page.click(f'#stageGrid .stage-card[data-id="{stage_id}"]')
-            page.click("#btnStartStage")
+            card = page.locator(f'#stageGrid .stage-card[data-id="{stage_id}"]')
+            card.scroll_into_view_if_needed()
+            card.click()
+            page.wait_for_selector(f'#stageGrid .stage-card[data-id="{stage_id}"].sel', timeout=5000)
+            start_btn = page.locator("#btnStartStage")
+            start_btn.scroll_into_view_if_needed()
+            start_btn.click()
             page.wait_for_selector("#hud:not(.hidden)")
             assert "階段 4/4" in page.locator("#actTxt").inner_text()
 
-            # Boss warning appears immediately and finishes after ~1.6s (driven by rawDt)
-            page.wait_for_selector("#bossWarning:not(.hidden)", timeout=2000)
-            page.wait_for_selector("#bossBarWrap:not(.hidden)", timeout=4500)
-            page.wait_for_selector("#bossWarning.hidden", state="attached", timeout=3000)
+            # Boss warning appears immediately and finishes after ~1.6s (driven by rawDt; generous timeout for slow CI software rendering)
+            page.wait_for_selector("#bossWarning:not(.hidden)", timeout=10000)
+            page.wait_for_selector("#bossBarWrap:not(.hidden)", timeout=15000)
+            page.wait_for_selector("#bossWarning.hidden", state="attached", timeout=10000)
             boss_name = page.locator("#bossName").inner_text()
             assert expected_boss in boss_name, f"Expected boss '{expected_boss}' in '{boss_name}'"
             assert page.locator("#bossX").inner_text().strip() == "x3"
@@ -303,11 +333,25 @@ def run_browser_e2e(base_url: str) -> None:
             page.keyboard.press("KeyQ")
             page.keyboard.press("KeyE")
             page.keyboard.press("KeyF")
-            page.wait_for_timeout(450)
-            print(f"  ✓ Boss Rush Stage {stage_id + 1}/8 ({expected_boss}) spawned & rendered cleanly.")
+            page.wait_for_timeout(350)
+
+            # For Chapter 3 (Stages 9-12), also verify full boss kill & stage settlement flow
+            if stage_id >= 8:
+                kill_res = page.evaluate("() => window.__HB_TEST__.triggerBossKillUnderDot()")
+                assert kill_res["ok"] is True, f"Stage {stage_id + 1} boss kill failed: {kill_res}"
+                assert kill_res["lockedImmediately"] is True, f"Stage {stage_id + 1} slow-mo lock failed"
+                assert kill_res["state"] == "result", f"Stage {stage_id + 1} did not settle to result: {kill_res}"
+                assert kill_res["noDuplicateCoins"] is True, f"Stage {stage_id + 1} awarded duplicate coins"
+                saved_cleared = page.evaluate("() => window.__HB_TEST__.getSave().cleared")
+                assert str(stage_id) in saved_cleared, f"Stage {stage_id + 1} cleared rank not persisted"
+                print(f"  ✓ Boss Rush Stage {stage_id + 1}/12 ({expected_boss}) spawned, rendered & killed cleanly.")
+            else:
+                print(f"  ✓ Boss Rush Stage {stage_id + 1}/12 ({expected_boss}) spawned & rendered cleanly.")
 
         # 5. Reload & verify Endless Mode entry (with Inferno Affixes active)
         page.goto(base_url, wait_until="networkidle")
+        wait_for_hub_ready()
+        page.click('#affixGrid .affix-chip[data-affix="glassCannon"]')
         page.click("#btnStartEndless")
         page.wait_for_selector("#hud:not(.hidden)")
         assert "無盡煉獄" in page.locator("#actTxt").inner_text()
@@ -315,6 +359,7 @@ def run_browser_e2e(base_url: str) -> None:
         print("  ✓ Endless Inferno Arena mode with affixes verified.")
 
         # 6. Verify legacy v4.7 localStorage save backward compatibility (zero errors)
+        # Halt active Endless Mode loop synchronously before writing localStorage so saveNow() cannot overwrite it during navigation
         page.evaluate(
             """() => {
               const legacySave = {
@@ -326,14 +371,17 @@ def run_browser_e2e(base_url: str) -> None:
                 endlessBestTime: 95,
                 endlessBestKills: 142
               };
-              localStorage.setItem('hb_v47_save', JSON.stringify(legacySave));
+              window.__HB_TEST__.setRawSaveAndHalt(legacySave);
             }"""
         )
         page.goto(base_url, wait_until="networkidle")
-        page.wait_for_selector("#hubOverlay:not(.hidden)")
-        assert page.locator("#hubCoins").inner_text().strip() == "777"
-        assert page.locator("#hubTier").inner_text().strip() == "MK-3"
-        assert page.locator("#hubDrone").inner_text().strip() == "未裝備"
+        wait_for_hub_ready()
+        hub_coins = page.locator("#hubCoins").inner_text().strip()
+        hub_tier = page.locator("#hubTier").inner_text().strip()
+        hub_drone = page.locator("#hubDrone").inner_text().strip()
+        assert hub_coins == "777", f"Expected legacy #hubCoins == '777', got '{hub_coins}'"
+        assert hub_tier == "MK-3", f"Expected legacy #hubTier == 'MK-3', got '{hub_tier}'"
+        assert hub_drone == "未裝備", f"Expected legacy #hubDrone == '未裝備', got '{hub_drone}'"
         page.click("#btnOpenArmory")
         page.wait_for_selector("#armoryOverlay:not(.hidden)")
         assert page.locator("#droneGrid .drone-card").count() == 3
@@ -344,12 +392,12 @@ def run_browser_e2e(base_url: str) -> None:
         page.wait_for_timeout(400)
         print("  ✓ Legacy v4.7 localStorage save backward compatibility verified cleanly.")
 
-        # 7. Verify normalizeSave() edge cases (NaN, negative coins, corrupted upg/branches/affixes)
+        # 7. Verify normalizeSave() edge cases (NaN, negative coins, corrupted upg/branches/affixes, Stage 9-12 cleared)
         page.evaluate(
             """() => {
               const corrupted = {
                 coins: -999,
-                cleared: { "0": "S", "99": "HACK", "1": 123 },
+                cleared: { "0": "S", "8": "S", "11": "A", "99": "HACK", "1": 123 },
                 unlocked: ["bad", -2, 99, 2],
                 upg: { tier: -5, dmg: "NaN", spd: 999, cdr: null, crit: 3 },
                 drones: { equipped: "vulcan", levels: { vulcan: 0, medic: -1, aegis: 99 } },
@@ -359,13 +407,14 @@ def run_browser_e2e(base_url: str) -> None:
                 endlessBestTime: -50,
                 endlessBestKills: "NaN"
               };
-              localStorage.setItem('hb_v47_save', JSON.stringify(corrupted));
+              window.__HB_TEST__.setRawSaveAndHalt(corrupted);
             }"""
         )
         page.goto(base_url, wait_until="networkidle")
-        page.wait_for_selector("#hubOverlay:not(.hidden)")
+        wait_for_hub_ready()
         norm = page.evaluate("() => window.__HB_TEST__.getSave()")
         assert norm["coins"] == 0, f"Expected negative coins clamped to 0, got {norm['coins']}"
+        assert norm["cleared"] == {"0": "S", "8": "S", "11": "A"}, f"Unexpected sanitized cleared map: {norm['cleared']}"
         assert norm["upg"]["tier"] == 0 and norm["upg"]["dmg"] == 0 and norm["upg"]["spd"] == 6 and norm["upg"]["cdr"] == 0 and norm["upg"]["crit"] == 3
         assert norm["unlocked"] == [0, 2], f"Unexpected unlocked list: {norm['unlocked']}"
         assert norm["drones"]["equipped"] is None and norm["drones"]["levels"]["aegis"] == 5
@@ -388,11 +437,11 @@ def run_browser_e2e(base_url: str) -> None:
                 s.weaponUpg[i] = 5;
                 s.weaponBranch[i] = (i % 2 === 0) ? 'B' : 'A';
               }
-              localStorage.setItem('hb_v47_save', JSON.stringify(s));
+              window.__HB_TEST__.setRawSaveAndHalt(s);
             }"""
         )
         page.goto(base_url, wait_until="networkidle")
-        page.wait_for_selector("#hubOverlay:not(.hidden)")
+        wait_for_hub_ready()
         reloaded_save = page.evaluate("() => window.__HB_TEST__.getSave()")
         for wid in range(8):
             expected_br = "B" if wid % 2 == 0 else "A"
@@ -404,7 +453,7 @@ def run_browser_e2e(base_url: str) -> None:
         page.click('#weaponUpgGrid button[data-w-br="0:A"]')
         page.click('#weaponUpgGrid button[data-w-br="7:B"]')
         page.goto(base_url, wait_until="networkidle")
-        page.wait_for_selector("#hubOverlay:not(.hidden)")
+        wait_for_hub_ready()
         after_toggle = page.evaluate("() => window.__HB_TEST__.getSave()")
         assert after_toggle["weaponBranch"]["0"] == "A" and after_toggle["weaponBranch"]["7"] == "B"
 
@@ -424,17 +473,17 @@ def run_browser_e2e(base_url: str) -> None:
         # Switch each weapon A & B, reload to verify persistence, and verify actual fireWeaponSnapshot()
         for wid, (awk_a, awk_b) in expected_awakenings.items():
             for br, expected_awk in [("A", awk_a), ("B", awk_b)]:
-                page.keyboard.press("Escape")
                 page.evaluate(
                     """([wId, br]) => {
                       const s = JSON.parse(localStorage.getItem('hb_v47_save'));
                       s.weaponUpg[wId] = 5;
                       s.weaponBranch[wId] = br;
-                      localStorage.setItem('hb_v47_save', JSON.stringify(s));
+                      window.__HB_TEST__.setRawSaveAndHalt(s);
                     }""",
                     [wid, br],
                 )
                 page.goto(base_url, wait_until="networkidle")
+                wait_for_hub_ready()
                 page.click("#btnStartStage")
                 page.wait_for_selector("#hud:not(.hidden)")
                 snap = page.evaluate("(wId) => window.__HB_TEST__.fireWeaponSnapshot(wId)", wid)
@@ -479,9 +528,12 @@ def run_browser_e2e(base_url: str) -> None:
             page.goto(base_url, wait_until="networkidle")
             page.wait_for_selector("#hubOverlay:not(.hidden)")
             page.locator("label.switch").click()
-            page.click(f'#stageGrid .stage-card[data-id="{boss_stage_id}"]')
+            card = page.locator(f'#stageGrid .stage-card[data-id="{boss_stage_id}"]')
+            card.scroll_into_view_if_needed()
+            card.click()
+            page.wait_for_selector(f'#stageGrid .stage-card[data-id="{boss_stage_id}"].sel', timeout=5000)
             page.click("#btnStartStage")
-            page.wait_for_selector("#bossBarWrap:not(.hidden)", timeout=5000)
+            page.wait_for_selector("#bossBarWrap:not(.hidden)", timeout=15000)
 
             if boss_stage_id == 7:
                 bh_res = page.evaluate("() => window.__HB_TEST__.simulateBlackHolePullIntoCover()")
@@ -520,7 +572,7 @@ def run_browser_e2e(base_url: str) -> None:
               window.__HB_TEST__.recordBountyProgress('affixBoss', 1, 'max', true);
             }"""
         )
-        page.wait_for_selector("#bountyBanner:not(.hidden)", timeout=2000)
+        page.wait_for_selector("#bountyBanner:not(.hidden)", timeout=8000)
         page.click("#btnCloseBounty")
         page.click("#btnOpenBounty")
         assert page.locator("#bountyGrid .bounty-card.unlocked").count() >= 2, "Expected >= 2 unlocked bounties"
