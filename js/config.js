@@ -198,19 +198,27 @@ export const INFERNO_AFFIXES = [
   }
 ];
 
-export const createDefaultSave = () => ({
-  coins: 200,
-  cleared: {},
-  unlocked: [0],
-  upg: { tier: 0, dmg: 0, spd: 0, cdr: 0, crit: 0 },
-  allUnlock: false,
-  endlessBestTime: 0,
-  endlessBestKills: 0,
-  drones: {
-    equipped: null,
-    levels: { vulcan: 0, medic: 0, aegis: 0 }
-  },
-  weaponUpg: {},
-  weaponBranch: {},
-  affixes: []
-});
+export const createDefaultSave = () => {
+  const weaponUpg = {};
+  const weaponBranch = {};
+  for (const w of WEAPONS) {
+    weaponUpg[w.id] = 0;
+    weaponBranch[w.id] = 'A';
+  }
+  return {
+    coins: 200,
+    cleared: {},
+    unlocked: [0],
+    upg: { tier: 0, dmg: 0, spd: 0, cdr: 0, crit: 0 },
+    allUnlock: false,
+    endlessBestTime: 0,
+    endlessBestKills: 0,
+    drones: {
+      equipped: null,
+      levels: { vulcan: 0, medic: 0, aegis: 0 }
+    },
+    weaponUpg,
+    weaponBranch,
+    affixes: []
+  };
+};

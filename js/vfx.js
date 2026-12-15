@@ -163,6 +163,8 @@ export const Vfx = (() => {
   const MAX_SHELLS = 32;
   const MAX_DEBRIS = 40;
   const MAX_FLASH_GLOWS = 24;
+  const MAX_BEAMS = 24;
+  const MAX_PORTALS = 20;
   const AMBIENT_COUNT = 30;
 
   let particles = [];
@@ -361,10 +363,14 @@ export const Vfx = (() => {
   };
 
   const addBeam = (x1, y1, x2, y2, col, w, life) => {
+    if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) return;
+    if (beams.length >= MAX_BEAMS) beams.shift();
     beams.push({ x1, y1, x2, y2, col, w, life, maxLife: life });
   };
 
   const addPortal = (x, y, life) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (portals.length >= MAX_PORTALS) portals.shift();
     portals.push({ x, y, life });
   };
 
@@ -980,8 +986,32 @@ export const Vfx = (() => {
     }
   };
 
+  const getStats = () => ({
+    particles: particles.length,
+    texts: texts.length,
+    decals: decals.length,
+    shockwaves: shockwaves.length,
+    shells: shells.length,
+    debris: debris.length,
+    flashGlows: flashGlows.length,
+    beams: beams.length,
+    portals: portals.length,
+    caps: {
+      particles: MAX_PARTICLES,
+      texts: MAX_TEXTS,
+      decals: MAX_DECALS,
+      shockwaves: MAX_SHOCKWAVES,
+      shells: MAX_SHELLS,
+      debris: MAX_DEBRIS,
+      flashGlows: MAX_FLASH_GLOWS,
+      beams: MAX_BEAMS,
+      portals: MAX_PORTALS
+    }
+  });
+
   return {
     reset,
+    getStats,
     addShake,
     setShake,
     decayShake,

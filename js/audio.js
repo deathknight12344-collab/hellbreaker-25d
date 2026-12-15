@@ -216,52 +216,142 @@ export const AudioSys = (() => {
     } catch (e) {}
   };
 
+  let unlocked = false;
+  let globalListenersBound = false;
+
+  const playSilentUnlockBuffer = () => {
+    try {
+      if (!ctx) return;
+      const buf = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch (e) {}
+  };
+
+  const onContextRunning = () => {
+    unlocked = true;
+    updateMasterGain();
+    if (!timer) restartTimer();
+    const slot = getExternalSlotForTrack(track);
+    if (slot && extState.buffers[slot]) startExternalSlotIfReady(slot);
+  };
+
+  const ensureContext = () => {
+    if (!ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      ctx = new AC();
+
+      compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.setValueAtTime(-14, ctx.currentTime);
+      compressor.knee.setValueAtTime(12, ctx.currentTime);
+      compressor.ratio.setValueAtTime(6, ctx.currentTime);
+      compressor.attack.setValueAtTime(0.003, ctx.currentTime);
+      compressor.release.setValueAtTime(0.12, ctx.currentTime);
+
+      masterGain = ctx.createGain();
+      masterGain.gain.setValueAtTime(muted ? 0 : 0.88, ctx.currentTime);
+
+      bgmGain = ctx.createGain();
+      bgmGain.gain.setValueAtTime(0.72, ctx.currentTime);
+
+      sfxGain = ctx.createGain();
+      sfxGain.gain.setValueAtTime(1.0, ctx.currentTime);
+
+      bgmGain.connect(compressor);
+      sfxGain.connect(compressor);
+      compressor.connect(masterGain);
+      masterGain.connect(ctx.destination);
+
+      curveMetal = makeDistCurve(95, 0.16);
+      curveLead = makeDistCurve(130, 0.22);
+      curveBass = makeDistCurve(42, 0.08);
+      curveCrunch = makeDistCurve(110, 0.18);
+      buildNoiseBuffers(ctx);
+
+      ctx.onstatechange = () => {
+        if (ctx && ctx.state === 'running') {
+          onContextRunning();
+        }
+      };
+    }
+    return ctx;
+  };
+
+  const resumeContext = (fromUserGesture = false) => {
+    try {
+      if (!ctx) return;
+      if (fromUserGesture && (!unlocked || ctx.state !== 'running')) {
+        playSilentUnlockBuffer();
+      }
+      if (ctx.state !== 'running') {
+        const p = ctx.resume();
+        if (p && typeof p.then === 'function') {
+          p.then(() => {
+            if (ctx && ctx.state === 'running') onContextRunning();
+          }).catch(() => {});
+        }
+      } else {
+        onContextRunning();
+      }
+    } catch (e) {}
+  };
+
   const init = () => {
     try {
-      if (!ctx) {
-        const AC = window.AudioContext || window.webkitAudioContext;
-        if (!AC) return;
-        ctx = new AC();
-
-        compressor = ctx.createDynamicsCompressor();
-        compressor.threshold.setValueAtTime(-14, ctx.currentTime);
-        compressor.knee.setValueAtTime(12, ctx.currentTime);
-        compressor.ratio.setValueAtTime(6, ctx.currentTime);
-        compressor.attack.setValueAtTime(0.003, ctx.currentTime);
-        compressor.release.setValueAtTime(0.12, ctx.currentTime);
-
-        masterGain = ctx.createGain();
-        masterGain.gain.setValueAtTime(muted ? 0 : 0.88, ctx.currentTime);
-
-        bgmGain = ctx.createGain();
-        bgmGain.gain.setValueAtTime(0.72, ctx.currentTime);
-
-        sfxGain = ctx.createGain();
-        sfxGain.gain.setValueAtTime(1.0, ctx.currentTime);
-
-        bgmGain.connect(compressor);
-        sfxGain.connect(compressor);
-        compressor.connect(masterGain);
-        masterGain.connect(ctx.destination);
-
-        curveMetal = makeDistCurve(95, 0.16);
-        curveLead = makeDistCurve(130, 0.22);
-        curveBass = makeDistCurve(42, 0.08);
-        curveCrunch = makeDistCurve(110, 0.18);
-        buildNoiseBuffers(ctx);
-      }
-      if (ctx.state === 'suspended') {
-        const p = ctx.resume();
-        if (p && typeof p.catch === 'function') p.catch(() => {});
-      }
+      if (!ensureContext()) return;
+      resumeContext(true);
       updateMasterGain();
       loadExternalManifest();
       if (extState.urls.stage) fetchAndDecodeExternalSlot('stage');
       if (extState.urls.boss) fetchAndDecodeExternalSlot('boss');
       const slot = getExternalSlotForTrack(track);
-      if (slot && extState.buffers[slot]) startExternalSlotIfReady(slot);
+      if (slot && extState.buffers[slot] && ctx.state === 'running') startExternalSlotIfReady(slot);
     } catch (e) {}
   };
+
+  const unlock = () => {
+    init();
+    return ctx ? ctx.state : 'uninitialized';
+  };
+
+  const bindGlobalUnlock = () => {
+    if (globalListenersBound || typeof window === 'undefined' || typeof document === 'undefined') return;
+    globalListenersBound = true;
+
+    const onceWake = () => { init(); };
+    const persistentWake = () => {
+      if (!ctx || ctx.state !== 'running') {
+        init();
+      } else if (!unlocked) {
+        onContextRunning();
+      }
+    };
+    const resumeOnForeground = () => {
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      if (ctx) resumeContext(false);
+    };
+
+    // One-time guaranteed initial unlock on first gesture
+    window.addEventListener('pointerdown', onceWake, { capture: true, once: true, passive: true });
+    window.addEventListener('touchstart', onceWake, { capture: true, once: true, passive: true });
+    window.addEventListener('click', onceWake, { capture: true, once: true, passive: true });
+    window.addEventListener('keydown', onceWake, { capture: true, once: true, passive: true });
+
+    // Persistent wake-up for iOS Safari / Android Chrome after background suspension or interruption
+    window.addEventListener('pointerdown', persistentWake, { capture: true, passive: true });
+    window.addEventListener('touchstart', persistentWake, { capture: true, passive: true });
+    window.addEventListener('keydown', persistentWake, { capture: true, passive: true });
+
+    // Foreground resume when returning from background tab / home screen
+    document.addEventListener('visibilitychange', resumeOnForeground);
+    window.addEventListener('pageshow', resumeOnForeground);
+    window.addEventListener('focus', resumeOnForeground);
+  };
+
+  bindGlobalUnlock();
 
   /* ==================== HEAVY METAL SYNTH INSTRUMENTS ==================== */
 
@@ -700,14 +790,17 @@ export const AudioSys = (() => {
   const isMuted = () => muted;
   const setMuted = (v) => {
     muted = !!v;
+    if (!muted) init();
     updateMasterGain();
     return muted;
   };
   const toggleMute = () => {
     muted = !muted;
+    if (!muted) init();
     updateMasterGain();
     return muted;
   };
+  const getState = () => (ctx ? ctx.state : 'uninitialized');
 
   // Optional runtime API to configure external stage.mp3 / boss.mp3 paths dynamically
   const setExternalBgm = (cfg = {}) => {
@@ -990,6 +1083,8 @@ export const AudioSys = (() => {
 
   return {
     init,
+    unlock,
+    getState,
     setTrack,
     setTempoBoost,
     sfx,
