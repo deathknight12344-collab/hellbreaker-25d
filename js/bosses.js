@@ -458,12 +458,15 @@ export const updateBossAI = (e, rawDt, simDt, dx, dy, d, spd, runTime, hooks) =>
       Vfx.addShockwave(bh.x, bh.y, 260, '#e040fb', { lineWidth: 6, life: 0.4 });
     } else if (bh.stage === 'active') {
       const bdx = bh.x - player.x, bdy = bh.y - player.y;
-      const bd = Math.max(1, Math.hypot(bdx, bdy));
-      if (bd < bh.pullR && hooks.applyBossPull) {
+      const bd = Math.hypot(bdx, bdy);
+      if (Number.isFinite(bd) && bd > 2 && bd < bh.pullR && hooks.applyBossPull) {
         const pullStrength = (125 + (1 - bd / bh.pullR) * 120) * (e.phase === 1 ? 1.18 : 1.0);
-        hooks.applyBossPull((bdx / bd) * pullStrength * simDt, (bdy / bd) * pullStrength * simDt);
+        const step = Math.min(bd - 1, Math.min(player.r * 0.75, pullStrength * simDt));
+        if (step > 0) {
+          hooks.applyBossPull((bdx / bd) * step, (bdy / bd) * step);
+        }
       }
-      if (bd < bh.coreR + player.r * 0.6 && player.invuln <= 0) {
+      if (Number.isFinite(bd) && bd < bh.coreR + player.r * 0.6 && player.invuln <= 0) {
         hooks.hitPlayer(18);
         Vfx.addBurst(player.x, player.y, '#e040fb', 10, 170);
       }
