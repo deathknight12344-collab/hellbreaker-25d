@@ -1,4 +1,4 @@
-/* ==================== 1. DATA & 8 BESPOKE STAGES/BOSSES ==================== */
+/* ==================== 1. DATA & 12 BESPOKE STAGES/BOSSES (v6.2) ==================== */
 export const WORLD_W = 1680;
 export const WORLD_H = 1160;
 export const SAVE_KEY = 'hb_v47_save';
@@ -23,24 +23,39 @@ export const WEAPONS = [
   { id:7, name:'末日奇點砲',     short:'奇點', elem:'void',  cd:0.95, dmg:96, spd:360,  col:'#e040fb', pellets:1, spread:0,    range:880, bfg:true }
 ];
 
-// 8 Themed Stages with distinct floor styles, obstacle aesthetics, and bespoke Boss IDs (0..7)
+// 3 Campaign Chapters (12 Stages total, v6.2)
+export const CHAPTERS = [
+  { id: 1, title: '第 1 章 工業煉獄', range: 'STAGE 01 - 04', col: '#ff6d3d', stageIds: [0, 1, 2, 3] },
+  { id: 2, title: '第 2 章 深淵要塞', range: 'STAGE 05 - 08', col: '#c084fc', stageIds: [4, 5, 6, 7] },
+  { id: 3, title: '第 3 章 終焉星域', range: 'STAGE 09 - 12', col: '#22d3ee', stageIds: [8, 9, 10, 11] }
+];
+
+// 12 Themed Stages with distinct floor styles, obstacle aesthetics, and bespoke Boss IDs (0..11)
 export const STAGES = [
-  { id:0, name:'煉獄熔爐',   boss:'熔核巨魔「伊弗利特」',     rewardW:0, weak:2, weakTxt:'❄️冰凍', theme:'lava',
+  { id:0,  chapter:1, name:'煉獄熔爐',   boss:'熔核巨魔「伊弗利特」',     rewardW:0, weak:2, weakTxt:'❄️冰凍', theme:'lava',
     pal:['#21100e','#331814','#ff4d1a'], obs:[[450,350,115,82],[1115,350,115,82],[775,720,145,82]] },
-  { id:1, name:'幽暗反應爐', boss:'電弧機甲「泰坦零號」',     rewardW:1, weak:3, weakTxt:'☠️毒素', theme:'reactor',
+  { id:1,  chapter:1, name:'幽暗反應爐', boss:'電弧機甲「泰坦零號」',     rewardW:1, weak:3, weakTxt:'☠️毒素', theme:'reactor',
     pal:['#0e1826','#17273d','#00e5ff'], obs:[[430,525,105,110],[1145,525,105,110],[775,310,135,72],[775,795,135,72]] },
-  { id:2, name:'極寒冰封窖', boss:'寒霜巫妖「霜骸領主」',     rewardW:2, weak:0, weakTxt:'🔥火焰', theme:'cryo',
+  { id:2,  chapter:1, name:'極寒冰封窖', boss:'寒霜巫妖「霜骸領主」',     rewardW:2, weak:0, weakTxt:'🔥火焰', theme:'cryo',
     pal:['#0f212e','#1a374a','#7ce8ff'], obs:[[435,370,105,82],[1140,370,105,82],[435,745,105,82],[1140,745,105,82]] },
-  { id:3, name:'腐蝕毒霧沼', boss:'劇毒母體「瘟疫蛛后」',     rewardW:3, weak:0, weakTxt:'🔥火焰', theme:'toxic',
+  { id:3,  chapter:1, name:'腐蝕毒霧沼', boss:'劇毒母體「瘟疫蛛后」',     rewardW:3, weak:0, weakTxt:'🔥火焰', theme:'toxic',
     pal:['#111e10','#1b3019','#76ff03'], obs:[[775,510,140,110],[390,330,95,95],[1185,720,95,95]] },
-  { id:4, name:'電磁高塔',   boss:'風暴核心「磁暴女武神」',   rewardW:4, weak:2, weakTxt:'❄️冰凍', theme:'emp',
+  { id:4,  chapter:2, name:'電磁高塔',   boss:'風暴核心「磁暴女武神」',   rewardW:4, weak:2, weakTxt:'❄️冰凍', theme:'emp',
     pal:['#181028','#281a42','#c084fc'], obs:[[510,500,115,120],[1055,500,115,120]] },
-  { id:5, name:'血肉祭壇',   boss:'深紅屠夫「嗜血魔神」',     rewardW:5, weak:1, weakTxt:'⚡電擊', theme:'flesh',
+  { id:5,  chapter:2, name:'血肉祭壇',   boss:'深紅屠夫「嗜血魔神」',     rewardW:5, weak:1, weakTxt:'⚡電擊', theme:'flesh',
     pal:['#260c10','#3b141a','#ff1744'], obs:[[530,350,120,76],[1030,350,120,76],[530,730,120,76],[1030,730,120,76]] },
-  { id:6, name:'軌道廢墟',   boss:'殲星戰艦「虛空監察者」',   rewardW:6, weak:3, weakTxt:'☠️毒素', theme:'orbital',
+  { id:6,  chapter:2, name:'軌道廢墟',   boss:'殲星戰艦「虛空監察者」',   rewardW:6, weak:3, weakTxt:'☠️毒素', theme:'orbital',
     pal:['#1a1e24','#293038','#facc15'], obs:[[780,350,120,82],[515,650,115,92],[1050,650,115,92]] },
-  { id:7, name:'煉獄王座',   boss:'煉獄大君「阿薩托斯・改」', rewardW:7, weak:-1, weakTxt:'⚡元素連攜', theme:'throne',
-    pal:['#16070d','#290d16','#ffd000'], obs:[[480,430,112,112],[1088,430,112,112],[775,775,145,82]] }
+  { id:7,  chapter:2, name:'煉獄王座',   boss:'煉獄大君「阿薩托斯・改」', rewardW:7, weak:-1, weakTxt:'⚡元素連攜', theme:'throne',
+    pal:['#16070d','#290d16','#ffd000'], obs:[[480,430,112,112],[1088,430,112,112],[775,775,145,82]] },
+  { id:8,  chapter:3, name:'骸骨荒原',   boss:'骨龍霸主・尼德霍格',       rewardW:-1, rewardTxt:'🪙 終焉賞金', weak:0, weakTxt:'🔥火焰', theme:'bone',
+    pal:['#1a1613','#2c2520','#e7d7c1'], obs:[[440,380,108,86],[1132,380,108,86],[780,740,132,80]] },
+  { id:9,  chapter:3, name:'量子迷宮',   boss:'鏡像幻影・零度分身',       rewardW:-1, rewardTxt:'🪙 終焉賞金', weak:1, weakTxt:'⚡電擊', theme:'quantum',
+    pal:['#071521','#0f283d','#22d3ee'], obs:[[470,490,96,116],[1114,490,96,116],[785,320,120,70],[785,780,120,70]] },
+  { id:10, chapter:3, name:'血月尖塔',   boss:'猩紅女皇・卡蜜拉',         rewardW:-1, rewardTxt:'🪙 終焉賞金', weak:2, weakTxt:'❄️冰凍', theme:'bloodmoon',
+    pal:['#1c0710','#320d1c','#f43f5e'], obs:[[455,365,108,84],[1115,365,108,84],[455,740,108,84],[1115,740,108,84]] },
+  { id:11, chapter:3, name:'次元終點',   boss:'創世機神・歐米茄零式',     rewardW:-1, rewardTxt:'🏆 終焉聖冠', weak:-1, weakTxt:'⚡元素連攜', theme:'omega',
+    pal:['#0a081c','#161338','#f59e0b'], obs:[[470,415,112,96],[1098,415,112,96],[780,765,140,78]] }
 ];
 
 export const ENDLESS_ARENA = {
@@ -216,13 +231,13 @@ export const BOUNTY_ACHIEVEMENTS = [
   { id: 'sssStyle',       ico: '🔥', name: '華麗極致',     title: '嗜血舞者',   target: 1,    unit: '次',   desc: '在實戰中將風格評級推升至 SSS。' },
   { id: 'droneOverload',  ico: '🤖', name: '機甲共振',     title: '戰術指揮官', target: 10,   unit: '次',   desc: '以 #2 副武或大絕招觸發戰術無人機超載 10 次。' },
   { id: 'elemMaster',     ico: '⚡', name: '元素煉金師',   title: '元素主宰',   target: 25,   unit: '次',   desc: '在實戰中觸發 25 次元素連攜反應。' },
-  { id: 'bossHunter',     ico: '👑', name: '魔王終結者',   title: '弒神獵人',   target: 5,    unit: '隻',   desc: '累計討伐 5 隻八大專屬魔王。' },
+  { id: 'bossHunter',     ico: '👑', name: '魔王終結者',   title: '弒神獵人',   target: 5,    unit: '隻',   desc: '累計討伐 5 隻專屬魔王。' },
   { id: 'affixBoss',      ico: '😈', name: '煉獄試煉者',   title: '煉獄征服者', target: 1,    unit: '次',   desc: '開啟至少 2 項煉獄詞綴並擊敗魔王。' },
   { id: 'affixAllBoss',   ico: '🌋', name: '全詞綴修羅',   title: '修羅降世',   target: 1,    unit: '次',   desc: '同時開啟全部 4 項煉獄詞綴並擊敗魔王。' },
   { id: 'endlessSurvive', ico: '⏳', name: '無盡生還者',   title: '永夜行者',   target: 180,  unit: '秒',   desc: '在無盡煉獄模式單局存活達 180 秒。' },
   { id: 'endlessBoss3',   ico: '⚔️', name: '競技場霸主',   title: '競技場霸主', target: 3,    unit: '隻',   desc: '在無盡煉獄模式單局討伐 3 隻魔王。' },
   { id: 'allAwaken',      ico: '✨', name: '軍武覺醒大師', title: '傳奇軍械師', target: 8,    unit: '把',   desc: '將全部 8 把主武器強化至滿級並解鎖 A/B 覺醒分支。' },
-  { id: 'campaignClear',  ico: '🏆', name: '八獄制霸',     title: '煉獄大君',   target: 8,    unit: '關',   desc: '通關全部 8 大煉獄戰役關卡。' }
+  { id: 'campaignClear',  ico: '🏆', name: '終焉制霸',     title: '煉獄大君',   target: 12,   unit: '關',   desc: '通關全部 12 大煉獄戰役關卡。' }
 ];
 
 // 3 Playable Mech Classes (v6.0)

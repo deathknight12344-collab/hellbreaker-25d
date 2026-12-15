@@ -95,6 +95,10 @@ def run_static_checks() -> None:
     assert "joySensitivity" in game_js and "dynamicLighting" in game_js, "Missing mobile sensitivity & dynamic lighting settings"
     assert "hudShieldRow" in html and "classGrid" in html, "Missing v6.0 HUD shield row or class selector in index.html"
     assert ".class-grid" in style_css and ".overlay .class-card" in style_css, "Missing v6.0 class selector CSS in style.css"
+    assert "CHAPTERS" in config_js and "終焉星域" in config_js, "Missing v6.2 CHAPTERS in config.js"
+    assert all(th in vfx_js for th in ("'bone'", "'quantum'", "'bloodmoon'", "'omega'")), "Missing v6.2 Stage 9-12 themes in vfx.js"
+    assert all(k in bosses_js for k in ("boneSpike", "mirage", "bloodMoon", "batSpiral", "crossBeams")), "Missing v6.2 Stage 9-12 boss mechanics in bosses.js"
+    assert ".chapter-group" in style_css and ".chapter-grid" in style_css, "Missing v6.2 chapter grouping CSS in style.css"
 
     print("  ✓ All static compliance checks passed.")
 
@@ -177,11 +181,15 @@ def run_browser_e2e(base_url: str) -> None:
         # 1. Load Hub under GitHub Pages subpath
         page.goto(base_url, wait_until="networkidle")
         page.wait_for_selector("#hubOverlay:not(.hidden)")
+        chapter_count = page.locator("#stageGrid .chapter-group").count()
+        assert chapter_count == 3, f"Expected 3 chapter groups, found {chapter_count}"
         stage_count = page.locator("#stageGrid .stage-card").count()
-        assert stage_count == 8, f"Expected 8 stage cards, found {stage_count}"
+        assert stage_count == 12, f"Expected 12 stage cards, found {stage_count}"
+        hub_text = page.locator("#stageGrid").inner_text()
+        assert "第 1 章 工業煉獄" in hub_text and "第 2 章 深淵要塞" in hub_text and "第 3 章 終焉星域" in hub_text
         assert page.locator("#hubCoins").inner_text().strip() == "200"
         assert page.locator("#hubTier").inner_text().strip() == "MK-1"
-        print("  ✓ Hub loaded cleanly under subpath (8 stages rendered).")
+        print("  ✓ Hub loaded cleanly under subpath (3 chapters, 12 stages rendered).")
 
         # 2. Test Armory modal, coins, weapon unlock, Tactical Drones, and Weapon A/B Awakenings
         page.click("#btnOpenArmory")
@@ -269,7 +277,7 @@ def run_browser_e2e(base_url: str) -> None:
         page.wait_for_timeout(400)
         print("  ✓ Campaign Stage 1 gameplay, drone HUD, awakened weapons, affixes, and isolated multi-touch verified.")
 
-        # 4. Reload & verify Boss Rush Direct Trial ("魔王直通試玩") across ALL 8 Bespoke Bosses
+        # 4. Reload & verify Boss Rush Direct Trial ("魔王直通試玩") across ALL 12 Bespoke Bosses
         all_bosses = [
             (0, "伊弗利特"),
             (1, "泰坦零號"),
@@ -279,6 +287,10 @@ def run_browser_e2e(base_url: str) -> None:
             (5, "嗜血魔神"),
             (6, "虛空監察者"),
             (7, "阿薩托斯・改"),
+            (8, "尼德霍格"),
+            (9, "零度分身"),
+            (10, "卡蜜拉"),
+            (11, "歐米茄零式"),
         ]
         for stage_id, expected_boss in all_bosses:
             page.goto(base_url, wait_until="networkidle")
@@ -304,7 +316,19 @@ def run_browser_e2e(base_url: str) -> None:
             page.keyboard.press("KeyE")
             page.keyboard.press("KeyF")
             page.wait_for_timeout(450)
-            print(f"  ✓ Boss Rush Stage {stage_id + 1}/8 ({expected_boss}) spawned & rendered cleanly.")
+
+            # For Chapter 3 (Stages 9-12), also verify full boss kill & stage settlement flow
+            if stage_id >= 8:
+                kill_res = page.evaluate("() => window.__HB_TEST__.triggerBossKillUnderDot()")
+                assert kill_res["ok"] is True, f"Stage {stage_id + 1} boss kill failed: {kill_res}"
+                assert kill_res["lockedImmediately"] is True, f"Stage {stage_id + 1} slow-mo lock failed"
+                assert kill_res["state"] == "result", f"Stage {stage_id + 1} did not settle to result: {kill_res}"
+                assert kill_res["noDuplicateCoins"] is True, f"Stage {stage_id + 1} awarded duplicate coins"
+                saved_cleared = page.evaluate("() => window.__HB_TEST__.getSave().cleared")
+                assert str(stage_id) in saved_cleared, f"Stage {stage_id + 1} cleared rank not persisted"
+                print(f"  ✓ Boss Rush Stage {stage_id + 1}/12 ({expected_boss}) spawned, rendered & killed cleanly.")
+            else:
+                print(f"  ✓ Boss Rush Stage {stage_id + 1}/12 ({expected_boss}) spawned & rendered cleanly.")
 
         # 5. Reload & verify Endless Mode entry (with Inferno Affixes active)
         page.goto(base_url, wait_until="networkidle")
@@ -344,12 +368,12 @@ def run_browser_e2e(base_url: str) -> None:
         page.wait_for_timeout(400)
         print("  ✓ Legacy v4.7 localStorage save backward compatibility verified cleanly.")
 
-        # 7. Verify normalizeSave() edge cases (NaN, negative coins, corrupted upg/branches/affixes)
+        # 7. Verify normalizeSave() edge cases (NaN, negative coins, corrupted upg/branches/affixes, Stage 9-12 cleared)
         page.evaluate(
             """() => {
               const corrupted = {
                 coins: -999,
-                cleared: { "0": "S", "99": "HACK", "1": 123 },
+                cleared: { "0": "S", "8": "S", "11": "A", "99": "HACK", "1": 123 },
                 unlocked: ["bad", -2, 99, 2],
                 upg: { tier: -5, dmg: "NaN", spd: 999, cdr: null, crit: 3 },
                 drones: { equipped: "vulcan", levels: { vulcan: 0, medic: -1, aegis: 99 } },
@@ -366,6 +390,7 @@ def run_browser_e2e(base_url: str) -> None:
         page.wait_for_selector("#hubOverlay:not(.hidden)")
         norm = page.evaluate("() => window.__HB_TEST__.getSave()")
         assert norm["coins"] == 0, f"Expected negative coins clamped to 0, got {norm['coins']}"
+        assert norm["cleared"] == {"0": "S", "8": "S", "11": "A"}, f"Unexpected sanitized cleared map: {norm['cleared']}"
         assert norm["upg"]["tier"] == 0 and norm["upg"]["dmg"] == 0 and norm["upg"]["spd"] == 6 and norm["upg"]["cdr"] == 0 and norm["upg"]["crit"] == 3
         assert norm["unlocked"] == [0, 2], f"Unexpected unlocked list: {norm['unlocked']}"
         assert norm["drones"]["equipped"] is None and norm["drones"]["levels"]["aegis"] == 5

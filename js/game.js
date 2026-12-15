@@ -1,10 +1,11 @@
-/* ==================== HELLBREAKER 2.5D v6.0 MAIN GAME ENGINE ==================== */
+/* ==================== HELLBREAKER 2.5D v6.2 MAIN GAME ENGINE ==================== */
 import {
   WORLD_W,
   WORLD_H,
   SAVE_KEY,
   ELEM_META,
   WEAPONS,
+  CHAPTERS,
   STAGES,
   ENDLESS_ARENA,
   RUNES,
@@ -490,7 +491,7 @@ const startGame = (mode, idx = 0) => {
     updateActLabel();
     spawnPortalPack(hasAffix('doubleHorde') ? 12 : 10);
     AudioSys.setTempoBoost(1.0);
-    const battleTracks = [1, 3, 4, 5, 1, 4, 3, 5];
+    const battleTracks = [1, 3, 4, 5, 1, 4, 3, 5, 4, 3, 5, 1];
     AudioSys.setTrack(mode === 'endless' ? 3 : (battleTracks[stageObj.id] ?? 1));
     if (save.affixes && save.affixes.length > 0) {
       const pct = Math.round(getAffixCoinBonus() * 100);
@@ -1102,8 +1103,13 @@ const damageEnemy = (e, dmg, wId, src, shieldMult = 1.0, hitX = null, hitY = nul
 
   if (e.type === 'boss') {
     if (!e.isStunned && e.shield > 0) {
-      const shDmg = dmg * shieldMult * getShredMult() * (src === 'pri' && !weak ? 0.55 : 1.25);
+      const hasMirage = e.bossId === 9 && Array.isArray(e.constructs) && e.constructs.some(c => c.kind === 'mirage');
+      const mirageFocusMult = hasMirage ? 1.85 : 1.0;
+      const shDmg = dmg * shieldMult * getShredMult() * mirageFocusMult * (src === 'pri' && !weak ? 0.55 : 1.25);
       e.shield = Math.max(0, e.shield - shDmg);
+      if (hasMirage && Math.random() < 0.25) {
+        Vfx.addText(e.x, e.y - 46, '💠 看破真身！快速削盾!', '#22d3ee', 14);
+      }
       if (src === 'pri' && !weak) dmg *= 0.6;
       if (e.shield <= 0) {
         triggerBossShieldBreak(e);
@@ -2139,7 +2145,21 @@ const update = (rawDt) => {
   // Enemy Bullets + Graze (Turbo affix boosts enemy bullet speed by +30%)
   const eBulletSpdMult = hasAffix('turbo') ? 1.3 : 1;
   for (let i = eBullets.length - 1; i >= 0; i--) {
-    const b = eBullets[i]; b.x += b.vx * eBulletSpdMult * simDt; b.y += b.vy * eBulletSpdMult * simDt; b.life -= simDt;
+    const b = eBullets[i];
+    if (b.homing) {
+      const target = hologram || player;
+      const spd = Math.max(120, Math.hypot(b.vx, b.vy));
+      const curA = Math.atan2(b.vy, b.vx);
+      const wantA = Math.atan2(target.y - b.y, target.x - b.x);
+      let diff = wantA - curA;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      const step = Math.max(-(b.turnRate || 2.4) * simDt, Math.min((b.turnRate || 2.4) * simDt, diff));
+      const nextA = curA + step;
+      b.vx = Math.cos(nextA) * spd;
+      b.vy = Math.sin(nextA) * spd;
+    }
+    b.x += b.vx * eBulletSpdMult * simDt; b.y += b.vy * eBulletSpdMult * simDt; b.life -= simDt;
     if (b.life <= 0) { eBullets.splice(i, 1); continue; }
     const d = Math.hypot(b.x - player.x, b.y - player.y);
     if (player.invuln > 0 && d < b.r + player.r + 36 && player.grazeCd <= 0) {
@@ -2150,7 +2170,17 @@ const update = (rawDt) => {
         player.ultCd = Math.max(0, player.ultCd - 2.0);
       }
     } else if (d < b.r + player.r && player.invuln <= 0) {
-      hitPlayer(b.dmg); eBullets.splice(i, 1);
+      hitPlayer(b.dmg);
+      if (b.lifesteal) {
+        const liveBoss = enemies.find(en => en.type === 'boss' && !en.dying);
+        if (liveBoss) {
+          const heal = Math.round(liveBoss.maxHp * 0.012);
+          liveBoss.hp = Math.min(liveBoss.maxHp, liveBoss.hp + heal);
+          Vfx.addBeam(player.x, player.y - 10, liveBoss.x, liveBoss.y - 10, '#f43f5e', 8, 0.28);
+          Vfx.addText(liveBoss.x, liveBoss.y - 44, `+${heal} 🩸吸血回復!`, '#fb7185', 14);
+        }
+      }
+      eBullets.splice(i, 1);
     }
   }
 
@@ -2499,7 +2529,29 @@ const render = () => {
   for (const sw of slashWaves) drawSlashWave(ctx, sw);
 
   for (const b of bullets) { ctx.fillStyle = b.col; ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r); ctx.fill(); }
-  for (const b of eBullets) { ctx.fillStyle = b.col; ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r); ctx.fill(); }
+  for (const b of eBullets) {
+    if (b.shape === 'bat') {
+      ctx.save();
+      ctx.translate(b.x, b.y - 10);
+      ctx.rotate(Math.atan2(b.vy, b.vx));
+      ctx.fillStyle = b.col;
+      ctx.beginPath();
+      ctx.moveTo(b.r * 1.2, 0);
+      ctx.lineTo(-b.r * 0.4, -b.r * 1.35);
+      ctx.lineTo(-b.r * 0.1, 0);
+      ctx.lineTo(-b.r * 0.4, b.r * 1.35);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    } else if (b.lifesteal) {
+      ctx.fillStyle = b.col;
+      ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r + Math.sin(runTime * 16) * 1.5); ctx.fill();
+      ctx.fillStyle = '#ffe4e6';
+      ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r * 0.45); ctx.fill();
+    } else {
+      ctx.fillStyle = b.col; ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r); ctx.fill();
+    }
+  }
 
   // Dynamic Additive Lighting Layer (lighter blend mode) + Expanding Shockwaves
   const highLighting = !save.settings || save.settings.dynamicLighting !== false;
@@ -2792,14 +2844,28 @@ const renderHub = () => {
   document.getElementById('endlessRecTxt').textContent = `最佳存活時間：${fmtTime(save.endlessBestTime)} ｜ 最高擊殺數：${save.endlessBestKills}`;
   renderAffixes();
   const grid = document.getElementById('stageGrid');
-  grid.innerHTML = STAGES.map(s => `
-    <div class="stage-card ${s.id === selStage ? 'sel' : ''}" data-id="${s.id}">
-      ${save.cleared[s.id] ? `<span class="s-clear">通關 ${save.cleared[s.id]}</span>` : ''}
-      <div class="s-num">STAGE 0${s.id + 1}</div>
-      <div class="s-name">${s.name}</div>
-      <div class="s-boss">BOSS：${s.boss}</div>
-      <div class="s-weak">弱點：${s.weakTxt} ｜ 獎勵：${WEAPONS[s.rewardW].short}</div>
-    </div>`).join('');
+  grid.innerHTML = CHAPTERS.map(ch => {
+    const chStages = ch.stageIds.map(id => STAGES[id]).filter(Boolean);
+    const cardsHtml = chStages.map(s => {
+      const rewardLabel = s.rewardW >= 0 && WEAPONS[s.rewardW] ? WEAPONS[s.rewardW].short : (s.rewardTxt || '🪙 終焉賞金');
+      return `
+        <div class="stage-card ${s.id === selStage ? 'sel' : ''}" data-id="${s.id}" data-chapter="${ch.id}">
+          ${save.cleared[s.id] ? `<span class="s-clear">通關 ${save.cleared[s.id]}</span>` : ''}
+          <div class="s-num">STAGE ${String(s.id + 1).padStart(2, '0')}</div>
+          <div class="s-name">${s.name}</div>
+          <div class="s-boss">BOSS：${s.boss}</div>
+          <div class="s-weak">弱點：${s.weakTxt} ｜ 獎勵：${rewardLabel}</div>
+        </div>`;
+    }).join('');
+    return `
+      <div class="chapter-group" data-chapter="${ch.id}">
+        <div class="chapter-head">
+          <span class="chapter-title" style="color:${ch.col}">${ch.title}</span>
+          <span class="chapter-range">${ch.range}</span>
+        </div>
+        <div class="chapter-grid">${cardsHtml}</div>
+      </div>`;
+  }).join('');
   grid.querySelectorAll('.stage-card').forEach(el => el.onclick = () => { selStage = +el.dataset.id; renderHub(); });
 };
 

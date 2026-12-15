@@ -43,7 +43,12 @@ button { touch-action: manipulation; user-select: none; -webkit-user-select: non
 .switch input:checked + .slider { background: #ff6d00; border-color: #ffe600; }
 .switch input:checked + .slider::after { transform: translateX(20px); background: #fff9c4; }
 
-.stage-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 8px; margin: 10px 0; }
+.stage-grid { display: flex; flex-direction: column; gap: 12px; margin: 10px 0; touch-action: pan-y; }
+.chapter-group { background: rgba(255,255,255,0.025); border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; padding: 9px 10px 10px; touch-action: pan-y; }
+.chapter-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; padding-bottom: 5px; border-bottom: 1px solid rgba(255,255,255,0.1); }
+.chapter-title { font-size: 13px; font-weight: 900; letter-spacing: 0.6px; }
+.chapter-range { font-size: 10px; font-weight: 800; color: var(--muted); background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14); padding: 1px 7px; border-radius: 5px; }
+.chapter-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 8px; }
 .stage-card { background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.13); border-radius: 9px; padding: 9px; cursor: pointer; position: relative; transition: 0.12s; }
 .stage-card.sel { border-color: var(--crimson); background: rgba(255,42,31,0.18); box-shadow: 0 0 14px rgba(255,42,31,0.32); }
 .s-num { font-size: 10px; color: var(--muted); font-weight: 800; }
@@ -186,7 +191,7 @@ button { touch-action: manipulation; user-select: none; -webkit-user-select: non
 @media (max-width: 640px) {
   .overlay { padding: 6px; }
   .panel { max-height: calc(100dvh - 12px); padding: 12px 10px 26px; }
-  .stage-grid, .affix-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .chapter-grid, .affix-grid { grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); }
   .armory-grid, .drone-grid, .wupg-grid, .bounty-grid, .pause-chip-grid, .class-grid { grid-template-columns: 1fr; }
   .branch-wrap { grid-template-columns: 1fr; }
   .settings-bar { flex-direction: column; align-items: stretch; }
