@@ -85,6 +85,12 @@ def run_static_checks() -> None:
     assert "bossKillLocked" in game_js and "stageSettled" in game_js, "Missing boss death single-lock flags"
     assert "MAX_BEAMS" in vfx_js and "MAX_PORTALS" in vfx_js and "MAX_FLASH_GLOWS" in vfx_js, "Missing VFX hard cap constants"
 
+    config_js = (ROOT / "js/config.js").read_text(encoding="utf-8")
+    assert "BOUNTY_ACHIEVEMENTS" in config_js, "Missing BOUNTY_ACHIEVEMENTS in config.js"
+    assert "triggerDroneOverload" in game_js, "Missing triggerDroneOverload in game.js"
+    assert "openPauseModal" in game_js and "closePauseModal" in game_js, "Missing Pause & Build Inspector modal handlers"
+    assert "joySensitivity" in game_js and "dynamicLighting" in game_js, "Missing mobile sensitivity & dynamic lighting settings"
+
     print("  ✓ All static compliance checks passed.")
 
 
@@ -494,6 +500,95 @@ def run_browser_e2e(base_url: str) -> None:
             assert vfx_stats[key] <= cap, f"VFX array '{key}' exceeded cap: {vfx_stats[key]} > {cap}"
         print("  ✓ All VFX hard caps (particles, decals, shells, debris, glows, shockwaves, beams, portals, texts) verified.")
 
+        # 10.5 Verify v5.6 features: Drone x Skill Overload, Bounty Gallery (12 achievements), Pause & Build Inspector, Mobile Settings
+        page.goto(base_url, wait_until="networkidle")
+        page.wait_for_selector("#hubOverlay:not(.hidden)")
+
+        # 10.5a Bounty Gallery (12 achievements, progress, banner, title equip, persistence)
+        page.click("#btnOpenBounty")
+        page.wait_for_selector("#bountyOverlay:not(.hidden)")
+        assert page.locator("#bountyGrid .bounty-card").count() == 12, "Expected 12 bounty achievement cards"
+        page.evaluate(
+            """() => {
+              window.__HB_TEST__.recordBountyProgress('sssStyle', 1, 'max', true);
+              window.__HB_TEST__.recordBountyProgress('affixBoss', 1, 'max', true);
+            }"""
+        )
+        page.wait_for_selector("#bountyBanner:not(.hidden)", timeout=2000)
+        page.click("#btnCloseBounty")
+        page.click("#btnOpenBounty")
+        assert page.locator("#bountyGrid .bounty-card.unlocked").count() >= 2, "Expected >= 2 unlocked bounties"
+        page.click('#bountyGrid button[data-bounty-title="煉獄征服者"]')
+        page.click("#btnCloseBounty")
+        assert page.locator("#hubTitle").inner_text().strip() == "煉獄征服者"
+        # Verify persistence across reload
+        page.goto(base_url, wait_until="networkidle")
+        page.wait_for_selector("#hubOverlay:not(.hidden)")
+        b_save = page.evaluate("() => window.__HB_TEST__.getSave()")
+        assert "sssStyle" in b_save["bounties"]["unlocked"] and "affixBoss" in b_save["bounties"]["unlocked"]
+        assert b_save["bounties"]["activeTitle"] == "煉獄征服者"
+        # Verify normalizeSave handles corrupted bounties & settings
+        norm_v56 = page.evaluate(
+            """() => window.__HB_TEST__.normalizeSave({
+              bounties: { progress: { sssStyle: -5, badId: 99 }, unlocked: ['invalid', 'sssStyle'], activeTitle: 'FAKE' },
+              settings: { joySensitivity: 99, dynamicLighting: 'bad' }
+            })"""
+        )
+        assert norm_v56["bounties"]["unlocked"] == ["sssStyle"]
+        assert norm_v56["bounties"]["activeTitle"] is None
+        assert norm_v56["settings"]["joySensitivity"] == 1.6 and norm_v56["settings"]["dynamicLighting"] is True
+        print("  ✓ Bounty Gallery (12 achievements), arcade banner, title equip, & save persistence verified.")
+
+        # 10.5b Tactical Drone x Skill Overload (Vulcan, Medic, Aegis)
+        page.click("#btnStartStage")
+        page.wait_for_selector("#hud:not(.hidden)")
+        ov_vulcan = page.evaluate("() => window.__HB_TEST__.simulateDroneOverloadTest('vulcan', 'sub2')")
+        assert ov_vulcan["ovImmediate"] == 4.0 and ov_vulcan["ovAfter"] > 0 and ov_vulcan["droneBulletsFired"] >= 3, f"Vulcan overload failed: {ov_vulcan}"
+        ov_medic = page.evaluate("() => window.__HB_TEST__.simulateDroneOverloadTest('medic', 'ult')")
+        assert ov_medic["ovImmediate"] == 4.0 and ov_medic["hpAfter"] > ov_medic["hpBefore"], f"Medic overload failed: {ov_medic}"
+        ov_aegis = page.evaluate("() => window.__HB_TEST__.simulateDroneOverloadTest('aegis', 'sub2')")
+        assert ov_aegis["ovImmediate"] == 4.0 and ov_aegis["eBulletsBefore"] == 6 and ov_aegis["eBulletsAfterImmediate"] == 0, f"Aegis EMP overload failed: {ov_aegis}"
+        assert page.locator("#droneHud.overload").count() == 1, "Expected #droneHud.overload active during overload"
+        print("  ✓ Tactical Drone x Skill Synergy Overload (Vulcan / Medic / Aegis) verified.")
+
+        # 10.5c In-Combat Pause & Build Inspector + Mobile Feel / Dynamic Lighting Settings
+        page.goto(base_url, wait_until="networkidle")
+        page.wait_for_selector("#hubOverlay:not(.hidden)")
+        page.click("#btnStartStage")
+        page.wait_for_selector("#hud:not(.hidden)")
+        page.evaluate("() => window.__HB_TEST__.grantRunRune('dashMine')")
+        page.click("#btnPause")
+        page.wait_for_selector("#pauseOverlay:not(.hidden)")
+        assert page.evaluate("() => window.__HB_TEST__.getState().state") == "pause"
+        assert "衝刺爆破" in page.locator("#pauseRunes").inner_text()
+        assert "電磁護盾" in page.locator("#pauseDrone").inner_text()
+
+        # Adjust joystick sensitivity & toggle power-saving lighting mode from Pause menu
+        page.locator("#pauseJoySens").fill("1.4")
+        page.locator("#pauseJoySens").dispatch_event("input")
+        page.click("#btnPauseLighting")
+        assert page.locator("#pauseJoySensVal").inner_text().strip() == "1.4x"
+        assert "省電極速模式" in page.locator("#btnPauseLighting").inner_text()
+        assert page.locator("#hubJoySensVal").inner_text().strip() == "1.4x"
+        assert "省電極速模式" in page.locator("#btnHubLighting").inner_text()
+
+        # Resume combat and verify simulation runs smoothly in power-saving mode
+        page.click("#btnPauseResume")
+        page.wait_for_selector("#pauseOverlay.hidden", state="attached")
+        assert page.evaluate("() => window.__HB_TEST__.getState().state") == "play"
+        page.wait_for_timeout(300)
+
+        # Open pause again & return to Hub, verify settings persisted across reload
+        page.click("#btnPause")
+        page.wait_for_selector("#pauseOverlay:not(.hidden)")
+        page.click("#btnPauseHub")
+        page.wait_for_selector("#hubOverlay:not(.hidden)")
+        page.goto(base_url, wait_until="networkidle")
+        page.wait_for_selector("#hubOverlay:not(.hidden)")
+        persisted_set = page.evaluate("() => window.__HB_TEST__.getSave().settings")
+        assert persisted_set["joySensitivity"] == 1.4 and persisted_set["dynamicLighting"] is False
+        print("  ✓ In-Combat Pause & Build Inspector, resume flow, and synced Mobile Feel / Lighting settings verified.")
+
         # 11. Verify Mobile Small-Screen (390x664) UI vertical scrolling & Audio unlock/visibility resume
         context.close()
         mobile_ctx = browser.new_context(
@@ -551,8 +646,19 @@ def run_browser_e2e(base_url: str) -> None:
         )
         assert arm_scroll["canScroll"] and arm_scroll["scrolledTop"] > 0, f"Armory panel did not scroll on mobile: {arm_scroll}"
         assert arm_scroll["audioState"] != "uninitialized", f"AudioContext did not initialize on mobile tap: {arm_scroll}"
+        m_page.click("#btnCloseArmory")
+        m_page.click("#btnOpenBounty")
+        m_page.wait_for_selector("#bountyOverlay:not(.hidden)")
+        bounty_scroll = m_page.evaluate(
+            """() => {
+              const panel = document.querySelector('#bountyOverlay .panel');
+              panel.scrollTop = panel.scrollHeight;
+              return { canScroll: panel.scrollHeight > panel.clientHeight, scrolledTop: panel.scrollTop };
+            }"""
+        )
+        assert bounty_scroll["canScroll"] and bounty_scroll["scrolledTop"] > 0, f"Bounty panel did not scroll on mobile: {bounty_scroll}"
         mobile_ctx.close()
-        print("  ✓ Mobile small-screen (390x664) Hub/Armory vertical scrolling & Audio unlock/resume verified.")
+        print("  ✓ Mobile small-screen (390x664) Hub/Armory/Bounty vertical scrolling & Audio unlock/resume verified.")
 
         browser.close()
 
