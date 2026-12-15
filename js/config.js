@@ -1,0 +1,101 @@
+/* ==================== 1. DATA & 8 BESPOKE STAGES/BOSSES ==================== */
+export const WORLD_W = 1680;
+export const WORLD_H = 1160;
+export const SAVE_KEY = 'hb_v47_save';
+
+export const ELEM_META = {
+  fire:  { ico: '🔥', col: '#ff5722', name: '火焰' },
+  volt:  { ico: '⚡', col: '#00e5ff', name: '電擊' },
+  ice:   { ico: '❄️', col: '#7ce8ff', name: '冰凍' },
+  toxic: { ico: '☠️', col: '#76ff03', name: '毒素' },
+  void:  { ico: '🌌', col: '#e040fb', name: '虛空' }
+};
+
+// 8 Weapons aligned with the 8 Stage Bosses
+export const WEAPONS = [
+  { id:0, name:'雙管散彈槍',     short:'散彈', elem:'fire',  cd:0.44, dmg:18, spd:820,  col:'#ff6d3d', pellets:5, spread:0.32, range:460, kb:150 },
+  { id:1, name:'脈衝突擊槍',     short:'脈衝', elem:'volt',  cd:0.14, dmg:19, spd:900,  col:'#00e5ff', pellets:1, spread:0.05, range:720 },
+  { id:2, name:'絕對零度光束',   short:'極凍', elem:'ice',   cd:0.18, dmg:19, spd:850,  col:'#7ce8ff', pellets:2, spread:0.11, range:620, slow:2.5 },
+  { id:3, name:'腐蝕酸液砲',     short:'酸液', elem:'toxic', cd:0.30, dmg:25, spd:680,  col:'#76ff03', pellets:1, spread:0.07, range:640, pool:true },
+  { id:4, name:'磁軌貫穿砲',     short:'磁軌', elem:'volt',  cd:0.64, dmg:80, spd:1560, col:'#c084fc', pellets:1, spread:0,    range:960, pierce:true },
+  { id:5, name:'爆裂火箭筒',     short:'火箭', elem:'fire',  cd:0.60, dmg:62, spd:640,  col:'#ff3d00', pellets:1, spread:0.03, range:780, blast:106 },
+  { id:6, name:'重型電漿加農',   short:'電漿', elem:'volt',  cd:0.26, dmg:36, spd:780,  col:'#38bdf8', pellets:1, spread:0.04, range:760, blast:64 },
+  { id:7, name:'末日奇點砲',     short:'奇點', elem:'void',  cd:0.95, dmg:96, spd:360,  col:'#e040fb', pellets:1, spread:0,    range:880, bfg:true }
+];
+
+// 8 Themed Stages with distinct floor styles, obstacle aesthetics, and bespoke Boss IDs (0..7)
+export const STAGES = [
+  { id:0, name:'煉獄熔爐',   boss:'熔核巨魔「伊弗利特」',     rewardW:0, weak:2, weakTxt:'❄️冰凍', theme:'lava',
+    pal:['#21100e','#331814','#ff4d1a'], obs:[[450,350,115,82],[1115,350,115,82],[775,720,145,82]] },
+  { id:1, name:'幽暗反應爐', boss:'電弧機甲「泰坦零號」',     rewardW:1, weak:3, weakTxt:'☠️毒素', theme:'reactor',
+    pal:['#0e1826','#17273d','#00e5ff'], obs:[[430,525,105,110],[1145,525,105,110],[775,310,135,72],[775,795,135,72]] },
+  { id:2, name:'極寒冰封窖', boss:'寒霜巫妖「霜骸領主」',     rewardW:2, weak:0, weakTxt:'🔥火焰', theme:'cryo',
+    pal:['#0f212e','#1a374a','#7ce8ff'], obs:[[435,370,105,82],[1140,370,105,82],[435,745,105,82],[1140,745,105,82]] },
+  { id:3, name:'腐蝕毒霧沼', boss:'劇毒母體「瘟疫蛛后」',     rewardW:3, weak:0, weakTxt:'🔥火焰', theme:'toxic',
+    pal:['#111e10','#1b3019','#76ff03'], obs:[[775,510,140,110],[390,330,95,95],[1185,720,95,95]] },
+  { id:4, name:'電磁高塔',   boss:'風暴核心「磁暴女武神」',   rewardW:4, weak:2, weakTxt:'❄️冰凍', theme:'emp',
+    pal:['#181028','#281a42','#c084fc'], obs:[[510,500,115,120],[1055,500,115,120]] },
+  { id:5, name:'血肉祭壇',   boss:'深紅屠夫「嗜血魔神」',     rewardW:5, weak:1, weakTxt:'⚡電擊', theme:'flesh',
+    pal:['#260c10','#3b141a','#ff1744'], obs:[[530,350,120,76],[1030,350,120,76],[530,730,120,76],[1030,730,120,76]] },
+  { id:6, name:'軌道廢墟',   boss:'殲星戰艦「虛空監察者」',   rewardW:6, weak:3, weakTxt:'☠️毒素', theme:'orbital',
+    pal:['#1a1e24','#293038','#facc15'], obs:[[780,350,120,82],[515,650,115,92],[1050,650,115,92]] },
+  { id:7, name:'煉獄王座',   boss:'煉獄大君「阿薩托斯・改」', rewardW:7, weak:-1, weakTxt:'⚡元素連攜', theme:'throne',
+    pal:['#16070d','#290d16','#ffd000'], obs:[[480,430,112,112],[1088,430,112,112],[775,775,145,82]] }
+];
+
+export const ENDLESS_ARENA = {
+  id: 99, name: '無盡煉獄競技場', boss: '隨機專屬魔王', rewardW: -1, weak: -1, weakTxt: '元素連攜', theme: 'throne',
+  pal: ['#1a080c', '#2e0e14', '#ff2a00'],
+  obs: [[460,360,110,80],[1110,360,110,80],[460,720,110,80],[1110,720,110,80]]
+};
+
+// 6 Golden Transformative Runes + 6 Standard Runes
+export const RUNES = [
+  { id:'dashMine',  gold:true, ico:'💣', name:'衝刺爆破',   desc:'每次衝刺在原地留下一顆延時高爆核彈，炸飛追兵！' },
+  { id:'ricochet',  gold:true, ico:'⚡', name:'彈幕彈射',   desc:'主武器命中敵人後，自動折射彈跳至附近最多 2 隻怪！' },
+  { id:'dualSub',   gold:true, ico:'🚀', name:'雙副武連動', desc:'施放 #2 電漿砲時，自動免費加碼齊射一輪 #1 微飛彈！' },
+  { id:'chainSub1', gold:true, ico:'💥', name:'連鎖引爆',   desc:'被 #1 微飛彈擊殺的敵人，會引發二次範圍高爆衝擊！' },
+  { id:'grazeHeal', gold:true, ico:'✨', name:'極限擦彈',   desc:'衝刺閃過敵方子彈時，回復 5% 最大生命並縮短大絕 2秒冷卻！' },
+  { id:'bloodRage', gold:true, ico:'🩸', name:'血怒狂戰',   desc:'血量越低越狂暴，最高提升 +60% 射速與暴擊率！' },
+  { id:'dmg',       gold:false, ico:'🔥', name:'火力強化',  desc:'所有武器與技能傷害 +22%' },
+  { id:'rof',       gold:false, ico:'⚙️', name:'射速超頻',  desc:'主武器射速 +25%，超載彈幕更密集' },
+  { id:'cdr',       gold:false, ico:'⏱️', name:'技能急速',  desc:'#1、#2 副武器與大絕招冷卻時間 -20%' },
+  { id:'shred',     gold:false, ico:'🛡️', name:'破盾專家',  desc:'對魔王白色護盾破壞力 +45%' },
+  { id:'armor',     gold:false, ico:'🔰', name:'裝甲護盾',  desc:'最大生命 +50 並立即回復 50 點生命' },
+  { id:'med',       gold:false, ico:'❤️', name:'緊急補給',  desc:'立即回滿生命，且大絕招冷卻立即縮減 15 秒' }
+];
+
+export const ARMORY_DEFS = [
+  { k:'tier', name:'裝甲階級 (MK-1~6)', desc:'升級動力裝甲外觀、減傷 (+6%/級) 與最大生命 (+25/級)', base:80, max:5 },
+  { k:'dmg',  name:'火力增幅模組',      desc:'永久提升所有武器、技能與元素反應傷害 (+12%/級)', base:75, max:8 },
+  { k:'spd',  name:'推進引擎強化',      desc:'永久提升基礎移動速度 (+6%/級)', base:70, max:6 },
+  { k:'cdr',  name:'技能急速核心',      desc:'永久縮減所有技能冷卻時間 (-6%/級)', base:85, max:6 },
+  { k:'crit', name:'精密暴擊核心',      desc:'永久提升暴擊率 (+5%/級)', base:75, max:6 }
+];
+
+export const STYLE_TIERS = [
+  { name:'D',   col:'#94a3b8', spd:0,    rof:0,    coin:0    },
+  { name:'C',   col:'#38bdf8', spd:0.04, rof:0.06, coin:0.12 },
+  { name:'B',   col:'#4ade80', spd:0.08, rof:0.12, coin:0.24 },
+  { name:'A',   col:'#facc15', spd:0.12, rof:0.18, coin:0.36 },
+  { name:'S',   col:'#fb923c', spd:0.15, rof:0.24, coin:0.48 },
+  { name:'SSS', col:'#ff2a55', spd:0.18, rof:0.30, coin:0.60 }
+];
+
+export const ENEMY_CONFIGS = {
+  swarmer:   { r: 13, hp: 36,  spd: 175, col: '#ff4d4d' },
+  bomber:    { r: 16, hp: 48,  spd: 195, col: '#ff1744' },
+  shield:    { r: 23, hp: 160, spd: 92,  col: '#64748b' },
+  artillery: { r: 17, hp: 68,  spd: 108, col: '#ff9800' },
+  golden:    { r: 20, hp: 260, spd: 215, col: '#ffd600' }
+};
+
+export const createDefaultSave = () => ({
+  coins: 200,
+  cleared: {},
+  unlocked: [0],
+  upg: { tier: 0, dmg: 0, spd: 0, cdr: 0, crit: 0 },
+  allUnlock: false,
+  endlessBestTime: 0,
+  endlessBestKills: 0
+});
