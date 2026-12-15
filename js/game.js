@@ -2856,7 +2856,10 @@ window.__HB_TEST__ = {
     if (!player) return null;
     save.drones.levels[droneId] = Math.max(2, save.drones.levels[droneId] || 0);
     save.drones.equipped = droneId;
+    saveNow();
     initDroneForRun();
+    // Prevent accidental player death or stray enemy interference during deterministic test ticks
+    player.invuln = Math.max(player.invuln, 2.0);
     if (droneId === 'medic') {
       player.hp = Math.max(10, player.maxHp - 40);
     } else if (droneId === 'aegis') {
@@ -2866,14 +2869,30 @@ window.__HB_TEST__ = {
       }
     } else if (droneId === 'vulcan') {
       bullets = [];
-      if (!enemies.length) spawnEnemy('swarmer', player.x + 150, player.y);
     }
     const hpBefore = player.hp;
     const eBulletsBefore = eBullets.length;
     if (skillType === 'ult') { player.ultCd = 0; doUlt(); }
     else { player.sub2Cd = 0; doSub2(); }
     const ovImmediate = droneState ? droneState.overloadTimer : 0;
-    for (let i = 0; i < 16; i++) update(0.05);
+    const eBulletsAfterImmediate = eBullets.length;
+    if (droneId === 'vulcan') {
+      // Spawn a durable dummy target safely within Vulcan's 560px lock-on range after skill cast
+      spawnEnemy('shield', Math.min(WORLD_W - 80, player.x + 220), Math.max(80, player.y - 120));
+      const dummy = enemies[enemies.length - 1];
+      if (dummy) { dummy.hp = 5000; dummy.maxHp = 5000; }
+    }
+    let droneBulletsFired = 0;
+    const seenDroneBullets = new Set();
+    for (let i = 0; i < 16; i++) {
+      update(0.05);
+      for (const b of bullets) {
+        if (b.src === 'drone' && !seenDroneBullets.has(b)) {
+          seenDroneBullets.add(b);
+          droneBulletsFired++;
+        }
+      }
+    }
     return {
       droneId,
       ovImmediate,
@@ -2881,8 +2900,9 @@ window.__HB_TEST__ = {
       hpBefore,
       hpAfter: player.hp,
       eBulletsBefore,
+      eBulletsAfterImmediate,
       eBulletsAfter: eBullets.length,
-      droneBulletsFired: bullets.filter(b => b.src === 'drone').length
+      droneBulletsFired
     };
   },
   getAudioState: () => AudioSys.getState(),

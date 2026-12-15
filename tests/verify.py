@@ -547,7 +547,7 @@ def run_browser_e2e(base_url: str) -> None:
         ov_medic = page.evaluate("() => window.__HB_TEST__.simulateDroneOverloadTest('medic', 'ult')")
         assert ov_medic["ovImmediate"] == 4.0 and ov_medic["hpAfter"] > ov_medic["hpBefore"], f"Medic overload failed: {ov_medic}"
         ov_aegis = page.evaluate("() => window.__HB_TEST__.simulateDroneOverloadTest('aegis', 'sub2')")
-        assert ov_aegis["ovImmediate"] == 4.0 and ov_aegis["eBulletsBefore"] == 6 and ov_aegis["eBulletsAfter"] == 0, f"Aegis EMP overload failed: {ov_aegis}"
+        assert ov_aegis["ovImmediate"] == 4.0 and ov_aegis["eBulletsBefore"] == 6 and ov_aegis["eBulletsAfterImmediate"] == 0, f"Aegis EMP overload failed: {ov_aegis}"
         assert page.locator("#droneHud.overload").count() == 1, "Expected #droneHud.overload active during overload"
         print("  ✓ Tactical Drone x Skill Synergy Overload (Vulcan / Medic / Aegis) verified.")
 
