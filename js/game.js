@@ -3250,6 +3250,13 @@ window.__HB_TEST__ = {
     return null;
   },
   getSave: () => JSON.parse(JSON.stringify(save)),
+  setRawSaveAndHalt: (rawObj) => {
+    state = 'hub';
+    firing = false;
+    mouse.down = false;
+    bossKillSeq = null;
+    localStorage.setItem(SAVE_KEY, JSON.stringify(rawObj));
+  },
   normalizeSave,
   recordBountyProgress,
   grantRunRune: (id) => { runRunes[id] = true; },

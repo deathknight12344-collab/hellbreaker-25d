@@ -178,9 +178,14 @@ def run_browser_e2e(base_url: str) -> None:
             else None,
         )
 
+        def wait_for_hub_ready(target_page=page) -> None:
+            target_page.wait_for_selector("#hubOverlay:not(.hidden)")
+            target_page.wait_for_selector("#stageGrid .stage-card")
+            target_page.wait_for_function("() => Boolean(window.__HB_TEST__)")
+
         # 1. Load Hub under GitHub Pages subpath
         page.goto(base_url, wait_until="networkidle")
-        page.wait_for_selector("#hubOverlay:not(.hidden)")
+        wait_for_hub_ready()
         chapter_count = page.locator("#stageGrid .chapter-group").count()
         assert chapter_count == 3, f"Expected 3 chapter groups, found {chapter_count}"
         stage_count = page.locator("#stageGrid .stage-card").count()
@@ -283,7 +288,7 @@ def run_browser_e2e(base_url: str) -> None:
             """() => {
               const s = JSON.parse(localStorage.getItem('hb_v47_save') || '{}');
               if (Array.isArray(s.affixes)) s.affixes = s.affixes.filter(a => a !== 'glassCannon');
-              localStorage.setItem('hb_v47_save', JSON.stringify(s));
+              window.__HB_TEST__.setRawSaveAndHalt(s);
             }"""
         )
         all_bosses = [
@@ -302,7 +307,7 @@ def run_browser_e2e(base_url: str) -> None:
         ]
         for stage_id, expected_boss in all_bosses:
             page.goto(base_url, wait_until="networkidle")
-            page.wait_for_selector("#hubOverlay:not(.hidden)")
+            wait_for_hub_ready()
             page.locator("label.switch").click()
             assert page.locator("#rushTxt").inner_text().strip() == "開啟", "Boss Rush toggle did not turn on"
 
@@ -345,7 +350,7 @@ def run_browser_e2e(base_url: str) -> None:
 
         # 5. Reload & verify Endless Mode entry (with Inferno Affixes active)
         page.goto(base_url, wait_until="networkidle")
-        page.wait_for_selector("#hubOverlay:not(.hidden)")
+        wait_for_hub_ready()
         page.click('#affixGrid .affix-chip[data-affix="glassCannon"]')
         page.click("#btnStartEndless")
         page.wait_for_selector("#hud:not(.hidden)")
@@ -354,6 +359,7 @@ def run_browser_e2e(base_url: str) -> None:
         print("  ✓ Endless Inferno Arena mode with affixes verified.")
 
         # 6. Verify legacy v4.7 localStorage save backward compatibility (zero errors)
+        # Halt active Endless Mode loop synchronously before writing localStorage so saveNow() cannot overwrite it during navigation
         page.evaluate(
             """() => {
               const legacySave = {
@@ -365,14 +371,17 @@ def run_browser_e2e(base_url: str) -> None:
                 endlessBestTime: 95,
                 endlessBestKills: 142
               };
-              localStorage.setItem('hb_v47_save', JSON.stringify(legacySave));
+              window.__HB_TEST__.setRawSaveAndHalt(legacySave);
             }"""
         )
         page.goto(base_url, wait_until="networkidle")
-        page.wait_for_selector("#hubOverlay:not(.hidden)")
-        assert page.locator("#hubCoins").inner_text().strip() == "777"
-        assert page.locator("#hubTier").inner_text().strip() == "MK-3"
-        assert page.locator("#hubDrone").inner_text().strip() == "未裝備"
+        wait_for_hub_ready()
+        hub_coins = page.locator("#hubCoins").inner_text().strip()
+        hub_tier = page.locator("#hubTier").inner_text().strip()
+        hub_drone = page.locator("#hubDrone").inner_text().strip()
+        assert hub_coins == "777", f"Expected legacy #hubCoins == '777', got '{hub_coins}'"
+        assert hub_tier == "MK-3", f"Expected legacy #hubTier == 'MK-3', got '{hub_tier}'"
+        assert hub_drone == "未裝備", f"Expected legacy #hubDrone == '未裝備', got '{hub_drone}'"
         page.click("#btnOpenArmory")
         page.wait_for_selector("#armoryOverlay:not(.hidden)")
         assert page.locator("#droneGrid .drone-card").count() == 3
@@ -398,11 +407,11 @@ def run_browser_e2e(base_url: str) -> None:
                 endlessBestTime: -50,
                 endlessBestKills: "NaN"
               };
-              localStorage.setItem('hb_v47_save', JSON.stringify(corrupted));
+              window.__HB_TEST__.setRawSaveAndHalt(corrupted);
             }"""
         )
         page.goto(base_url, wait_until="networkidle")
-        page.wait_for_selector("#hubOverlay:not(.hidden)")
+        wait_for_hub_ready()
         norm = page.evaluate("() => window.__HB_TEST__.getSave()")
         assert norm["coins"] == 0, f"Expected negative coins clamped to 0, got {norm['coins']}"
         assert norm["cleared"] == {"0": "S", "8": "S", "11": "A"}, f"Unexpected sanitized cleared map: {norm['cleared']}"
@@ -428,11 +437,11 @@ def run_browser_e2e(base_url: str) -> None:
                 s.weaponUpg[i] = 5;
                 s.weaponBranch[i] = (i % 2 === 0) ? 'B' : 'A';
               }
-              localStorage.setItem('hb_v47_save', JSON.stringify(s));
+              window.__HB_TEST__.setRawSaveAndHalt(s);
             }"""
         )
         page.goto(base_url, wait_until="networkidle")
-        page.wait_for_selector("#hubOverlay:not(.hidden)")
+        wait_for_hub_ready()
         reloaded_save = page.evaluate("() => window.__HB_TEST__.getSave()")
         for wid in range(8):
             expected_br = "B" if wid % 2 == 0 else "A"
@@ -444,7 +453,7 @@ def run_browser_e2e(base_url: str) -> None:
         page.click('#weaponUpgGrid button[data-w-br="0:A"]')
         page.click('#weaponUpgGrid button[data-w-br="7:B"]')
         page.goto(base_url, wait_until="networkidle")
-        page.wait_for_selector("#hubOverlay:not(.hidden)")
+        wait_for_hub_ready()
         after_toggle = page.evaluate("() => window.__HB_TEST__.getSave()")
         assert after_toggle["weaponBranch"]["0"] == "A" and after_toggle["weaponBranch"]["7"] == "B"
 
@@ -464,17 +473,17 @@ def run_browser_e2e(base_url: str) -> None:
         # Switch each weapon A & B, reload to verify persistence, and verify actual fireWeaponSnapshot()
         for wid, (awk_a, awk_b) in expected_awakenings.items():
             for br, expected_awk in [("A", awk_a), ("B", awk_b)]:
-                page.keyboard.press("Escape")
                 page.evaluate(
                     """([wId, br]) => {
                       const s = JSON.parse(localStorage.getItem('hb_v47_save'));
                       s.weaponUpg[wId] = 5;
                       s.weaponBranch[wId] = br;
-                      localStorage.setItem('hb_v47_save', JSON.stringify(s));
+                      window.__HB_TEST__.setRawSaveAndHalt(s);
                     }""",
                     [wid, br],
                 )
                 page.goto(base_url, wait_until="networkidle")
+                wait_for_hub_ready()
                 page.click("#btnStartStage")
                 page.wait_for_selector("#hud:not(.hidden)")
                 snap = page.evaluate("(wId) => window.__HB_TEST__.fireWeaponSnapshot(wId)", wid)
