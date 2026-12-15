@@ -17,9 +17,14 @@ import { AudioSys } from './audio.js';
 import { Vfx, buildFloorCache, safeArc } from './vfx.js';
 import {
   createBossEntity,
+  interruptBossSkill,
+  clearBossState,
+  getBossConstructs,
+  damageBossConstruct,
   triggerBossPhaseShift,
   updateBossAI,
   renderBossTelegraphs,
+  renderBossConstructs,
   drawBespokeBoss
 } from './bosses.js';
 
@@ -109,7 +114,7 @@ const startGame = (mode, idx = 0) => {
     hp: maxHp, maxHp, wIdx: getUnlockedWeapons()[0] || 0, quickDrawTimer: 0,
     fireCd: 0, dashCd: 0, dashMax: 1.8, dashTime: 0, invuln: 0, grazeCd: 0,
     sub1Cd: 0, sub1Max: 4.0, sub2Cd: 0, sub2Max: 12.0, ultCd: 8.0, ultMax: 40.0,
-    ovTime: 0, berserk: 0, muzzle: 0, afterimages: [], inAltar: false
+    ovTime: 0, berserk: 0, muzzle: 0, webSlow: 0, afterimages: [], inAltar: false
   };
   cam.x = Math.max(0, Math.min(WORLD_W - W, player.x - W / 2));
   cam.y = Math.max(0, Math.min(WORLD_H - H, player.y - H / 2));
@@ -263,6 +268,14 @@ const findNearestEnemy = (maxD = 820) => {
     const d = Math.hypot(e.x - player.x, e.y - player.y);
     if (d < bd) { bd = d; best = e; }
   }
+  const boss = enemies.find(e => e.type === 'boss' && !e.dying);
+  if (boss) {
+    for (const c of getBossConstructs(boss)) {
+      if (c.kind === 'icePillar') continue;
+      const d = Math.hypot(c.x - player.x, c.y - player.y);
+      if (d < bd) { bd = d; best = c; }
+    }
+  }
   if (activeEvent && activeEvent.type === 'rift') {
     const d = Math.hypot(activeEvent.x - player.x, activeEvent.y - player.y);
     if (d < bd) best = activeEvent;
@@ -376,6 +389,15 @@ const doSub2 = () => {
       damageEnemy(e, dmg, -1, 'sub2', 3.4, null, null, 'volt');
     }
   }
+  const bossForSub2 = enemies.find(e => e.type === 'boss' && !e.dying);
+  if (bossForSub2) {
+    for (const c of [...getBossConstructs(bossForSub2)]) {
+      if (pointToSegDist(c.x, c.y, player.x, player.y, tx, ty) < c.r + 24) {
+        detX = c.x; detY = c.y;
+        damageBossConstruct(bossForSub2, c, dmg, bossConstructHooks);
+      }
+    }
+  }
   Vfx.addShockwave(detX, detY, 175, '#c47aff', { lineWidth: 6.5, life: 0.36 });
   Vfx.addExplosionGlow(detX, detY, '#c47aff', 180, 0.32);
   explodeAt(detX, detY, 138, dmg * 0.65, -1, 'sub2', 2.6, 'volt');
@@ -462,13 +484,35 @@ const bossPhaseHooks = {
   showBanner
 };
 
+const triggerBossShieldBreak = (e) => {
+  if (!e || e.type !== 'boss' || e.dying || e.isStunned) return;
+  e.shield = 0;
+  e.isStunned = true;
+  e.stunTimer = 4.0;
+  interruptBossSkill(e);
+  hitStop = 0.035; // Micro non-blocking hitStop strictly for Boss Shield Break
+  Vfx.setShake(14); AudioSys.sfx('break'); addStyle(25);
+  Vfx.addBurst(e.x, e.y, '#ffe600', 24, 300);
+  Vfx.addDebris(e.x, e.y, '#e2e8f0', 10, 1.35);
+  Vfx.addShockwave(e.x, e.y, 230, '#ffe600', { lineWidth: 8, life: 0.42, useRawDt: true });
+  Vfx.addShockwave(e.x, e.y, 160, '#ffffff', { lineWidth: 5, life: 0.32, useRawDt: true });
+  Vfx.addExplosionGlow(e.x, e.y, '#ffe600', 220, 0.35, true);
+  Vfx.triggerChromatic(0.12, 1.15);
+  Vfx.triggerScreenFlash('#ffffff', 0.12, 0.32);
+  Vfx.addText(e.x, e.y - 54, '💥 破防暈眩！傷害 1.8x', '#ffe600', 18);
+};
+
+const bossConstructHooks = {
+  addStyle,
+  triggerBossShieldBreak,
+  damageEnemy: (...args) => damageEnemy(...args)
+};
+
 const startBossKillSequence = (b, src) => {
   if (!b || b.dying || bossKillSeq) return;
   b.hp = 0;
   b.dying = true;
-  b.charge = null;
-  b.laser = null;
-  b.bombs = [];
+  clearBossState(b);
   b.isStunned = false;
   b.phaseInvulnTimer = 0;
   eBullets = [];
@@ -532,18 +576,7 @@ const damageEnemy = (e, dmg, wId, src, shieldMult = 1.0, hitX = null, hitY = nul
       e.shield = Math.max(0, e.shield - shDmg);
       if (src === 'pri' && !weak) dmg *= 0.6;
       if (e.shield <= 0) {
-        e.shield = 0; e.isStunned = true; e.stunTimer = 4.0;
-        e.charge = null; e.laser = null;
-        hitStop = 0.035; // Micro non-blocking hitStop strictly for Boss Shield Break
-        Vfx.setShake(14); AudioSys.sfx('break'); addStyle(25);
-        Vfx.addBurst(e.x, e.y, '#ffe600', 24, 300);
-        Vfx.addDebris(e.x, e.y, '#e2e8f0', 10, 1.35);
-        Vfx.addShockwave(e.x, e.y, 230, '#ffe600', { lineWidth: 8, life: 0.42, useRawDt: true });
-        Vfx.addShockwave(e.x, e.y, 160, '#ffffff', { lineWidth: 5, life: 0.32, useRawDt: true });
-        Vfx.addExplosionGlow(e.x, e.y, '#ffe600', 220, 0.35, true);
-        Vfx.triggerChromatic(0.12, 1.15);
-        Vfx.triggerScreenFlash('#ffffff', 0.12, 0.32);
-        Vfx.addText(e.x, e.y - 54, '💥 破防暈眩！傷害 1.8x', '#ffe600', 18);
+        triggerBossShieldBreak(e);
       }
     } else if (e.isStunned) {
       dmg *= 1.8;
@@ -637,6 +670,12 @@ const explodeAt = (x, y, r, dmg, wId, src, shieldMult = 1.2, elem = null) => {
   Vfx.addBurst(x, y, glowCol, 12, 230);
   Vfx.addExplosionGlow(x, y, glowCol, r * 1.25, 0.28);
   for (const e of [...enemies]) if (Math.hypot(e.x - x, e.y - y) < r + e.r) damageEnemy(e, dmg, wId, src, shieldMult, null, null, elem);
+  const bossForExp = enemies.find(e => e.type === 'boss' && !e.dying);
+  if (bossForExp) {
+    for (const c of [...getBossConstructs(bossForExp)]) {
+      if (Math.hypot(c.x - x, c.y - y) < r + c.r) damageBossConstruct(bossForExp, c, dmg, bossConstructHooks);
+    }
+  }
   for (let i = barrels.length - 1; i >= 0; i--) {
     if (Math.hypot(barrels[i].x - x, barrels[i].y - y) < r + barrels[i].r) detonateBarrel(i);
   }
@@ -909,6 +948,7 @@ const update = (rawDt) => {
   if (player.muzzle > 0) player.muzzle -= simDt;
   if (player.ovTime > 0) player.ovTime = Math.max(0, player.ovTime - simDt);
   if (player.berserk > 0) player.berserk = Math.max(0, player.berserk - simDt);
+  if (player.webSlow > 0) player.webSlow = Math.max(0, player.webSlow - simDt);
 
   if (player.dashTime > 0) {
     player.dashTime -= simDt;
@@ -920,7 +960,7 @@ const update = (rawDt) => {
     let my = joy.active ? joy.dy : kbY;
     const len = Math.hypot(mx, my);
     if (len > 1) { mx /= len; my /= len; }
-    const spd = 278 * (1 + save.upg.spd * 0.06 + getStyle().spd) * (player.berserk > 0 ? 1.25 : 1) * (player.ovTime > 0 ? 1.12 : 1);
+    const spd = 278 * (1 + save.upg.spd * 0.06 + getStyle().spd) * (player.berserk > 0 ? 1.25 : 1) * (player.ovTime > 0 ? 1.12 : 1) * (player.webSlow > 0 ? 0.48 : 1);
     const smooth = 1 - Math.exp(-18 * rawDt);
     player.vx += (mx * spd - player.vx) * smooth;
     player.vy += (my * spd - player.vy) * smooth;
@@ -1020,6 +1060,21 @@ const update = (rawDt) => {
       }
       continue;
     }
+    const bossForBullet = enemies.find(e => e.type === 'boss' && !e.dying);
+    let hitConstruct = false;
+    if (bossForBullet) {
+      for (const c of [...getBossConstructs(bossForBullet)]) {
+        if (b.hitSet.has(c)) continue;
+        if (Math.hypot(b.x - c.x, b.y - c.y) < c.r + b.r) {
+          b.hitSet.add(c);
+          damageBossConstruct(bossForBullet, c, b.dmg, bossConstructHooks);
+          Vfx.addBurst(b.x, b.y, b.col, 3, 120);
+          if (b.blast) explodeAt(b.x, b.y, b.blast, b.dmg * 0.65, b.wId, b.src, b.src === 'sub1' ? 1.6 : 1.1, b.elem);
+          if (b.pierce > 0) b.pierce--; else { bullets.splice(i, 1); hitConstruct = true; break; }
+        }
+      }
+    }
+    if (hitConstruct) continue;
     for (const e of [...enemies]) {
       if (e.dying || b.hitSet.has(e)) continue;
       if (Math.hypot(b.x - e.x, b.y - e.y) < e.r + b.r) {
@@ -1075,7 +1130,11 @@ const update = (rawDt) => {
     pointToSegDist,
     hitPlayer,
     safePushPlayer,
-    showBanner
+    showBanner,
+    addStyle,
+    damageEnemy,
+    triggerBossShieldBreak,
+    applyBossPull: (fx, fy) => { if (player.dashTime <= 0 && !bossKillSeq) moveWithWallSlide(player, fx, fy); }
   };
 
   for (let i = enemies.length - 1; i >= 0; i--) {
@@ -1324,7 +1383,7 @@ const render = () => {
   }
 
   const boss = enemies.find(e => e.type === 'boss');
-  renderBossTelegraphs(ctx, boss);
+  renderBossTelegraphs(ctx, boss, runTime);
 
   if (activeEvent && activeEvent.type !== 'golden') {
     const col = activeEvent.type === 'berserk' ? '#ff3d00' : activeEvent.type === 'rift' ? '#e040fb' : '#00e5ff';
@@ -1357,6 +1416,7 @@ const render = () => {
   ];
   drawList.sort((a, b) => a.y - b.y);
   for (const item of drawList) item.fn();
+  renderBossConstructs(ctx, boss, runTime);
 
   Vfx.renderBeams(ctx);
 

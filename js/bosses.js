@@ -3,6 +3,21 @@ import { WORLD_W, WORLD_H } from './config.js';
 import { AudioSys } from './audio.js';
 import { Vfx, safeArc, drawHexRing } from './vfx.js';
 
+const clampArena = (x, y, pad = 90) => ({
+  x: Math.max(pad, Math.min(WORLD_W - pad, x)),
+  y: Math.max(pad, Math.min(WORLD_H - pad, y))
+});
+
+const pushBossBullet = (eBullets, bullet) => {
+  if (eBullets.length >= 180) return;
+  eBullets.push(bullet);
+};
+
+const pushBossZone = (zones, zone) => {
+  if (zones.length >= 28) zones.shift();
+  zones.push(zone);
+};
+
 export const createBossEntity = (bStage, sMult, dMult, difficulty) => {
   const totalHp = Math.round(7000 * sMult * dMult);
   const maxShield = Math.round(totalHp * 0.22);
@@ -10,6 +25,8 @@ export const createBossEntity = (bStage, sMult, dMult, difficulty) => {
     type: 'boss',
     bossId: bStage.id,
     name: bStage.boss,
+    sMult,
+    dMult,
     x: WORLD_W / 2,
     y: 260,
     r: 56,
@@ -23,12 +40,28 @@ export const createBossEntity = (bStage, sMult, dMult, difficulty) => {
     phaseInvulnTimer: 0,
     spd: 118 * (difficulty ? 1.15 : 1),
     col: bStage.pal[2],
-    atkCd: 1.6,
+    atkCd: 1.4,
     atkIdx: 0,
     riftCd: 12,
     charge: null,
     laser: null,
     bombs: [],
+    // Per-boss bespoke mechanics & arena hazards
+    constructs: [],       // Destructible entities: coil, icePillar, egg, pylon
+    pendingSpawns: [],    // Ground-telegraphed construct spawns before materializing
+    lavaSlam: null,       // Stage 1: cross magma fissure slam + traveling waves
+    fissureWaves: [],     // Stage 1: expanding magma waves leaving burning lava zones
+    teslaLink: null,      // Stage 2: high-voltage laser state between 2 coils
+    blizzard: null,       // Stage 3: full-screen ice storm cast + active channel
+    webs: [],             // Stage 4: slowing spiderweb toxic zones
+    tripleSlash: null,    // Stage 5: high-speed 3-hit afterimage dash slash
+    afterimages: [],      // Stage 5: valkyrie dash afterimages
+    railFan: null,        // Stage 5: tracking fan railgun barrage
+    bloodHook: null,      // Stage 6: red-line blood hook pull + cleave
+    chainsawSpin: null,   // Stage 6: berserk spinning chainsaw pursuit
+    blackHole: null,      // Stage 8: central gravity singularity
+    dualSpiral: null,     // Stage 8: bi-directional spiral bullet hell
+    dashThroughCd: 0,
     slow: 0,
     stunMob: 0,
     flash: 0,
@@ -40,14 +73,93 @@ export const createBossEntity = (bStage, sMult, dMult, difficulty) => {
   };
 };
 
+// Interrupts active channels/casts cleanly (called on Shield Break & Phase Shift so boss NEVER stalls)
+export const interruptBossSkill = (b) => {
+  if (!b) return;
+  b.charge = null;
+  b.laser = null;
+  b.lavaSlam = null;
+  b.blizzard = null;
+  b.tripleSlash = null;
+  b.railFan = null;
+  b.bloodHook = null;
+  b.chainsawSpin = null;
+  b.dualSpiral = null;
+};
+
+// Clears all boss hazards/constructs cleanly (called on Boss Finisher / Death)
+export const clearBossState = (b) => {
+  if (!b) return;
+  interruptBossSkill(b);
+  b.bombs = [];
+  b.constructs = [];
+  b.pendingSpawns = [];
+  b.fissureWaves = [];
+  b.teslaLink = null;
+  b.webs = [];
+  b.afterimages = [];
+  b.blackHole = null;
+};
+
+export const getBossConstructs = (b) => (b && Array.isArray(b.constructs) ? b.constructs : []);
+
+export const damageBossConstruct = (b, c, dmg, hooks) => {
+  if (!b || !c || c.hp <= 0 || !Number.isFinite(dmg)) return;
+  c.hp -= dmg;
+  c.flash = 0.08;
+  if (c.hp > 0) return;
+
+  const idx = b.constructs.indexOf(c);
+  if (idx !== -1) b.constructs.splice(idx, 1);
+
+  if (c.kind === 'icePillar') {
+    AudioSys.sfx('break');
+    Vfx.addBurst(c.x, c.y, '#7ce8ff', 14, 210);
+    Vfx.addDebris(c.x, c.y, '#bae6fd', 6, 1.0);
+    Vfx.addText(c.x, c.y - 24, '❄️ 冰柱碎裂!', '#7ce8ff', 13);
+  } else if (c.kind === 'egg') {
+    AudioSys.sfx('boom');
+    Vfx.addBurst(c.x, c.y, '#76ff03', 14, 200);
+    Vfx.addText(c.x, c.y - 24, '💥 蛛卵已摧毀!', '#76ff03', 14);
+    if (hooks.addStyle) hooks.addStyle(10);
+  } else if (c.kind === 'coil') {
+    AudioSys.sfx('boom');
+    Vfx.addBurst(c.x, c.y, '#00e5ff', 16, 230);
+    Vfx.addText(c.x, c.y - 24, '⚡ 避雷線圈摧毀!', '#00e5ff', 14);
+    if (hooks.addStyle) hooks.addStyle(12);
+  } else if (c.kind === 'pylon') {
+    AudioSys.sfx('break');
+    Vfx.addBurst(c.x, c.y, '#facc15', 18, 250);
+    Vfx.addBeam(c.x, c.y - 12, b.x, b.y - 12, '#ffe600', 14, 0.32);
+    Vfx.addShockwave(c.x, c.y, 120, '#facc15', { lineWidth: 5, life: 0.32 });
+    if (hooks.addStyle) hooks.addStyle(16);
+    if (!b.dying && b.phaseInvulnTimer <= 0) {
+      if (!b.isStunned && b.shield > 0) {
+        const shred = Math.round(b.maxShield * 0.38);
+        b.shield = Math.max(0, b.shield - shred);
+        Vfx.addText(b.x, b.y - 46, `⚡ 護盾塔反噬 -${shred} 盾!`, '#ffe600', 16);
+        if (b.shield <= 0 && hooks.triggerBossShieldBreak) {
+          hooks.triggerBossShieldBreak(b);
+        }
+      } else if (hooks.damageEnemy) {
+        Vfx.addText(b.x, b.y - 46, '⚡ 核心過載重創!', '#ffe600', 16);
+        hooks.damageEnemy(b, b.maxHp * 0.035, -1, 'combo', 1.5);
+      }
+    }
+  }
+};
+
 export const triggerBossPhaseShift = (b, newPhase, hooks) => {
   b.phase = newPhase;
   b.phaseInvulnTimer = 1.2;
   b.isStunned = false;
   b.stunTimer = 0;
-  b.charge = null;
-  b.laser = null;
+  interruptBossSkill(b);
+  b.bombs = [];
+  b.pendingSpawns = [];
+  b.fissureWaves = [];
   b.shield = b.maxShield;
+  b.atkCd = 0.9;
   hooks.clearEnemyBullets();
   Vfx.setShake(15);
   hooks.setHitStop(0.035);
@@ -57,10 +169,68 @@ export const triggerBossPhaseShift = (b, newPhase, hooks) => {
   hooks.showBanner(`🔥 ${b.name} 階段狂暴！（剩餘血條 x${newPhase}）`, 3.0);
 };
 
+// Helper: checks if point (px, py) is shielded behind a circular pillar (cx, cy, cr) relative to origin (ox, oy)
+const isBlockedByPillar = (ox, oy, px, py, cx, cy, cr) => {
+  const vx = px - ox, vy = py - oy;
+  const len2 = vx * vx + vy * vy;
+  if (len2 < 1) return false;
+  const t = ((cx - ox) * vx + (cy - oy) * vy) / len2;
+  if (t <= 0.05 || t >= 0.98) return false;
+  const projX = ox + t * vx, projY = oy + t * vy;
+  return Math.hypot(cx - projX, cy - projY) <= cr;
+};
+
+const spawnStage3IcePillars = (e, count) => {
+  const existing = e.constructs.filter(c => c.kind === 'icePillar').length + e.pendingSpawns.filter(p => p.kind === 'icePillar').length;
+  const need = Math.max(0, count - existing);
+  if (need <= 0) return;
+  const baseAng = Math.random() * Math.PI * 2;
+  for (let k = 0; k < need; k++) {
+    const a = baseAng + (Math.PI * 2 / Math.max(1, need)) * k + (Math.random() - 0.5) * 0.35;
+    const dist = 210 + Math.random() * 90;
+    const pos = clampArena(e.x + Math.cos(a) * dist, e.y + Math.sin(a) * dist, 120);
+    e.pendingSpawns.push({
+      kind: 'icePillar',
+      x: pos.x,
+      y: pos.y,
+      r: 30,
+      t: 0.7,
+      maxT: 0.7,
+      hp: Math.round(230 * (e.sMult || 1))
+    });
+  }
+};
+
+const spawnStage7Pylons = (e, targetCount, hooks) => {
+  const existing = e.constructs.filter(c => c.kind === 'pylon').length + e.pendingSpawns.filter(p => p.kind === 'pylon').length;
+  const need = Math.max(0, targetCount - existing);
+  if (need <= 0) return;
+  const baseAng = Math.random() * Math.PI * 2;
+  for (let k = 0; k < need; k++) {
+    const a = baseAng + (Math.PI * 2 / targetCount) * k;
+    const orbitR = 155;
+    const pos = clampArena(e.x + Math.cos(a) * orbitR, e.y + Math.sin(a) * orbitR, 80);
+    e.pendingSpawns.push({
+      kind: 'pylon',
+      x: pos.x,
+      y: pos.y,
+      r: 22,
+      t: 0.7,
+      maxT: 0.7,
+      orbitAng: a,
+      orbitR,
+      hp: Math.round(180 * (e.sMult || 1))
+    });
+  }
+  hooks.showBanner(`🛡️ ${e.name} 部署 ${targetCount} 座旋轉護盾塔！摧毀可大幅削減白盾！`, 2.8);
+};
+
 // Returns true if Boss is currently invulnerable or stunned (skips contact damage)
 export const updateBossAI = (e, rawDt, simDt, dx, dy, d, spd, runTime, hooks) => {
   const { player, enemies, eBullets, zones } = hooks;
+  const id = e.bossId ?? 0;
 
+  // 1. Strict rawDt countdown for Phase Invulnerability & Shield-Break Stun (GAME_RULES Rule 3: Zero-Stall!)
   if (e.phaseInvulnTimer > 0) {
     e.phaseInvulnTimer = Math.max(0, e.phaseInvulnTimer - rawDt);
     return true;
@@ -83,94 +253,956 @@ export const updateBossAI = (e, rawDt, simDt, dx, dy, d, spd, runTime, hooks) =>
     return true;
   }
 
+  if (e.dashThroughCd > 0) e.dashThroughCd = Math.max(0, e.dashThroughCd - simDt);
+
+  // Decay Valkyrie afterimages
+  for (let i = e.afterimages.length - 1; i >= 0; i--) {
+    e.afterimages[i].life -= simDt;
+    if (e.afterimages[i].life <= 0) e.afterimages.splice(i, 1);
+  }
+
+  // 2. Phase 2/1 Rift Reinforcements (kept light for 60 FPS)
   if (e.phase <= 2) {
     e.riftCd -= simDt;
     if (e.riftCd <= 0 && enemies.length < 10) {
-      e.riftCd = 12;
+      e.riftCd = 14;
       const rx = Math.max(90, Math.min(WORLD_W - 90, e.x + (Math.random() - 0.5) * 260));
       const ry = Math.max(90, Math.min(WORLD_H - 90, e.y + (Math.random() - 0.5) * 200));
       Vfx.addPortal(rx, ry, 1.2);
-      for (let k = 0; k < 5; k++) {
+      for (let k = 0; k < 4; k++) {
         hooks.spawnEnemy('swarmer', rx + (Math.random() - 0.5) * 50, ry + (Math.random() - 0.5) * 50);
       }
     }
   }
 
+  // 3. Update Pending Ground-Telegraphed Construct Spawns
+  for (let i = e.pendingSpawns.length - 1; i >= 0; i--) {
+    const ps = e.pendingSpawns[i];
+    ps.t -= simDt;
+    if (ps.t <= 0) {
+      if (ps.kind === 'coil') {
+        e.constructs.push({
+          kind: 'coil', x: ps.x, y: ps.y, r: 22, hp: ps.hp, maxHp: ps.hp,
+          life: 8.5, maxLife: 8.5, vx: ps.vx || 0, vy: ps.vy || 0, flash: 0
+        });
+        AudioSys.sfx('sub2');
+        Vfx.addBurst(ps.x, ps.y, '#00e5ff', 12, 180);
+      } else if (ps.kind === 'icePillar') {
+        e.constructs.push({
+          kind: 'icePillar', x: ps.x, y: ps.y, r: 30, hp: ps.hp, maxHp: ps.hp,
+          life: 16.0, maxLife: 16.0, flash: 0
+        });
+        AudioSys.sfx('boom');
+        Vfx.addBurst(ps.x, ps.y, '#7ce8ff', 12, 190);
+        if (Math.hypot(player.x - ps.x, player.y - ps.y) < ps.r + player.r && player.invuln <= 0) {
+          hooks.hitPlayer(14);
+        }
+      } else if (ps.kind === 'egg') {
+        const hatchMax = e.phase === 1 ? 5.5 : 6.5;
+        e.constructs.push({
+          kind: 'egg', x: ps.x, y: ps.y, r: 22, hp: ps.hp, maxHp: ps.hp,
+          hatchTimer: hatchMax, maxHatch: hatchMax, flash: 0
+        });
+        Vfx.addBurst(ps.x, ps.y, '#76ff03', 10, 150);
+      } else if (ps.kind === 'pylon') {
+        e.constructs.push({
+          kind: 'pylon', x: ps.x, y: ps.y, r: 22, hp: ps.hp, maxHp: ps.hp,
+          orbitAng: ps.orbitAng, orbitR: ps.orbitR, fireCd: 1.5 + Math.random(), flash: 0
+        });
+        AudioSys.sfx('sub2');
+        Vfx.addBurst(ps.x, ps.y, '#facc15', 12, 190);
+      }
+      e.pendingSpawns.splice(i, 1);
+    }
+  }
+
+  // 4. Update Active Constructs
+  for (let i = e.constructs.length - 1; i >= 0; i--) {
+    const c = e.constructs[i];
+    if (c.flash > 0) c.flash -= simDt;
+
+    if (c.kind === 'coil') {
+      c.life -= simDt;
+      c.x = Math.max(85, Math.min(WORLD_W - 85, c.x + (c.vx || 0) * simDt));
+      c.y = Math.max(85, Math.min(WORLD_H - 85, c.y + (c.vy || 0) * simDt));
+      if (c.x <= 86 || c.x >= WORLD_W - 86) c.vx = -(c.vx || 0);
+      if (c.y <= 86 || c.y >= WORLD_H - 86) c.vy = -(c.vy || 0);
+      if (c.life <= 0) {
+        Vfx.addBurst(c.x, c.y, '#00e5ff', 8, 130);
+        e.constructs.splice(i, 1);
+      }
+    } else if (c.kind === 'icePillar') {
+      c.life -= simDt;
+      // Ice pillars block boss/enemy projectiles
+      for (let bi = eBullets.length - 1; bi >= 0; bi--) {
+        if (Math.hypot(eBullets[bi].x - c.x, eBullets[bi].y - c.y) < c.r + eBullets[bi].r) {
+          Vfx.addBurst(eBullets[bi].x, eBullets[bi].y, '#bae6fd', 3, 90);
+          eBullets.splice(bi, 1);
+        }
+      }
+      if (c.life <= 0) {
+        Vfx.addBurst(c.x, c.y, '#bae6fd', 10, 140);
+        e.constructs.splice(i, 1);
+      }
+    } else if (c.kind === 'egg') {
+      c.hatchTimer -= simDt;
+      if (c.hatchTimer <= 0) {
+        AudioSys.sfx('boom');
+        Vfx.addBurst(c.x, c.y, '#76ff03', 18, 240);
+        Vfx.addText(c.x, c.y - 26, '🕷️ 蛛卵孵化自爆！', '#ff5252', 14);
+        if (enemies.length < 18) hooks.spawnEnemy('bomber', c.x, c.y);
+        for (let k = 0; k < 6; k++) {
+          const a = (Math.PI * 2 / 6) * k;
+          pushBossBullet(eBullets, { x: c.x, y: c.y, vx: Math.cos(a) * 260, vy: Math.sin(a) * 260, r: 7, dmg: 14, col: '#76ff03', life: 2.6 });
+        }
+        e.constructs.splice(i, 1);
+      }
+    } else if (c.kind === 'pylon') {
+      c.orbitAng += (e.phase === 1 ? 1.15 : 0.85) * simDt;
+      const pos = clampArena(e.x + Math.cos(c.orbitAng) * c.orbitR, e.y + Math.sin(c.orbitAng) * c.orbitR, 64);
+      c.x = pos.x;
+      c.y = pos.y;
+      c.fireCd -= simDt;
+      if (c.fireCd <= 0) {
+        c.fireCd = e.phase === 1 ? 1.8 : 2.3;
+        const pa = Math.atan2(player.y - c.y, player.x - c.x);
+        pushBossBullet(eBullets, { x: c.x, y: c.y, vx: Math.cos(pa) * 290, vy: Math.sin(pa) * 290, r: 6.5, dmg: 13, col: '#facc15', life: 2.8 });
+      }
+    }
+  }
+
+  // 5. Update Stage 2 Tesla Coil High-Voltage Laser Link
+  if (id === 1) {
+    const coils = e.constructs.filter(c => c.kind === 'coil');
+    if (coils.length >= 2) {
+      if (!e.teslaLink) {
+        e.teslaLink = { stage: 'aim', t: 0.9, maxT: 0.9 };
+      } else if (e.teslaLink.stage === 'aim') {
+        e.teslaLink.t -= simDt;
+        if (e.teslaLink.t <= 0) {
+          e.teslaLink.stage = 'active';
+          AudioSys.sfx('sub2');
+          Vfx.addShake(7);
+        }
+      } else if (e.teslaLink.stage === 'active') {
+        const c1 = coils[0], c2 = coils[1];
+        const distToBeam = hooks.pointToSegDist(player.x, player.y, c1.x, c1.y, c2.x, c2.y);
+        if (distToBeam < player.r + 12) {
+          if (player.invuln > 0) {
+            if (e.dashThroughCd <= 0) {
+              e.dashThroughCd = 0.55;
+              AudioSys.sfx('graze');
+              if (hooks.addStyle) hooks.addStyle(18);
+              Vfx.addText(player.x, player.y - 34, '⚡ 衝刺穿越成功!', '#00e5ff', 15);
+            }
+          } else {
+            hooks.hitPlayer(20);
+            Vfx.addBurst(player.x, player.y, '#00e5ff', 10, 180);
+          }
+        }
+      }
+    } else {
+      e.teslaLink = null;
+    }
+  }
+
+  // 6. Update Stage 1 Expanding Magma Fissure Waves
+  for (let i = e.fissureWaves.length - 1; i >= 0; i--) {
+    const fw = e.fissureWaves[i];
+    fw.stepCd -= simDt;
+    if (fw.stepCd <= 0) {
+      fw.stepCd = 0.08;
+      fw.step++;
+      const dist = fw.step * 78;
+      const fx = fw.ox + Math.cos(fw.ang) * dist;
+      const fy = fw.oy + Math.sin(fw.ang) * dist;
+      if (fx < 50 || fx > WORLD_W - 50 || fy < 50 || fy > WORLD_H - 50 || fw.step > fw.maxSteps) {
+        e.fissureWaves.splice(i, 1);
+        continue;
+      }
+      Vfx.addBurst(fx, fy, '#ff5722', 8, 170);
+      Vfx.addDecal(fx, fy, 'rgba(35,12,8,0.5)', 36, 'scorch');
+      pushBossZone(zones, { x: fx, y: fy, r: 52, life: 5.5, tick: 0.25, hostile: true, kind: 'lava' });
+      if (Math.hypot(player.x - fx, player.y - fy) < 52 + player.r && player.invuln <= 0) {
+        hooks.hitPlayer(18);
+      }
+      if (fw.step >= fw.maxSteps) e.fissureWaves.splice(i, 1);
+    }
+  }
+
+  // 7. Update Stage 4 Slowing Spiderwebs
+  for (let i = e.webs.length - 1; i >= 0; i--) {
+    const w = e.webs[i];
+    w.life -= simDt;
+    w.tick -= simDt;
+    if (Math.hypot(player.x - w.x, player.y - w.y) < w.r) {
+      player.webSlow = Math.max(player.webSlow || 0, 0.25);
+      if (w.tick <= 0) {
+        w.tick = 0.55;
+        if (player.invuln <= 0) hooks.hitPlayer(10);
+      }
+    }
+    if (w.life <= 0) e.webs.splice(i, 1);
+  }
+
+  // 8. Update Stage 8 Central Black Hole Singularity
+  if (e.blackHole) {
+    const bh = e.blackHole;
+    bh.t -= simDt;
+    if (bh.stage === 'aim' && bh.t <= 0) {
+      bh.stage = 'active';
+      bh.t = e.phase === 1 ? 5.6 : 4.8;
+      bh.maxT = bh.t;
+      AudioSys.sfx('ult');
+      Vfx.addShake(10);
+      Vfx.addShockwave(bh.x, bh.y, 260, '#e040fb', { lineWidth: 6, life: 0.4 });
+    } else if (bh.stage === 'active') {
+      const bdx = bh.x - player.x, bdy = bh.y - player.y;
+      const bd = Math.max(1, Math.hypot(bdx, bdy));
+      if (bd < bh.pullR && hooks.applyBossPull) {
+        const pullStrength = (125 + (1 - bd / bh.pullR) * 120) * (e.phase === 1 ? 1.18 : 1.0);
+        hooks.applyBossPull((bdx / bd) * pullStrength * simDt, (bdy / bd) * pullStrength * simDt);
+      }
+      if (bd < bh.coreR + player.r * 0.6 && player.invuln <= 0) {
+        hooks.hitPlayer(18);
+        Vfx.addBurst(player.x, player.y, '#e040fb', 10, 170);
+      }
+      if (bh.t <= 0) {
+        Vfx.addShockwave(bh.x, bh.y, 220, '#ffd000', { lineWidth: 5, life: 0.35 });
+        e.blackHole = null;
+      }
+    }
+  }
+
+  // 9. Update Telegraphed Ground Bombs (shared utility with per-boss flavor)
   for (let k = e.bombs.length - 1; k >= 0; k--) {
     const bm = e.bombs[k];
     bm.t -= simDt;
     if (bm.t <= 0) {
-      Vfx.addShake(8);
-      Vfx.addBurst(bm.x, bm.y, '#ff2a00', 12, 210);
-      if (Math.hypot(player.x - bm.x, player.y - bm.y) < bm.r && player.invuln <= 0) hooks.hitPlayer(22);
-      if (e.phase <= 2) zones.push({ x: bm.x, y: bm.y, r: 62, life: 5.5, tick: 0.3, hostile: true });
+      Vfx.addShake(7);
+      Vfx.addBurst(bm.x, bm.y, bm.col || '#ff2a00', 12, 210);
+      if (bm.kind === 'web') {
+        e.webs.push({ x: bm.x, y: bm.y, r: bm.r, life: 7.0, tick: 0.3 });
+      } else {
+        if (Math.hypot(player.x - bm.x, player.y - bm.y) < bm.r && player.invuln <= 0) hooks.hitPlayer(bm.dmg || 20);
+        if (bm.leaveLava || (id === 0 && e.phase <= 2)) {
+          pushBossZone(zones, { x: bm.x, y: bm.y, r: 58, life: 5.5, tick: 0.3, hostile: true, kind: 'lava' });
+        }
+      }
       e.bombs.splice(k, 1);
     }
+  }
+
+  // 10. Execute Active Boss Channel / Action Skill
+  if (e.lavaSlam) {
+    e.lavaSlam.t -= simDt;
+    if (e.lavaSlam.t <= 0) {
+      AudioSys.sfx('boom');
+      Vfx.setShake(14);
+      Vfx.addShockwave(e.x, e.y, 220, '#ff4d1a', { lineWidth: 7, life: 0.38 });
+      if (Math.hypot(player.x - e.x, player.y - e.y) < 115 && player.invuln <= 0) hooks.hitPlayer(24);
+      for (const ang of e.lavaSlam.arms) {
+        e.fissureWaves.push({ ox: e.x, oy: e.y, ang, step: 0, maxSteps: 6, stepCd: 0.01 });
+        pushBossBullet(eBullets, { x: e.x, y: e.y, vx: Math.cos(ang) * 320, vy: Math.sin(ang) * 320, r: 8, dmg: 16, col: '#ff6d00', life: 2.8 });
+      }
+      e.lavaSlam = null;
+    }
+    return false;
+  }
+
+  if (e.blizzard) {
+    e.blizzard.t -= simDt;
+    if (e.blizzard.stage === 'cast' && e.blizzard.t <= 0) {
+      e.blizzard.stage = 'active';
+      e.blizzard.t = 1.5;
+      e.blizzard.tick = 0.05;
+      AudioSys.sfx('ult');
+      Vfx.setShake(12);
+      Vfx.addShockwave(e.x, e.y, 380, '#7ce8ff', { lineWidth: 8, life: 0.45 });
+    } else if (e.blizzard.stage === 'active') {
+      e.blizzard.tick -= simDt;
+      if (e.blizzard.tick <= 0) {
+        e.blizzard.tick = 0.45;
+        const pillars = e.constructs.filter(c => c.kind === 'icePillar');
+        const safe = pillars.some(p => isBlockedByPillar(e.x, e.y, player.x, player.y, p.x, p.y, p.r + 16));
+        if (safe) {
+          Vfx.addText(player.x, player.y - 34, '🛡️ 冰柱擋傷!', '#7ce8ff', 15);
+          if (hooks.addStyle) hooks.addStyle(8);
+        } else if (player.invuln <= 0) {
+          hooks.hitPlayer(22);
+          player.webSlow = Math.max(player.webSlow || 0, 0.4);
+          Vfx.addBurst(player.x, player.y, '#7ce8ff', 10, 180);
+        }
+      }
+      if (e.blizzard.t <= 0) e.blizzard = null;
+    }
+    return false;
+  }
+
+  if (e.tripleSlash) {
+    const ts = e.tripleSlash;
+    ts.t -= simDt;
+    if (ts.stage === 'aim') {
+      if (ts.t <= 0) {
+        ts.stage = 'dash';
+        ts.t = 0.22;
+        ts.hitDone = false;
+        AudioSys.sfx('dash');
+        Vfx.addShake(6);
+      }
+    } else if (ts.stage === 'dash') {
+      e.afterimages.push({ x: e.x, y: e.y, ang: ts.ang, life: 0.28 });
+      hooks.moveWithWallSlide(e, Math.cos(ts.ang) * 1080 * simDt, Math.sin(ts.ang) * 1080 * simDt);
+      if (!ts.hitDone && Math.hypot(player.x - e.x, player.y - e.y) < e.r + player.r + 18 && player.invuln <= 0) {
+        ts.hitDone = true;
+        hooks.hitPlayer(22);
+        Vfx.addBurst(player.x, player.y, '#c084fc', 12, 220);
+      }
+      if (ts.t <= 0) {
+        ts.slashesLeft--;
+        if (ts.slashesLeft > 0) {
+          ts.stage = 'aim';
+          ts.t = e.phase === 1 ? 0.36 : 0.44;
+          ts.maxT = ts.t;
+          ts.ang = Math.atan2(player.y - e.y, player.x - e.x);
+        } else {
+          e.tripleSlash = null;
+        }
+      }
+    }
+    return false;
+  }
+
+  if (e.railFan) {
+    const rf = e.railFan;
+    rf.t -= simDt;
+    if (rf.t > 0.30) {
+      // Smoothly track player during the first part of aim, then lock for clear dodge window
+      let diff = Math.atan2(player.y - e.y, player.x - e.x) - rf.baseAng;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      rf.baseAng += diff * Math.min(1, simDt * 3.8);
+    }
+    if (rf.t <= 0) {
+      AudioSys.sfx('sub2');
+      Vfx.addShake(11);
+      const half = (rf.count - 1) / 2;
+      for (let k = 0; k < rf.count; k++) {
+        const a = rf.baseAng + (k - half) * rf.spread;
+        const tx = e.x + Math.cos(a) * 840, ty = e.y + Math.sin(a) * 840;
+        Vfx.addBeam(e.x, e.y - 10, tx, ty, '#c084fc', 14, 0.28);
+        if (hooks.pointToSegDist(player.x, player.y, e.x, e.y, tx, ty) < player.r + 12 && player.invuln <= 0) {
+          hooks.hitPlayer(20);
+        }
+        pushBossBullet(eBullets, { x: e.x, y: e.y, vx: Math.cos(a) * 460, vy: Math.sin(a) * 460, r: 6.5, dmg: 15, col: '#facc15', life: 2.2 });
+      }
+      e.railFan = null;
+    }
+    return false;
+  }
+
+  if (e.bloodHook) {
+    const bh = e.bloodHook;
+    bh.t -= simDt;
+    if (bh.stage === 'aim') {
+      if (bh.t <= 0) {
+        bh.stage = 'extend';
+        bh.t = 0.38;
+        bh.len = 40;
+        AudioSys.sfx('dash');
+      }
+    } else if (bh.stage === 'extend') {
+      bh.len = Math.min(bh.maxLen, bh.len + 1750 * simDt);
+      const hx = e.x + Math.cos(bh.ang) * bh.len;
+      const hy = e.y + Math.sin(bh.ang) * bh.len;
+      if (Math.hypot(player.x - hx, player.y - hy) < player.r + 24 && player.invuln <= 0) {
+        hooks.hitPlayer(18);
+        Vfx.addBurst(player.x, player.y, '#ff1744', 14, 210);
+        Vfx.addText(player.x, player.y - 34, '🪝 血鉤命中！衝刺掙脫!', '#ff1744', 15);
+        bh.stage = 'pull';
+        bh.t = 0.42;
+      } else if (bh.len >= bh.maxLen || bh.t <= 0) {
+        bh.stage = 'retract';
+        bh.t = 0.25;
+      }
+    } else if (bh.stage === 'pull') {
+      if (player.dashTime > 0) {
+        // Player dashed to break free!
+        Vfx.addText(player.x, player.y - 34, '⚡ 掙脫血鉤!', '#00e5ff', 14);
+        e.bloodHook = null;
+      } else {
+        const pdx = e.x - player.x, pdy = e.y - player.y;
+        const pd = Math.max(1, Math.hypot(pdx, pdy));
+        bh.len = pd;
+        bh.ang = Math.atan2(player.y - e.y, player.x - e.x);
+        if (pd > e.r + player.r + 36 && hooks.applyBossPull) {
+          hooks.applyBossPull((pdx / pd) * 620 * simDt, (pdy / pd) * 620 * simDt);
+        }
+        if (bh.t <= 0 || pd <= e.r + player.r + 42) {
+          // Follow-up close cleave burst
+          AudioSys.sfx('boom');
+          Vfx.addShockwave(e.x, e.y, 130, '#ff1744', { lineWidth: 6, life: 0.3 });
+          if (Math.hypot(player.x - e.x, player.y - e.y) < 120 && player.invuln <= 0) hooks.hitPlayer(16);
+          e.bloodHook = null;
+        }
+      }
+    } else if (bh.stage === 'retract') {
+      bh.len = Math.max(0, bh.len - 2200 * simDt);
+      if (bh.t <= 0 || bh.len <= 10) e.bloodHook = null;
+    }
+    return false;
+  }
+
+  if (e.chainsawSpin) {
+    const cs = e.chainsawSpin;
+    cs.t -= simDt;
+    if (cs.stage === 'windup') {
+      if (cs.t <= 0) {
+        cs.stage = 'spin';
+        cs.t = e.phase === 1 ? 3.2 : 2.6;
+        cs.shootCd = 0.25;
+        AudioSys.sfx('siren');
+        Vfx.addShake(8);
+      }
+    } else if (cs.stage === 'spin') {
+      const chaseSpd = spd * (e.phase === 1 ? 1.55 : 1.38);
+      hooks.moveWithWallSlide(e, (dx / d) * chaseSpd * simDt, (dy / d) * chaseSpd * simDt);
+      if (Math.hypot(player.x - e.x, player.y - e.y) < cs.r + player.r * 0.7 && player.invuln <= 0) {
+        hooks.hitPlayer(22);
+      }
+      cs.shootCd -= simDt;
+      if (cs.shootCd <= 0) {
+        cs.shootCd = 0.38;
+        for (let k = 0; k < 4; k++) {
+          const a = runTime * 5 + (Math.PI / 2) * k;
+          pushBossBullet(eBullets, { x: e.x, y: e.y, vx: Math.cos(a) * 290, vy: Math.sin(a) * 290, r: 7, dmg: 14, col: '#ff1744', life: 2.2 });
+        }
+      }
+      if (cs.t <= 0) e.chainsawSpin = null;
+    }
+    return false;
+  }
+
+  if (e.dualSpiral) {
+    const ds = e.dualSpiral;
+    ds.t -= simDt;
+    if (ds.stage === 'windup') {
+      if (ds.t <= 0) {
+        ds.stage = 'fire';
+        ds.t = e.phase === 1 ? 3.2 : 2.6;
+        ds.tick = 0.02;
+        AudioSys.sfx('sub2');
+      }
+    } else if (ds.stage === 'fire') {
+      ds.tick -= simDt;
+      if (ds.tick <= 0) {
+        ds.tick = e.phase === 1 ? 0.14 : 0.17;
+        ds.angA += 0.34;
+        ds.angB -= 0.34;
+        const arms = e.phase === 1 ? 4 : 3;
+        for (let k = 0; k < arms; k++) {
+          const a1 = ds.angA + (Math.PI * 2 / arms) * k;
+          const a2 = ds.angB + (Math.PI * 2 / arms) * k;
+          pushBossBullet(eBullets, { x: e.x, y: e.y, vx: Math.cos(a1) * 280, vy: Math.sin(a1) * 280, r: 7, dmg: 15, col: '#ffd000', life: 3.4 });
+          pushBossBullet(eBullets, { x: e.x, y: e.y, vx: Math.cos(a2) * 255, vy: Math.sin(a2) * 255, r: 7, dmg: 15, col: '#e040fb', life: 3.4 });
+        }
+      }
+      if (ds.t <= 0) e.dualSpiral = null;
+    }
+    return false;
   }
 
   if (e.laser) {
     e.laser.t -= simDt;
     if (e.laser.stage === 'aim' && e.laser.t <= 0) {
       e.laser.stage = 'fire';
-      e.laser.t = 2.0;
+      e.laser.t = e.laser.dur || 1.9;
       AudioSys.sfx('sub2');
     } else if (e.laser.stage === 'fire') {
-      e.laser.ang += 1.05 * simDt;
-      const lx = e.x + Math.cos(e.laser.ang) * 750;
-      const ly = e.y + Math.sin(e.laser.ang) * 750;
-      if (hooks.pointToSegDist(player.x, player.y, e.x, e.y, lx, ly) < player.r + 14 && player.invuln <= 0) {
-        hooks.hitPlayer(20);
+      e.laser.ang += (e.laser.rotSpd || 1.0) * simDt;
+      const beams = e.laser.beams || 1;
+      for (let k = 0; k < beams; k++) {
+        const a = e.laser.ang + (Math.PI * 2 / beams) * k;
+        const lx = e.x + Math.cos(a) * 780;
+        const ly = e.y + Math.sin(a) * 780;
+        if (hooks.pointToSegDist(player.x, player.y, e.x, e.y, lx, ly) < player.r + 14 && player.invuln <= 0) {
+          hooks.hitPlayer(20);
+        }
       }
       if (e.laser.t <= 0) e.laser = null;
     }
-  } else if (e.charge) {
+    return false;
+  }
+
+  if (e.charge) {
     e.charge.t -= simDt;
     if (e.charge.stage === 'aim' && e.charge.t <= 0) {
       e.charge.stage = 'dash';
-      e.charge.t = 0.44;
+      e.charge.t = 0.42;
       AudioSys.sfx('dash');
     } else if (e.charge.stage === 'dash') {
       hooks.moveWithWallSlide(e, Math.cos(e.charge.ang) * 760 * simDt, Math.sin(e.charge.ang) * 760 * simDt);
-      if (e.charge.t <= 0) e.charge = null;
-    }
-  } else {
-    hooks.moveWithWallSlide(e, (dx / d) * spd * 0.55 * simDt, (dy / d) * spd * 0.55 * simDt);
-    e.atkCd -= simDt;
-    if (e.atkCd <= 0) {
-      e.atkCd = e.phase === 1 ? 1.55 : e.phase === 2 ? 1.85 : 2.15;
-      const maxPat = e.phase <= 2 ? 4 : 3;
-      const pat = e.atkIdx++ % maxPat;
-      if (pat === 0) {
-        e.charge = { stage: 'aim', ang: Math.atan2(dy, dx), t: e.phase === 1 ? 0.72 : 0.85 };
-      } else if (pat === 1) {
-        const n = e.phase === 1 ? 14 : e.phase === 2 ? 11 : 8;
-        for (let k = 0; k < n; k++) {
-          const a = (Math.PI * 2 / n) * k + runTime;
-          eBullets.push({ x: e.x, y: e.y, vx: Math.cos(a) * 285, vy: Math.sin(a) * 285, r: 7.5, dmg: 16, col: e.col, life: 3.4 });
+      if (e.charge.t <= 0) {
+        if (id === 0) {
+          pushBossZone(zones, { x: e.x, y: e.y, r: 64, life: 5.0, tick: 0.25, hostile: true, kind: 'lava' });
+          Vfx.addBurst(e.x, e.y, '#ff5722', 14, 220);
         }
-      } else if (pat === 2) {
-        const cnt = e.phase === 1 ? 6 : e.phase === 2 ? 5 : 4;
-        for (let k = 0; k < cnt; k++) {
-          const bx = k === 0 ? player.x : player.x + (Math.random() - 0.5) * 380;
-          const by = k === 0 ? player.y : player.y + (Math.random() - 0.5) * 320;
-          e.bombs.push({
-            x: Math.max(80, Math.min(WORLD_W - 80, bx)),
-            y: Math.max(80, Math.min(WORLD_H - 80, by)),
-            r: 80,
-            t: 1.0
+        e.charge = null;
+      }
+    }
+    return false;
+  }
+
+  // 11. Idle Movement & Bespoke Pattern Selection per Boss (0..7)
+  hooks.moveWithWallSlide(e, (dx / d) * spd * 0.52 * simDt, (dy / d) * spd * 0.52 * simDt);
+  e.atkCd -= simDt;
+  if (e.atkCd > 0) return false;
+
+  e.atkCd = e.phase === 1 ? 1.45 : e.phase === 2 ? 1.75 : 2.05;
+  const pat = e.atkIdx++ % 3;
+
+  if (id === 0) {
+    /* STAGE 1: 熔核巨魔 — 砸地十字擴散岩漿裂縫（留地燃燒） */
+    if (pat === 0) {
+      const base = (e.atkIdx % 2 === 0) ? 0 : Math.PI / 4;
+      const count = e.phase === 1 ? 8 : 4;
+      const arms = Array.from({ length: count }, (_, k) => base + (Math.PI * 2 / count) * k);
+      const t = e.phase === 1 ? 0.72 : 0.85;
+      e.lavaSlam = { t, maxT: t, arms };
+      AudioSys.sfx('siren');
+    } else if (pat === 1) {
+      const cnt = e.phase === 1 ? 6 : 4;
+      for (let k = 0; k < cnt; k++) {
+        const pos = clampArena(k === 0 ? player.x : player.x + (Math.random() - 0.5) * 360, k === 0 ? player.y : player.y + (Math.random() - 0.5) * 300, 80);
+        e.bombs.push({ x: pos.x, y: pos.y, r: 78, t: 0.95, maxT: 0.95, col: '#ff4d1a', dmg: 22, leaveLava: true });
+      }
+    } else {
+      e.charge = { stage: 'aim', ang: Math.atan2(dy, dx), t: e.phase === 1 ? 0.68 : 0.82 };
+    }
+
+  } else if (id === 1) {
+    /* STAGE 2: 電弧機甲 — 場上部署 2 座避雷線圈拉出高壓雷射線，需衝刺穿越 */
+    if (pat === 0) {
+      const activeCoils = e.constructs.filter(c => c.kind === 'coil').length + e.pendingSpawns.filter(p => p.kind === 'coil').length;
+      if (activeCoils < 2) {
+        const perp = Math.atan2(dy, dx) + Math.PI / 2;
+        const driftAng = Math.atan2(dy, dx);
+        const driftSpd = e.phase === 1 ? 75 : 52;
+        for (const side of [-1, 1]) {
+          const pos = clampArena(player.x + Math.cos(perp) * side * 260, player.y + Math.sin(perp) * side * 260, 100);
+          e.pendingSpawns.push({
+            kind: 'coil', x: pos.x, y: pos.y, r: 24, t: 0.85, maxT: 0.85,
+            hp: Math.round(240 * (e.sMult || 1)),
+            vx: Math.cos(driftAng) * driftSpd, vy: Math.sin(driftAng) * driftSpd
           });
         }
+        hooks.showBanner('⚡ 避雷線圈部署中！高壓雷射線需衝刺穿越！', 2.8);
       } else {
-        e.laser = { stage: 'aim', ang: Math.atan2(dy, dx) - 0.8, t: 0.75 };
+        e.laser = { stage: 'aim', ang: Math.atan2(dy, dx) - 0.7, t: 0.75, dur: 1.8, rotSpd: 1.0, beams: 1, col: '#00e5ff' };
       }
+    } else if (pat === 1) {
+      const n = e.phase === 1 ? 12 : 9;
+      for (let k = 0; k < n; k++) {
+        const a = Math.atan2(dy, dx) + (k - (n - 1) / 2) * 0.16;
+        pushBossBullet(eBullets, { x: e.x, y: e.y, vx: Math.cos(a) * 330, vy: Math.sin(a) * 330, r: 7, dmg: 15, col: '#00e5ff', life: 3.0 });
+      }
+      AudioSys.sfx('shoot', 1);
+    } else {
+      e.laser = { stage: 'aim', ang: Math.atan2(dy, dx) - 0.75, t: 0.75, dur: 1.9, rotSpd: 1.05, beams: e.phase === 1 ? 2 : 1, col: '#00e5ff' };
+    }
+
+  } else if (id === 2) {
+    /* STAGE 3: 寒霜巫妖 — 召喚可破壞冰柱，讀條全屏寒冰風暴，躲冰柱後可擋傷 */
+    if (pat === 0) {
+      spawnStage3IcePillars(e, e.phase === 1 ? 2 : 3);
+      AudioSys.sfx('siren');
+    } else if (pat === 1) {
+      spawnStage3IcePillars(e, 2);
+      const castDur = e.phase === 1 ? 2.0 : 2.4;
+      e.blizzard = { stage: 'cast', t: castDur, maxT: castDur, tick: 0 };
+      AudioSys.sfx('siren');
+      hooks.showBanner('❄️ 全屏寒冰風暴讀條中！快躲到冰柱後方擋傷！', 2.8);
+    } else {
+      const n = e.phase === 1 ? 12 : 8;
+      for (let k = 0; k < n; k++) {
+        const a = (Math.PI * 2 / n) * k + runTime;
+        pushBossBullet(eBullets, { x: e.x, y: e.y, vx: Math.cos(a) * 280, vy: Math.sin(a) * 280, r: 7.5, dmg: 15, col: '#7ce8ff', life: 3.2 });
+      }
+      for (let k = 0; k < 3; k++) {
+        const pos = clampArena(player.x + (k === 0 ? 0 : (Math.random() - 0.5) * 280), player.y + (k === 0 ? 0 : (Math.random() - 0.5) * 240), 80);
+        e.bombs.push({ x: pos.x, y: pos.y, r: 72, t: 0.9, maxT: 0.9, col: '#7ce8ff', dmg: 18 });
+      }
+    }
+
+  } else if (id === 3) {
+    /* STAGE 4: 瘟疫蛛后 — 吐出減速毒網並產出 3 顆限時未打爆會孵化的自爆蛛卵 */
+    if (pat === 0) {
+      for (let k = 0; k < 3; k++) {
+        const pos = clampArena(k === 0 ? player.x : player.x + (Math.random() - 0.5) * 320, k === 0 ? player.y : player.y + (Math.random() - 0.5) * 260, 95);
+        e.bombs.push({ x: pos.x, y: pos.y, r: 92, t: 0.65, maxT: 0.65, col: '#76ff03', kind: 'web' });
+      }
+      AudioSys.sfx('shoot', 3);
+    } else if (pat === 1) {
+      const liveEggs = e.constructs.filter(c => c.kind === 'egg').length + e.pendingSpawns.filter(p => p.kind === 'egg').length;
+      const toSpawn = Math.max(0, Math.min(3, 6 - liveEggs));
+      for (let k = 0; k < toSpawn; k++) {
+        const a = (Math.PI * 2 / 3) * k + Math.random() * 0.6;
+        const pos = clampArena(e.x + Math.cos(a) * 180, e.y + Math.sin(a) * 160, 95);
+        e.pendingSpawns.push({ kind: 'egg', x: pos.x, y: pos.y, r: 26, t: 0.6, maxT: 0.6, hp: Math.round(125 * (e.sMult || 1)) });
+      }
+      if (toSpawn > 0) {
+        AudioSys.sfx('siren');
+        hooks.showBanner('🕷️ 瘟疫蛛后產下 3 顆自爆蛛卵！限時打爆阻止孵化！', 2.8);
+      }
+    } else {
+      e.charge = { stage: 'aim', ang: Math.atan2(dy, dx), t: 0.72 };
+      for (let k = -2; k <= 2; k++) {
+        const a = Math.atan2(dy, dx) + k * 0.2;
+        pushBossBullet(eBullets, { x: e.x, y: e.y, vx: Math.cos(a) * 290, vy: Math.sin(a) * 290, r: 7, dmg: 15, col: '#76ff03', life: 3.0 });
+      }
+    }
+
+  } else if (id === 4) {
+    /* STAGE 5: 磁暴女武神 — 高速三連殘影突襲斬＋扇形追蹤磁軌 */
+    if (pat === 0) {
+      const t = e.phase === 1 ? 0.40 : 0.48;
+      e.tripleSlash = { stage: 'aim', slashesLeft: 3, ang: Math.atan2(dy, dx), t, maxT: t, hitDone: false };
+      AudioSys.sfx('siren');
+    } else if (pat === 1) {
+      const t = e.phase === 1 ? 0.90 : 1.05;
+      e.railFan = { baseAng: Math.atan2(dy, dx), count: e.phase === 1 ? 7 : 5, spread: 0.19, t, maxT: t };
+      AudioSys.sfx('siren');
+    } else {
+      const cnt = e.phase === 1 ? 6 : 4;
+      for (let k = 0; k < cnt; k++) {
+        const pos = clampArena(k === 0 ? player.x : player.x + (Math.random() - 0.5) * 340, k === 0 ? player.y : player.y + (Math.random() - 0.5) * 280, 80);
+        e.bombs.push({ x: pos.x, y: pos.y, r: 74, t: 0.85, maxT: 0.85, col: '#c084fc', dmg: 20 });
+      }
+    }
+
+  } else if (id === 5) {
+    /* STAGE 6: 嗜血魔神 — 紅線預警血鉤拉拽＋狂暴旋轉電鋸追擊 */
+    if (pat === 0) {
+      const t = e.phase === 1 ? 0.68 : 0.78;
+      e.bloodHook = { stage: 'aim', ang: Math.atan2(dy, dx), t, maxT: t, len: 0, maxLen: 660 };
+      AudioSys.sfx('siren');
+    } else if (pat === 1) {
+      const t = e.phase === 1 ? 0.65 : 0.75;
+      e.chainsawSpin = { stage: 'windup', t, maxT: t, r: 104, shootCd: 0 };
+      AudioSys.sfx('siren');
+    } else {
+      for (let k = -2; k <= 2; k++) {
+        const a = Math.atan2(dy, dx) + k * 0.22;
+        pushBossBullet(eBullets, { x: e.x, y: e.y, vx: Math.cos(a) * 320, vy: Math.sin(a) * 320, r: 8, dmg: 16, col: '#ff1744', life: 2.8 });
+      }
+      for (let k = 0; k < 3; k++) {
+        const pos = clampArena(player.x + (k === 0 ? 0 : (Math.random() - 0.5) * 260), player.y + (k === 0 ? 0 : (Math.random() - 0.5) * 220), 80);
+        e.bombs.push({ x: pos.x, y: pos.y, r: 76, t: 0.85, maxT: 0.85, col: '#ff1744', dmg: 20 });
+      }
+    }
+
+  } else if (id === 6) {
+    /* STAGE 7: 虛空監察者 — 召喚 2~4 座旋轉護盾塔，摧毀護盾塔可大幅削減魔王白盾 */
+    const targetPylons = e.phase === 1 ? 4 : e.phase === 2 ? 3 : 2;
+    const livePylons = e.constructs.filter(c => c.kind === 'pylon').length + e.pendingSpawns.filter(p => p.kind === 'pylon').length;
+    if (pat === 0 && livePylons < targetPylons) {
+      spawnStage7Pylons(e, targetPylons, hooks);
+      AudioSys.sfx('siren');
+    } else if (pat === 1 || (pat === 0 && livePylons >= targetPylons)) {
+      e.laser = { stage: 'aim', ang: Math.atan2(dy, dx) - 0.6, t: 0.75, dur: 2.0, rotSpd: 0.95, beams: 2, col: '#facc15' };
+    } else {
+      const cnt = e.phase === 1 ? 7 : 5;
+      for (let k = 0; k < cnt; k++) {
+        const pos = clampArena(k === 0 ? player.x : player.x + (Math.random() - 0.5) * 400, k === 0 ? player.y : player.y + (Math.random() - 0.5) * 340, 80);
+        e.bombs.push({ x: pos.x, y: pos.y, r: 78, t: 0.92, maxT: 0.92, col: '#facc15', dmg: 20 });
+      }
+    }
+
+  } else {
+    /* STAGE 8: 煉獄大君 — 中央黑洞引力拉扯＋雙向螺旋彈幕 */
+    if (pat === 0 && !e.blackHole) {
+      const t = 0.95;
+      e.blackHole = { stage: 'aim', x: WORLD_W / 2, y: WORLD_H / 2, coreR: 82, pullR: 620, t, maxT: t };
+      AudioSys.sfx('siren');
+      hooks.showBanner('🌌 中央煉獄黑洞展開！小心引力拉扯！', 2.8);
+    } else if (pat === 1 || (pat === 0 && e.blackHole)) {
+      const t = 0.75;
+      e.dualSpiral = { stage: 'windup', t, maxT: t, angA: runTime, angB: -runTime, tick: 0 };
+      AudioSys.sfx('siren');
+    } else {
+      e.laser = { stage: 'aim', ang: Math.atan2(dy, dx), t: 0.85, dur: 1.9, rotSpd: 0.75, beams: 4, col: '#ffd000' };
     }
   }
 
   return false;
 };
 
-export const renderBossTelegraphs = (ctx, boss) => {
+/* ==================== GROUND TELEGRAPHS & ARENA MECHANICS RENDERER ==================== */
+export const renderBossTelegraphs = (ctx, boss, runTime = 0) => {
   if (!boss) return;
+
+  // Stage 4: Slowing Toxic Spiderwebs
+  for (const w of boss.webs) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(118,255,3,0.16)';
+    ctx.beginPath();
+    safeArc(ctx, w.x, w.y, w.r);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(190,242,100,0.68)';
+    ctx.lineWidth = 1.6;
+    for (let k = 0; k < 8; k++) {
+      const a = (Math.PI / 4) * k;
+      ctx.beginPath();
+      ctx.moveTo(w.x, w.y);
+      ctx.lineTo(w.x + Math.cos(a) * w.r, w.y + Math.sin(a) * w.r);
+      ctx.stroke();
+    }
+    for (const frac of [0.35, 0.68, 1.0]) {
+      ctx.beginPath();
+      safeArc(ctx, w.x, w.y, w.r * frac);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Stage 8: Central Black Hole Gravity Well
+  if (boss.blackHole) {
+    const bh = boss.blackHole;
+    ctx.save();
+    if (bh.stage === 'aim') {
+      const prog = Math.max(0, Math.min(1, 1 - bh.t / Math.max(0.01, bh.maxT)));
+      ctx.fillStyle = 'rgba(224,64,251,0.14)';
+      ctx.beginPath(); safeArc(ctx, bh.x, bh.y, bh.coreR); ctx.fill();
+      ctx.strokeStyle = '#ff1744'; ctx.lineWidth = 3;
+      ctx.beginPath(); safeArc(ctx, bh.x, bh.y, bh.coreR); ctx.stroke();
+      ctx.strokeStyle = '#e040fb'; ctx.lineWidth = 5;
+      ctx.beginPath(); safeArc(ctx, bh.x, bh.y, bh.coreR + 10, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2); ctx.stroke();
+    } else {
+      // Swirling accretion disk + gravity pull rings
+      const pulse = Math.sin(runTime * 8) * 5;
+      ctx.strokeStyle = 'rgba(224,64,251,0.22)';
+      ctx.lineWidth = 2;
+      for (let k = 0; k < 3; k++) {
+        const rr = bh.coreR + (((1 - ((runTime * 0.7 + k / 3) % 1)) * 220));
+        ctx.beginPath(); safeArc(ctx, bh.x, bh.y, rr); ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(10,2,18,0.92)';
+      ctx.beginPath(); safeArc(ctx, bh.x, bh.y, bh.coreR); ctx.fill();
+      ctx.strokeStyle = '#ff1744'; ctx.lineWidth = 4;
+      ctx.beginPath(); safeArc(ctx, bh.x, bh.y, bh.coreR + pulse * 0.4); ctx.stroke();
+      ctx.strokeStyle = '#e040fb'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); safeArc(ctx, bh.x, bh.y, bh.coreR + 14 + pulse); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Stage 1: Cross Magma Fissure Slam Telegraph
+  if (boss.lavaSlam) {
+    const ls = boss.lavaSlam;
+    const prog = Math.max(0, Math.min(1, 1 - ls.t / Math.max(0.01, ls.maxT)));
+    ctx.save();
+    for (const a of ls.arms) {
+      ctx.save();
+      ctx.translate(boss.x, boss.y);
+      ctx.rotate(a);
+      ctx.fillStyle = 'rgba(255,40,0,0.20)';
+      ctx.fillRect(0, -22, 520, 44);
+      ctx.fillStyle = 'rgba(255,110,0,0.45)';
+      ctx.fillRect(0, -22 * prog, 520 * prog, 44 * prog);
+      ctx.strokeStyle = '#ff3d00';
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(0, -22, 520, 44);
+      ctx.restore();
+    }
+    ctx.fillStyle = 'rgba(255,30,0,0.22)';
+    ctx.beginPath(); safeArc(ctx, boss.x, boss.y, 115); ctx.fill();
+    ctx.strokeStyle = '#ffe600'; ctx.lineWidth = 4;
+    ctx.beginPath(); safeArc(ctx, boss.x, boss.y, 115, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+
+  // Stage 2: High-Voltage Laser Line Between Tesla Coils
+  if (boss.teslaLink) {
+    const coils = boss.constructs.filter(c => c.kind === 'coil');
+    if (coils.length >= 2) {
+      const c1 = coils[0], c2 = coils[1];
+      ctx.save();
+      if (boss.teslaLink.stage === 'aim') {
+        ctx.setLineDash([12, 8]);
+        ctx.strokeStyle = 'rgba(255,40,40,0.85)';
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(c1.x, c1.y - 12); ctx.lineTo(c2.x, c2.y - 12); ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        ctx.strokeStyle = 'rgba(255,23,68,0.55)';
+        ctx.lineWidth = 22;
+        ctx.beginPath(); ctx.moveTo(c1.x, c1.y - 12); ctx.lineTo(c2.x, c2.y - 12); ctx.stroke();
+        ctx.strokeStyle = '#00e5ff';
+        ctx.lineWidth = 10;
+        ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  // Stage 3: Blizzard Cast Ring + Safe Shadow Cones Behind Ice Pillars
+  if (boss.blizzard) {
+    const bz = boss.blizzard;
+    ctx.save();
+    const pillars = boss.constructs.filter(c => c.kind === 'icePillar');
+    // Draw safe-cover shadow cones behind every live ice pillar
+    for (const p of pillars) {
+      const a = Math.atan2(p.y - boss.y, p.x - boss.x);
+      const spread = Math.atan2(p.r + 12, Math.max(40, Math.hypot(p.x - boss.x, p.y - boss.y)));
+      ctx.fillStyle = bz.stage === 'active' ? 'rgba(74,222,128,0.34)' : 'rgba(124,232,255,0.28)';
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(p.x + Math.cos(a - spread) * 520, p.y + Math.sin(a - spread) * 520);
+      ctx.lineTo(p.x + Math.cos(a + spread) * 520, p.y + Math.sin(a + spread) * 520);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#4ade80';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    if (bz.stage === 'cast') {
+      const prog = Math.max(0, Math.min(1, 1 - bz.t / Math.max(0.01, bz.maxT)));
+      ctx.fillStyle = `rgba(255,40,60,${0.06 + prog * 0.12})`;
+      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+      ctx.strokeStyle = '#ff2a55';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      safeArc(ctx, boss.x, boss.y, 120, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = 'rgba(124,232,255,0.22)';
+      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+    }
+    ctx.restore();
+  }
+
+  // Stage 5: Valkyrie Triple Slash Path Telegraph
+  if (boss.tripleSlash && boss.tripleSlash.stage === 'aim') {
+    const ts = boss.tripleSlash;
+    const prog = Math.max(0, Math.min(1, 1 - ts.t / Math.max(0.01, ts.maxT)));
+    ctx.save();
+    ctx.translate(boss.x, boss.y);
+    ctx.rotate(ts.ang);
+    ctx.fillStyle = 'rgba(255,23,68,0.22)';
+    ctx.fillRect(0, -28, 340, 56);
+    ctx.fillStyle = 'rgba(192,132,252,0.45)';
+    ctx.fillRect(0, -28, 340 * prog, 56);
+    ctx.strokeStyle = '#ff1744';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(0, -28, 340, 56);
+    ctx.restore();
+  }
+
+  // Stage 5: Tracking Fan Railgun Telegraph
+  if (boss.railFan) {
+    const rf = boss.railFan;
+    const locked = rf.t <= 0.30;
+    const half = (rf.count - 1) / 2;
+    ctx.save();
+    ctx.strokeStyle = locked ? '#ff1744' : 'rgba(250,204,21,0.75)';
+    ctx.lineWidth = locked ? 6 : 3;
+    for (let k = 0; k < rf.count; k++) {
+      const a = rf.baseAng + (k - half) * rf.spread;
+      ctx.beginPath();
+      ctx.moveTo(boss.x, boss.y - 10);
+      ctx.lineTo(boss.x + Math.cos(a) * 840, boss.y + Math.sin(a) * 840);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Stage 6: Blood Hook Red-Line Telegraph & Chain
+  if (boss.bloodHook) {
+    const bh = boss.bloodHook;
+    ctx.save();
+    if (bh.stage === 'aim') {
+      const prog = Math.max(0, Math.min(1, 1 - bh.t / Math.max(0.01, bh.maxT)));
+      ctx.strokeStyle = 'rgba(255,23,68,0.9)';
+      ctx.lineWidth = 4 + prog * 4;
+      ctx.setLineDash([14, 8]);
+      ctx.beginPath();
+      ctx.moveTo(boss.x, boss.y);
+      ctx.lineTo(boss.x + Math.cos(bh.ang) * bh.maxLen, boss.y + Math.sin(bh.ang) * bh.maxLen);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else {
+      const hx = boss.x + Math.cos(bh.ang) * bh.len;
+      const hy = boss.y + Math.sin(bh.ang) * bh.len;
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(boss.x, boss.y - 8); ctx.lineTo(hx, hy - 8); ctx.stroke();
+      ctx.strokeStyle = '#ff1744';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = '#ff1744';
+      ctx.beginPath(); safeArc(ctx, hx, hy - 8, 12); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Stage 6: Chainsaw Spin Telegraph / Active Saw Ring
+  if (boss.chainsawSpin) {
+    const cs = boss.chainsawSpin;
+    ctx.save();
+    if (cs.stage === 'windup') {
+      const prog = Math.max(0, Math.min(1, 1 - cs.t / Math.max(0.01, cs.maxT)));
+      ctx.fillStyle = 'rgba(255,23,68,0.20)';
+      ctx.beginPath(); safeArc(ctx, boss.x, boss.y, cs.r); ctx.fill();
+      ctx.strokeStyle = '#ff1744'; ctx.lineWidth = 5;
+      ctx.beginPath(); safeArc(ctx, boss.x, boss.y, cs.r, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2); ctx.stroke();
+    } else {
+      ctx.translate(boss.x, boss.y);
+      ctx.rotate(runTime * 16);
+      ctx.fillStyle = 'rgba(255,23,68,0.24)';
+      ctx.beginPath(); safeArc(ctx, 0, 0, cs.r); ctx.fill();
+      ctx.strokeStyle = '#ff1744'; ctx.lineWidth = 5;
+      ctx.beginPath(); safeArc(ctx, 0, 0, cs.r); ctx.stroke();
+      for (let k = 0; k < 12; k++) {
+        const a = (Math.PI * 2 / 12) * k;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * (cs.r - 12), Math.sin(a) * (cs.r - 12));
+        ctx.lineTo(Math.cos(a) * (cs.r + 12), Math.sin(a) * (cs.r + 12));
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  // Stage 8: Dual Spiral Windup Magic Circle
+  if (boss.dualSpiral && boss.dualSpiral.stage === 'windup') {
+    const ds = boss.dualSpiral;
+    const prog = Math.max(0, Math.min(1, 1 - ds.t / Math.max(0.01, ds.maxT)));
+    ctx.save();
+    ctx.strokeStyle = '#ffd000'; ctx.lineWidth = 4;
+    ctx.beginPath(); safeArc(ctx, boss.x, boss.y, 110, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = '#e040fb'; ctx.lineWidth = 3;
+    ctx.beginPath(); safeArc(ctx, boss.x, boss.y, 92, Math.PI / 2, Math.PI / 2 - prog * Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+
+  // Pending Construct Spawn Telegraphs (Coils, Ice Pillars, Eggs, Pylons)
+  for (const ps of boss.pendingSpawns) {
+    const prog = Math.max(0, Math.min(1, 1 - ps.t / Math.max(0.01, ps.maxT)));
+    const col = ps.kind === 'coil' ? '#00e5ff' : ps.kind === 'icePillar' ? '#7ce8ff' : ps.kind === 'egg' ? '#76ff03' : '#facc15';
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,30,30,0.18)';
+    ctx.beginPath(); safeArc(ctx, ps.x, ps.y, ps.r + 8); ctx.fill();
+    ctx.strokeStyle = '#ff2a00'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); safeArc(ctx, ps.x, ps.y, ps.r + 8); ctx.stroke();
+    ctx.strokeStyle = col; ctx.lineWidth = 4;
+    ctx.beginPath(); safeArc(ctx, ps.x, ps.y, ps.r + 8, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+
+  // Standard Charge Red-Line Telegraph
   if (boss.charge && boss.charge.stage === 'aim') {
     ctx.strokeStyle = 'rgba(255,30,0,0.85)';
     ctx.lineWidth = 6;
@@ -179,29 +1211,120 @@ export const renderBossTelegraphs = (ctx, boss) => {
     ctx.lineTo(boss.x + Math.cos(boss.charge.ang) * 720, boss.y + Math.sin(boss.charge.ang) * 720);
     ctx.stroke();
   }
+
+  // Multi-Beam Laser Telegraph & Fire
   if (boss.laser) {
-    const lx = boss.x + Math.cos(boss.laser.ang) * 750;
-    const ly = boss.y + Math.sin(boss.laser.ang) * 750;
-    ctx.strokeStyle = boss.laser.stage === 'aim' ? 'rgba(255,200,0,0.65)' : '#ff1744';
-    ctx.lineWidth = boss.laser.stage === 'aim' ? 4 : 24;
-    ctx.beginPath();
-    ctx.moveTo(boss.x, boss.y - 10);
-    ctx.lineTo(lx, ly);
-    ctx.stroke();
-    if (boss.laser.stage === 'fire') {
-      ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 8;
+    const beams = boss.laser.beams || 1;
+    const beamCol = boss.laser.col || '#ff1744';
+    for (let k = 0; k < beams; k++) {
+      const a = boss.laser.ang + (Math.PI * 2 / beams) * k;
+      const lx = boss.x + Math.cos(a) * 780;
+      const ly = boss.y + Math.sin(a) * 780;
+      ctx.strokeStyle = boss.laser.stage === 'aim' ? 'rgba(255,200,0,0.72)' : beamCol;
+      ctx.lineWidth = boss.laser.stage === 'aim' ? 4 : 22;
+      ctx.beginPath();
+      ctx.moveTo(boss.x, boss.y - 10);
+      ctx.lineTo(lx, ly);
       ctx.stroke();
+      if (boss.laser.stage === 'fire') {
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 7;
+        ctx.stroke();
+      }
     }
   }
+
+  // Telegraphed Ground Bombs (with expanding fill progress)
   for (const bm of boss.bombs) {
-    ctx.fillStyle = 'rgba(255,20,0,0.22)';
-    ctx.strokeStyle = '#ff2a00';
+    const prog = bm.maxT ? Math.max(0, Math.min(1, 1 - bm.t / bm.maxT)) : 0.5;
+    ctx.fillStyle = 'rgba(255,20,0,0.20)';
+    ctx.strokeStyle = bm.col || '#ff2a00';
     ctx.lineWidth = 3;
     ctx.beginPath();
     safeArc(ctx, bm.x, bm.y, bm.r);
     ctx.fill();
     ctx.stroke();
+    ctx.fillStyle = 'rgba(255,40,0,0.26)';
+    ctx.beginPath();
+    safeArc(ctx, bm.x, bm.y, bm.r * prog);
+    ctx.fill();
+  }
+};
+
+/* ==================== DESTRUCTIBLE BOSS CONSTRUCTS & AFTERIMAGES RENDERER ==================== */
+export const renderBossConstructs = (ctx, boss, runTime = 0) => {
+  if (!boss) return;
+
+  // Stage 5: Valkyrie Afterimages
+  for (const ai of boss.afterimages) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, ai.life * 2.4);
+    ctx.translate(ai.x, ai.y - 10);
+    ctx.fillStyle = '#c084fc';
+    ctx.beginPath();
+    ctx.moveTo(0, -34); ctx.lineTo(22, 0); ctx.lineTo(0, 32); ctx.lineTo(-22, 0);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  for (const c of boss.constructs) {
+    ctx.save();
+    // Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.48)';
+    ctx.beginPath(); ctx.ellipse(c.x, c.y + 12, c.r * 0.95, c.r * 0.45, 0, 0, Math.PI * 2); ctx.fill();
+
+    if (c.kind === 'coil') {
+      ctx.fillStyle = c.flash > 0 ? '#fff' : '#1e293b';
+      ctx.fillRect(c.x - 14, c.y - 34, 28, 38);
+      ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 2.5; ctx.strokeRect(c.x - 14, c.y - 34, 28, 38);
+      ctx.fillStyle = '#00e5ff';
+      ctx.beginPath(); safeArc(ctx, c.x, c.y - 38, 10 + Math.sin(runTime * 16) * 2); ctx.fill();
+    } else if (c.kind === 'icePillar') {
+      ctx.fillStyle = c.flash > 0 ? '#fff' : '#38bdf8';
+      ctx.beginPath();
+      ctx.moveTo(c.x - 24, c.y + 8);
+      ctx.lineTo(c.x - 18, c.y - 46);
+      ctx.lineTo(c.x, c.y - 62);
+      ctx.lineTo(c.x + 18, c.y - 46);
+      ctx.lineTo(c.x + 24, c.y + 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#e0f2fe'; ctx.lineWidth = 2.5; ctx.stroke();
+    } else if (c.kind === 'egg') {
+      const pulse = Math.sin(runTime * 14) * 2.5;
+      ctx.fillStyle = c.flash > 0 ? '#fff' : '#365314';
+      ctx.beginPath(); safeArc(ctx, c.x, c.y - 8, c.r + pulse); ctx.fill();
+      ctx.strokeStyle = '#76ff03'; ctx.lineWidth = 3; ctx.stroke();
+      ctx.fillStyle = '#ff1744';
+      ctx.beginPath(); safeArc(ctx, c.x, c.y - 10, 7 + pulse * 0.4); ctx.fill();
+      // Prominent hatch countdown ring
+      const ratio = Math.max(0, Math.min(1, c.hatchTimer / Math.max(0.1, c.maxHatch)));
+      ctx.strokeStyle = ratio < 0.35 ? '#ff1744' : '#ffe600';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      safeArc(ctx, c.x, c.y - 8, c.r + 8, -Math.PI / 2, -Math.PI / 2 + ratio * Math.PI * 2);
+      ctx.stroke();
+    } else if (c.kind === 'pylon') {
+      // Energy tether beam to Boss
+      ctx.strokeStyle = 'rgba(250,204,21,0.58)';
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(c.x, c.y - 14); ctx.lineTo(boss.x, boss.y - 14); ctx.stroke();
+      ctx.fillStyle = c.flash > 0 ? '#fff' : '#334155';
+      ctx.beginPath(); safeArc(ctx, c.x, c.y - 12, c.r); ctx.fill();
+      ctx.strokeStyle = '#facc15'; ctx.lineWidth = 3; ctx.stroke();
+      ctx.fillStyle = '#ffe600';
+      ctx.beginPath(); safeArc(ctx, c.x, c.y - 12, 9 + Math.sin(runTime * 10) * 2); ctx.fill();
+    }
+
+    // Construct HP Bar
+    if (c.maxHp > 0) {
+      const pct = Math.max(0, c.hp / c.maxHp);
+      ctx.fillStyle = 'rgba(0,0,0,0.7)';
+      ctx.fillRect(c.x - 20, c.y - c.r - 24, 40, 5);
+      ctx.fillStyle = c.kind === 'icePillar' ? '#7ce8ff' : c.kind === 'pylon' ? '#facc15' : '#76ff03';
+      ctx.fillRect(c.x - 20, c.y - c.r - 24, 40 * pct, 5);
+    }
+    ctx.restore();
   }
 };
 
@@ -226,65 +1349,54 @@ export const drawBespokeBoss = (ctx, e, runTime) => {
     ctx.stroke();
   }
 
-  // Apply trembling tilt during 4s Shield-Break Stun
+  // Apply trembling tilt during 4s Shield-Break Stun or Chainsaw Spin rotation
   ctx.translate(e.x, e.y - 10);
   if (e.isStunned) ctx.rotate(Math.sin(runTime * 42) * 0.12);
+  else if (e.chainsawSpin && e.chainsawSpin.stage === 'spin') ctx.rotate(runTime * 18);
 
   const id = e.bossId ?? 0;
 
   if (id === 0) {
     /* STAGE 1: 熔核巨魔「伊弗利特」 (Inferno Behemoth) */
-    // Fiery runic circle beneath
     ctx.save(); ctx.translate(0, 26); ctx.rotate(t * 0.9);
     ctx.strokeStyle = '#ff4d1a'; ctx.lineWidth = 2.5;
     ctx.beginPath(); safeArc(ctx, 0, 0, 62); ctx.stroke();
     ctx.strokeRect(-40, -40, 80, 80); ctx.restore();
-    // Dual shoulder smokestacks belching embers
     ctx.fillStyle = '#292226';
     ctx.fillRect(-44, -56, 14, 28); ctx.fillRect(30, -56, 14, 28);
     ctx.fillStyle = '#ff6d00';
     ctx.beginPath(); safeArc(ctx, -37, -58 - (t * 25 % 16), 5); safeArc(ctx, 37, -58 - ((t * 25 + 8) % 16), 5); ctx.fill();
-    // Broad obsidian armored torso
     ctx.fillStyle = hitFlash ? '#fff' : '#1e191d';
     ctx.beginPath(); ctx.roundRect(-48, -36, 96, 68, 16); ctx.fill();
     ctx.strokeStyle = '#ff4d1a'; ctx.lineWidth = 3; ctx.stroke();
-    // Pulsing magma furnace core in chest
     const coreR = 17 + Math.sin(t * 6) * 3;
     ctx.fillStyle = '#ff3d00'; ctx.beginPath(); safeArc(ctx, 0, 2, coreR + 4); ctx.fill();
     ctx.fillStyle = '#ffe600'; ctx.beginPath(); safeArc(ctx, 0, 2, coreR * 0.65); ctx.fill();
-    // Massive curved black demon horns
     ctx.strokeStyle = '#110d10'; ctx.lineWidth = 10; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(-22, -32); ctx.quadraticCurveTo(-52, -56, -32, -74);
     ctx.moveTo(22, -32); ctx.quadraticCurveTo(52, -56, 32, -74); ctx.stroke();
-    // Giant molten-hammer fists
-    const punch = Math.sin(t * 4) * 8;
+    const punch = e.lavaSlam ? -18 : Math.sin(t * 4) * 8;
     ctx.fillStyle = '#ff5722';
     ctx.fillRect(-70, -8 + punch, 22, 34); ctx.fillRect(48, -8 - punch, 22, 34);
     ctx.fillStyle = '#ffd000'; ctx.fillRect(-66, 2 + punch, 14, 10); ctx.fillRect(52, 2 - punch, 14, 10);
-    // Glowing eyes
     ctx.fillStyle = '#ffe600'; ctx.fillRect(-14, -24, 9, 5); ctx.fillRect(5, -24, 9, 5);
 
   } else if (id === 1) {
     /* STAGE 2: 電弧機甲「泰坦零號」 (Volt Titan-0) */
-    // Rotating metallic shield rings
     ctx.save(); ctx.rotate(t * 1.1);
     ctx.strokeStyle = 'rgba(0,229,255,0.55)'; ctx.lineWidth = 3;
     ctx.beginPath(); safeArc(ctx, 0, 0, 66, 0, 1.4); ctx.stroke();
     ctx.beginPath(); safeArc(ctx, 0, 0, 66, Math.PI, Math.PI + 1.4); ctx.stroke(); ctx.restore();
-    // Dual back-mounted Tesla coils + animated cyan lightning arc
     ctx.fillStyle = '#334155'; ctx.fillRect(-38, -62, 12, 30); ctx.fillRect(26, -62, 12, 30);
     ctx.fillStyle = '#00e5ff'; ctx.beginPath(); safeArc(ctx, -32, -64, 7); safeArc(ctx, 32, -64, 7); ctx.fill();
     ctx.strokeStyle = '#7ce8ff'; ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.moveTo(-32, -64); ctx.lineTo(-10, -72 + Math.sin(t * 28) * 9);
     ctx.lineTo(10, -58 + Math.cos(t * 24) * 9); ctx.lineTo(32, -64); ctx.stroke();
-    // Heavy tracked/bipedal mech chassis
     ctx.fillStyle = hitFlash ? '#fff' : '#1e293b';
     ctx.fillRect(-42, -34, 84, 64);
     ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 2.5; ctx.strokeRect(-42, -34, 84, 64);
-    // Twin plasma gatling arms
     ctx.fillStyle = '#475569'; ctx.fillRect(-64, -18, 20, 42); ctx.fillRect(44, -18, 20, 42);
     ctx.fillStyle = '#00e5ff'; ctx.fillRect(-60, 18, 12, 10); ctx.fillRect(48, 18, 12, 10);
-    // Glowing red cyclops visor scanning toward player
     ctx.fillStyle = '#0f172a'; ctx.fillRect(-26, -22, 52, 14);
     const scanX = Math.cos(e.ang) * 14;
     ctx.fillStyle = '#ff1744'; ctx.beginPath(); safeArc(ctx, scanX, -15, 7); ctx.fill();
@@ -294,22 +1406,17 @@ export const drawBespokeBoss = (ctx, e, runTime) => {
     /* STAGE 3: 寒霜巫妖「霜骸領主」 (Frostbite Wraith) */
     const hover = Math.sin(t * 3.5) * 7;
     ctx.translate(0, hover);
-    // Frost mist base
     ctx.fillStyle = 'rgba(124,232,255,0.22)';
     ctx.beginPath(); ctx.ellipse(0, 34, 46, 16, 0, 0, Math.PI * 2); ctx.fill();
-    // Floating legless spectral cloak body
     ctx.fillStyle = hitFlash ? '#fff' : '#0f2942';
     ctx.beginPath(); ctx.moveTo(0, -48); ctx.lineTo(38, 26); ctx.lineTo(16, 14); ctx.lineTo(0, 32);
     ctx.lineTo(-16, 14); ctx.lineTo(-38, 26); ctx.closePath(); ctx.fill();
     ctx.strokeStyle = '#7ce8ff'; ctx.lineWidth = 2.5; ctx.stroke();
-    // Jagged ice crystal crown
     ctx.fillStyle = '#bae6fd';
     ctx.beginPath(); ctx.moveTo(-22, -34); ctx.lineTo(-16, -62); ctx.lineTo(-6, -42);
     ctx.lineTo(0, -70); ctx.lineTo(6, -42); ctx.lineTo(16, -62); ctx.lineTo(22, -34); ctx.closePath(); ctx.fill();
-    // Glowing cryo-orb hands
     ctx.fillStyle = '#00e5ff';
     ctx.beginPath(); safeArc(ctx, -46, 2, 11 + Math.sin(t * 6) * 2); safeArc(ctx, 46, 2, 11 + Math.cos(t * 6) * 2); ctx.fill();
-    // 4 sharp orbiting crystalline shards
     for (let k = 0; k < 4; k++) {
       const a = t * 2.2 + (Math.PI / 2) * k;
       const sx = Math.cos(a) * 66, sy = Math.sin(a) * 44;
@@ -318,12 +1425,10 @@ export const drawBespokeBoss = (ctx, e, runTime) => {
       ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(7, 0); ctx.lineTo(0, 14); ctx.lineTo(-7, 0); ctx.closePath(); ctx.fill();
       ctx.restore();
     }
-    // Hollow glowing eyes
     ctx.fillStyle = '#7ce8ff'; ctx.beginPath(); safeArc(ctx, -9, -20, 4.5); safeArc(ctx, 9, -20, 4.5); ctx.fill();
 
   } else if (id === 3) {
     /* STAGE 4: 劇毒母體「瘟疫蛛后」 (Plague Matriarch) */
-    // 6 articulated mechanical arachnid legs animating in alternating gait
     ctx.strokeStyle = '#365314'; ctx.lineWidth = 6; ctx.lineCap = 'round';
     for (let s = -1; s <= 1; s += 2) {
       for (let k = 0; k < 3; k++) {
@@ -332,17 +1437,14 @@ export const drawBespokeBoss = (ctx, e, runTime) => {
         ctx.beginPath(); ctx.moveTo(s * 24, by); ctx.lineTo(s * 54, by - 14 + swing); ctx.lineTo(s * 72, by + 18 + swing); ctx.stroke();
       }
     }
-    // Huge pulsing neon-green bloated venom sac abdomen
     const sacR = 34 + Math.sin(t * 5) * 4;
     ctx.fillStyle = hitFlash ? '#fff' : '#4d7c0f';
     ctx.beginPath(); safeArc(ctx, 0, -24, sacR); ctx.fill();
     ctx.fillStyle = '#76ff03'; ctx.beginPath(); safeArc(ctx, -10, -28, 9); safeArc(ctx, 12, -20, 7); safeArc(ctx, 0, -38, 6); ctx.fill();
-    // Armored thorax & dripping acid pincers
     ctx.fillStyle = '#1a2e05'; ctx.beginPath(); safeArc(ctx, 0, 12, 24); ctx.fill();
     ctx.strokeStyle = '#76ff03'; ctx.lineWidth = 5;
     ctx.beginPath(); ctx.moveTo(-14, 28); ctx.quadraticCurveTo(-24, 46, -8, 48);
     ctx.moveTo(14, 28); ctx.quadraticCurveTo(24, 46, 8, 48); ctx.stroke();
-    // Cluster of glowing crimson spider eyes
     ctx.fillStyle = '#ff1744';
     for (const [ex, ey, er] of [[-10, 16, 4], [10, 16, 4], [-4, 22, 3], [4, 22, 3], [0, 12, 3.5]]) {
       ctx.beginPath(); safeArc(ctx, ex, ey, er); ctx.fill();
@@ -352,7 +1454,6 @@ export const drawBespokeBoss = (ctx, e, runTime) => {
     /* STAGE 5: 風暴核心「磁暴女武神」 (Storm Valkyrie) */
     const hover = Math.sin(t * 5) * 6;
     ctx.translate(0, hover);
-    // 6 radiant violet-gold plasma wings fanning dynamically
     for (let s = -1; s <= 1; s += 2) {
       for (let k = 0; k < 3; k++) {
         const fan = Math.sin(t * 6 + k * 0.6) * 0.14;
@@ -362,14 +1463,11 @@ export const drawBespokeBoss = (ctx, e, runTime) => {
         ctx.restore();
       }
     }
-    // Electromagnetic halo crown
     ctx.strokeStyle = '#facc15'; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.ellipse(0, -48, 22, 7, 0, 0, Math.PI * 2); ctx.stroke();
-    // Sleek hovering valkyrie frame
     ctx.fillStyle = hitFlash ? '#fff' : '#311042';
     ctx.beginPath(); ctx.moveTo(0, -38); ctx.lineTo(22, 0); ctx.lineTo(0, 36); ctx.lineTo(-22, 0); ctx.closePath(); ctx.fill();
     ctx.strokeStyle = '#facc15'; ctx.lineWidth = 2.5; ctx.stroke();
-    // Long rail-lance aimed at player
     ctx.save(); ctx.rotate(e.ang);
     ctx.fillStyle = '#e2e8f0'; ctx.fillRect(8, -4, 72, 8);
     ctx.fillStyle = '#c084fc'; ctx.fillRect(28, -2, 54, 4);
@@ -377,21 +1475,17 @@ export const drawBespokeBoss = (ctx, e, runTime) => {
 
   } else if (id === 5) {
     /* STAGE 6: 深紅屠夫「嗜血魔神」 (Crimson Butcher) */
-    // Orbiting blood runes
     for (let k = 0; k < 4; k++) {
       const a = t * 1.8 + k * Math.PI / 2;
       ctx.fillStyle = '#ff1744'; ctx.beginPath(); safeArc(ctx, Math.cos(a) * 64, Math.sin(a) * 52, 5); ctx.fill();
     }
-    // 4 pale bone spikes jutting from back
     ctx.fillStyle = '#f1e5d6';
     for (const sx of [-30, -12, 12, 30]) {
       ctx.beginPath(); ctx.moveTo(sx - 6, -24); ctx.lineTo(sx * 1.35, -62); ctx.lineTo(sx + 6, -24); ctx.closePath(); ctx.fill();
     }
-    // Hulking asymmetrical demonic brute torso
     ctx.fillStyle = hitFlash ? '#fff' : '#7f1d1d';
     ctx.beginPath(); ctx.ellipse(0, 0, 44, 38, 0, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = '#ff1744'; ctx.lineWidth = 3; ctx.stroke();
-    // Huge spinning saw-blade chainsaw grafted onto left arm
     ctx.save(); ctx.translate(-56, 4); ctx.rotate(t * 14);
     ctx.fillStyle = '#cbd5e1'; ctx.beginPath(); safeArc(ctx, 0, 0, 22); ctx.fill();
     ctx.strokeStyle = '#ff1744'; ctx.lineWidth = 4;
@@ -400,17 +1494,13 @@ export const drawBespokeBoss = (ctx, e, runTime) => {
       ctx.beginPath(); ctx.moveTo(Math.cos(a) * 16, Math.sin(a) * 16); ctx.lineTo(Math.cos(a) * 27, Math.sin(a) * 27); ctx.stroke();
     }
     ctx.restore();
-    // Heavy butcher hook right arm
     ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 7; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(40, -4); ctx.lineTo(60, 14); ctx.arc(54, 24, 14, -0.5, 2.5); ctx.stroke();
-    // Glowing eyes
     ctx.fillStyle = '#ffe600'; ctx.fillRect(-14, -14, 10, 6); ctx.fillRect(6, -14, 10, 6);
 
   } else if (id === 6) {
     /* STAGE 7: 殲星戰艦「虛空監察者」 (Void Dreadnought) */
-    // Hexagonal energy defense grid
     ctx.save(); ctx.rotate(-t * 0.6); drawHexRing(ctx, 68, 'rgba(250,204,21,0.45)', 2); ctx.restore();
-    // Massive octagonal armored war-fortress
     ctx.fillStyle = hitFlash ? '#fff' : '#334155';
     ctx.beginPath();
     for (let i = 0; i < 8; i++) {
@@ -420,7 +1510,6 @@ export const drawBespokeBoss = (ctx, e, runTime) => {
     }
     ctx.closePath(); ctx.fill();
     ctx.strokeStyle = '#facc15'; ctx.lineWidth = 3; ctx.stroke();
-    // 4 outer rotating gun turrets
     for (let k = 0; k < 4; k++) {
       const a = t * 0.8 + k * Math.PI / 2;
       const tx = Math.cos(a) * 44, ty = Math.sin(a) * 44;
@@ -428,7 +1517,6 @@ export const drawBespokeBoss = (ctx, e, runTime) => {
       ctx.strokeStyle = '#facc15'; ctx.lineWidth = 2; ctx.stroke();
       ctx.fillStyle = '#ef4444'; ctx.beginPath(); safeArc(ctx, tx + Math.cos(e.ang) * 7, ty + Math.sin(e.ang) * 7, 4); ctx.fill();
     }
-    // Giant central rotating crimson-gold mechanical eye tracking player
     ctx.fillStyle = '#0f172a'; ctx.beginPath(); safeArc(ctx, 0, 0, 22); ctx.fill();
     ctx.strokeStyle = '#facc15'; ctx.lineWidth = 3; ctx.stroke();
     const ex = Math.cos(e.ang) * 8, ey = Math.sin(e.ang) * 8;
@@ -437,11 +1525,9 @@ export const drawBespokeBoss = (ctx, e, runTime) => {
 
   } else {
     /* STAGE 8: 煉獄大君「阿薩托斯・改」 (Overlord Azathoth) */
-    // Dual counter-rotating hellish magic circles beneath
     ctx.save(); ctx.translate(0, 28); ctx.rotate(t * 1.1);
     ctx.strokeStyle = '#ffd000'; ctx.lineWidth = 2.5; ctx.beginPath(); safeArc(ctx, 0, 0, 72); ctx.stroke();
     ctx.rotate(-t * 2.2); ctx.strokeStyle = '#ff1744'; ctx.strokeRect(-48, -48, 96, 96); ctx.restore();
-    // 4 flapping hellfire fallen wings
     for (let s = -1; s <= 1; s += 2) {
       for (let k = 0; k < 2; k++) {
         const flap = Math.sin(t * 5 + k) * 0.18;
@@ -451,18 +1537,14 @@ export const drawBespokeBoss = (ctx, e, runTime) => {
         ctx.strokeStyle = '#ffd000'; ctx.lineWidth = 2; ctx.stroke(); ctx.restore();
       }
     }
-    // Colossal dark-gold crowned demon sovereign body
     ctx.fillStyle = hitFlash ? '#fff' : '#1a0b12';
     ctx.beginPath(); ctx.roundRect(-42, -40, 84, 72, 14); ctx.fill();
     ctx.strokeStyle = '#ffd000'; ctx.lineWidth = 3.5; ctx.stroke();
-    // Crown
     ctx.fillStyle = '#ffd000';
     ctx.beginPath(); ctx.moveTo(-24, -40); ctx.lineTo(-18, -64); ctx.lineTo(-6, -48); ctx.lineTo(0, -72);
     ctx.lineTo(6, -48); ctx.lineTo(18, -64); ctx.lineTo(24, -40); ctx.closePath(); ctx.fill();
-    // Swirling black-hole singularity core in chest
     ctx.fillStyle = '#000'; ctx.beginPath(); safeArc(ctx, 0, -2, 17); ctx.fill();
     ctx.strokeStyle = '#e040fb'; ctx.lineWidth = 3; ctx.beginPath(); safeArc(ctx, 0, -2, 19 + Math.sin(t * 8) * 2); ctx.stroke();
-    // Dual-wielding fiery judgment greatsword (left) & abyssal scepter (right)
     ctx.fillStyle = '#ff3d00'; ctx.fillRect(-62, -44, 10, 74); ctx.fillStyle = '#ffd000'; ctx.fillRect(-70, 12, 26, 7);
     ctx.fillStyle = '#c084fc'; ctx.fillRect(52, -38, 8, 70); ctx.beginPath(); safeArc(ctx, 56, -44, 11); ctx.fill();
   }
