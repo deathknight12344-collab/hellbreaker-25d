@@ -165,31 +165,69 @@ def run_browser_e2e(base_url: str) -> None:
         assert page.locator("#hubTier").inner_text().strip() == "MK-1"
         print("  ✓ Hub loaded cleanly under subpath (8 stages rendered).")
 
-        # 2. Test Armory modal & trial unlocks
+        # 2. Test Armory modal, coins, weapon unlock, Tactical Drones, and Weapon A/B Awakenings
         page.click("#btnOpenArmory")
         page.wait_for_selector("#armoryOverlay:not(.hidden)")
         page.click("#btnGiveCoins")
+        page.click("#btnGiveCoins")
         page.click("#btnUnlockAll")
-        assert int(page.locator("#armCoins").inner_text().strip()) >= 5200
+        assert int(page.locator("#armCoins").inner_text().strip()) >= 10200
+
+        # 2a. Tactical Drones (3-choose-1 unlock, upgrade, equip switch)
+        assert page.locator("#droneGrid .drone-card").count() == 3, "Expected 3 tactical drone cards"
+        page.click('#droneGrid button[data-drone-upg="vulcan"]')
+        page.click('#droneGrid button[data-drone-upg="vulcan"]')
+        page.click('#droneGrid button[data-drone-upg="aegis"]')
+        page.click('#droneGrid button[data-drone-eq="aegis"]')
+        assert page.locator('#droneGrid .drone-card[data-drone="aegis"].equipped').count() == 1
+
+        # 2b. Main Weapon max upgrade (Lv.5) & A/B awakening branch switching (Shotgun & Plasma)
+        assert page.locator("#weaponUpgGrid .wupg-card").count() == 8, "Expected 8 weapon upgrade cards"
+        for _ in range(5):
+            page.click('#weaponUpgGrid button[data-w-upg="0"]')
+        page.wait_for_selector('#weaponUpgGrid button[data-w-br="0:B"]')
+        page.click('#weaponUpgGrid button[data-w-br="0:B"]')
+        assert page.locator('#weaponUpgGrid button[data-w-br="0:B"].sel').count() == 1
+
+        for _ in range(5):
+            page.click('#weaponUpgGrid button[data-w-upg="6"]')
+        page.wait_for_selector('#weaponUpgGrid button[data-w-br="6:A"]')
+        page.click('#weaponUpgGrid button[data-w-br="6:A"]')
+        assert page.locator('#weaponUpgGrid button[data-w-br="6:A"].sel').count() == 1
+
         page.click("#btnCloseArmory")
         page.wait_for_selector("#armoryOverlay.hidden", state="attached")
-        print("  ✓ Armory modal, coins, and weapon unlock verified.")
+        assert "電磁護盾" in page.locator("#hubDrone").inner_text()
+        print("  ✓ Armory modal, Tactical Drones (3-choose-1), and Weapon A/B Awakenings verified.")
 
-        # 3. Enter Campaign Stage 1 & verify gameplay, HUD, controls, and mobile touch
+        # 2c. Toggle Inferno Affixes on Hub
+        assert page.locator("#affixGrid .affix-chip").count() >= 3
+        page.click('#affixGrid .affix-chip[data-affix="doubleHorde"]')
+        page.click('#affixGrid .affix-chip[data-affix="turbo"]')
+        page.click('#affixGrid .affix-chip[data-affix="glassCannon"]')
+        affix_sum = page.locator("#affixSummary").inner_text()
+        assert "3 項詞綴" in affix_sum and "+145%" in affix_sum, f"Unexpected affix summary: {affix_sum}"
+        print("  ✓ Inferno Affixes toggle and stacked coin bonus verified.")
+
+        # 3. Enter Campaign Stage 1 & verify gameplay, HUD, drone HUD, awakening tag, skills, and mobile touch
         page.click('#stageGrid .stage-card[data-id="0"]')
         page.click("#btnStartStage")
         page.wait_for_selector("#hud:not(.hidden)")
         page.wait_for_selector("#hubOverlay.hidden", state="attached")
         assert "階段 1/4" in page.locator("#actTxt").inner_text()
         assert page.locator("#weaponBar .w-slot").count() == 8
+        assert page.locator("#weaponBar .w-branch-tag").count() >= 2
+        page.wait_for_selector("#droneHud:not(.hidden)")
 
-        # Exercise movement, skills, quick-draw swap, and mobile touch events
+        # Exercise movement, skills, quick-draw swap, awakened weapon firing, and mobile touch events
         page.keyboard.down("KeyD")
         page.wait_for_timeout(250)
         page.keyboard.press("ShiftLeft")
         page.keyboard.press("KeyQ")
         page.keyboard.press("KeyE")
         page.keyboard.press("KeyF")
+        page.keyboard.press("Digit7")
+        page.wait_for_timeout(200)
         page.keyboard.up("KeyD")
 
         # Verify #joyZone touch.identifier isolation & right-hand button simultaneous touch
@@ -211,7 +249,7 @@ def run_browser_e2e(base_url: str) -> None:
         )
         assert touch_ok, "Mobile touch dispatch failed"
         page.wait_for_timeout(400)
-        print("  ✓ Campaign Stage 1 gameplay, skills, and isolated multi-touch verified.")
+        print("  ✓ Campaign Stage 1 gameplay, drone HUD, awakened weapons, affixes, and isolated multi-touch verified.")
 
         # 4. Reload & verify Boss Rush Direct Trial ("魔王直通試玩") across ALL 8 Bespoke Bosses
         all_bosses = [
@@ -250,13 +288,43 @@ def run_browser_e2e(base_url: str) -> None:
             page.wait_for_timeout(450)
             print(f"  ✓ Boss Rush Stage {stage_id + 1}/8 ({expected_boss}) spawned & rendered cleanly.")
 
-        # 5. Reload & verify Endless Mode entry
+        # 5. Reload & verify Endless Mode entry (with Inferno Affixes active)
         page.goto(base_url, wait_until="networkidle")
         page.click("#btnStartEndless")
         page.wait_for_selector("#hud:not(.hidden)")
         assert "無盡煉獄" in page.locator("#actTxt").inner_text()
         page.wait_for_timeout(600)
-        print("  ✓ Endless Inferno Arena mode verified.")
+        print("  ✓ Endless Inferno Arena mode with affixes verified.")
+
+        # 6. Verify legacy v4.7 localStorage save backward compatibility (zero errors)
+        page.evaluate(
+            """() => {
+              const legacySave = {
+                coins: 777,
+                cleared: { "0": "S", "1": "A" },
+                unlocked: [0, 1],
+                upg: { tier: 2, dmg: 3 },
+                allUnlock: false,
+                endlessBestTime: 95,
+                endlessBestKills: 142
+              };
+              localStorage.setItem('hb_v47_save', JSON.stringify(legacySave));
+            }"""
+        )
+        page.goto(base_url, wait_until="networkidle")
+        page.wait_for_selector("#hubOverlay:not(.hidden)")
+        assert page.locator("#hubCoins").inner_text().strip() == "777"
+        assert page.locator("#hubTier").inner_text().strip() == "MK-3"
+        assert page.locator("#hubDrone").inner_text().strip() == "未裝備"
+        page.click("#btnOpenArmory")
+        page.wait_for_selector("#armoryOverlay:not(.hidden)")
+        assert page.locator("#droneGrid .drone-card").count() == 3
+        assert page.locator("#weaponUpgGrid .wupg-card").count() == 8
+        page.click("#btnCloseArmory")
+        page.click("#btnStartStage")
+        page.wait_for_selector("#hud:not(.hidden)")
+        page.wait_for_timeout(400)
+        print("  ✓ Legacy v4.7 localStorage save backward compatibility verified cleanly.")
 
         browser.close()
 

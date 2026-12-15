@@ -740,10 +740,21 @@ export const Vfx = (() => {
         }
       }
     }
+    if (data.supplyCrates) {
+      const cPulse = 0.52 + Math.sin(runTime * 7.5) * 0.14;
+      for (const sc of data.supplyCrates) {
+        if (inView(sc.x, sc.y, 70)) {
+          drawGlowSprite(ctx, sc.x, sc.y - 8, 56 + Math.sin(runTime * 6) * 6, sc.reward === 'ultOrb' ? '#e040fb' : '#ffd000', cPulse);
+        }
+      }
+    }
     if (pickups) {
       for (const pk of pickups) {
-        if (inView(pk.x, pk.y, 20)) {
-          drawGlowSprite(ctx, pk.x, pk.y, 18, pk.type === 'coin' ? '#ffd600' : '#4ade80', 0.34);
+        if (inView(pk.x, pk.y, 32)) {
+          const pkCol = pk.type === 'coin' ? '#ffd600' : pk.type === 'ultOrb' ? '#e040fb' : pk.type === 'frenzy' ? '#ff6d00' : '#4ade80';
+          const pkR = (pk.type === 'ultOrb' || pk.type === 'frenzy') ? 34 : 18;
+          const pkA = (pk.type === 'ultOrb' || pk.type === 'frenzy') ? 0.58 : 0.34;
+          drawGlowSprite(ctx, pk.x, pk.y, pkR, pkCol, pkA);
         }
       }
     }
