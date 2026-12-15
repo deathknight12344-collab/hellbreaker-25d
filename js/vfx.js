@@ -765,7 +765,7 @@ export const Vfx = (() => {
       }
     }
 
-    // 3. Player Muzzle Flash & Power Aura
+    // 3. Player Muzzle Flash, Power Aura, Hologram Decoy & Berserker Slash Waves
     if (player) {
       if (player.muzzle > 0) {
         const mx = player.x + Math.cos(player.ang) * 30;
@@ -777,6 +777,19 @@ export const Vfx = (() => {
       if (player.ovTime > 0 || player.berserk > 0 || player.inAltar) {
         const aCol = player.ovTime > 0 || player.inAltar ? '#ffe600' : '#ff3d00';
         drawGlowSprite(ctx, player.x, player.y - 10, 56 + Math.sin(runTime * 14) * 6, aCol, 0.36);
+      }
+      if (player.maxShield > 0 && player.shield > 0) {
+        drawGlowSprite(ctx, player.x, player.y - 10, 44, '#10b981', 0.24);
+      }
+    }
+    if (data.hologram && inView(data.hologram.x, data.hologram.y, 70)) {
+      drawGlowSprite(ctx, data.hologram.x, data.hologram.y - 10, 58 + Math.sin(runTime * 14) * 6, '#00e5ff', 0.52);
+    }
+    if (data.slashWaves) {
+      for (const sw of data.slashWaves) {
+        if (inView(sw.x, sw.y, sw.r + 30)) {
+          drawGlowSprite(ctx, sw.x, sw.y - 10, sw.r * 1.35, '#ff1744', 0.58);
+        }
       }
     }
 
@@ -1044,3 +1057,395 @@ export const Vfx = (() => {
     renderScreenFx
   };
 })();
+
+/* ==================== BESPOKE 2.5D PLAYER MECH, HOLOGRAM DECOY & PLASMA SLASH RENDERERS (v6.0) ==================== */
+export const drawHologramDecoy = (ctx, decoy, runTime) => {
+  if (!decoy) return;
+  const frac = Math.max(0, Math.min(1, decoy.life / Math.max(0.1, decoy.maxLife || 2.0)));
+  const flicker = 0.62 + Math.sin(runTime * 34) * 0.16;
+
+  // Ground pulsing taunt beacon ring
+  ctx.save();
+  ctx.strokeStyle = `rgba(0,229,255,${(0.75 * frac).toFixed(3)})`;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  safeArc(ctx, decoy.x, decoy.y + 4, 24 + Math.sin(runTime * 10) * 3);
+  ctx.stroke();
+
+  // Remaining duration arc
+  ctx.strokeStyle = '#a5f3fc';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  safeArc(ctx, decoy.x, decoy.y + 4, 30, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
+  ctx.stroke();
+
+  // Translucent neon-cyan sniper hologram body
+  ctx.globalAlpha = Math.max(0.18, flicker * (0.35 + frac * 0.65));
+  ctx.fillStyle = 'rgba(0,229,255,0.28)';
+  ctx.fillRect(decoy.x - 10, decoy.y - 22, 20, 24);
+  ctx.beginPath();
+  safeArc(ctx, decoy.x, decoy.y - 26, 9);
+  ctx.fill();
+
+  // Holographic scanlines
+  ctx.strokeStyle = '#67e8f9';
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(decoy.x - 10, decoy.y - 22, 20, 24);
+  for (let sy = -22; sy <= 0; sy += 5) {
+    ctx.beginPath();
+    ctx.moveTo(decoy.x - 12, decoy.y + sy);
+    ctx.lineTo(decoy.x + 12, decoy.y + sy);
+    ctx.stroke();
+  }
+  // Single-eye scope dot
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  safeArc(ctx, decoy.x + 2, decoy.y - 26, 2.5);
+  ctx.fill();
+
+  ctx.globalAlpha = 0.9;
+  ctx.font = '900 10px system-ui';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#67e8f9';
+  ctx.fillText('誘餌', decoy.x, decoy.y - 38);
+  ctx.restore();
+};
+
+export const drawSlashWave = (ctx, sw) => {
+  if (!sw) return;
+  const frac = Math.max(0, Math.min(1, sw.life / Math.max(0.05, sw.maxLife || 0.28)));
+  ctx.save();
+  ctx.translate(sw.x, sw.y - 10);
+  ctx.rotate(sw.ang);
+
+  // Outer crimson plasma crescent
+  ctx.globalAlpha = Math.min(1, frac * 1.4);
+  ctx.strokeStyle = '#ff1744';
+  ctx.lineWidth = 11 * (0.55 + frac * 0.45);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  safeArc(ctx, -10, 0, sw.r, -0.92, 0.92);
+  ctx.stroke();
+
+  // Mid blazing orange arc
+  ctx.strokeStyle = '#ff6d00';
+  ctx.lineWidth = 6 * (0.55 + frac * 0.45);
+  ctx.beginPath();
+  safeArc(ctx, -8, 0, sw.r + 2, -0.82, 0.82);
+  ctx.stroke();
+
+  // Razor-hot pale gold leading edge
+  ctx.strokeStyle = '#fff59d';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  safeArc(ctx, -6, 0, sw.r + 4, -0.72, 0.72);
+  ctx.stroke();
+
+  ctx.restore();
+};
+
+export const drawPlayerMech = (ctx, p, opts) => {
+  const { classId = 'sniper', armorTier = 0, weaponCol = '#ff6d3d', runTime = 0, droneState = null } = opts || {};
+  const tierTrim = ['#94a3b8', '#4ade80', '#38bdf8', '#c084fc', '#fb923c', '#ffd000'][armorTier] || '#94a3b8';
+
+  // 1. Class-themed dash afterimages
+  const aiRgb = classId === 'berserker' ? '255,70,20' : classId === 'vanguard' ? '16,185,129' : '0,229,255';
+  for (const a of p.afterimages) {
+    ctx.fillStyle = `rgba(${aiRgb},${Math.max(0, a.life * 2.4)})`;
+    ctx.beginPath();
+    safeArc(ctx, a.x, a.y - 10, classId === 'vanguard' ? 18 : 16);
+    ctx.fill();
+  }
+
+  // 2. Ground shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.52)';
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y + 12, classId === 'vanguard' ? 21 : 18, 9, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 3. Drone Overload / Buff / Aegis Drone Auras
+  if (droneState && droneState.overloadTimer > 0) {
+    if (droneState.id === 'medic') {
+      ctx.fillStyle = 'rgba(74,222,128,0.12)';
+      ctx.beginPath(); safeArc(ctx, p.x, p.y - 8, 86 + Math.sin(runTime * 10) * 5); ctx.fill();
+      ctx.strokeStyle = 'rgba(74,222,128,0.72)'; ctx.lineWidth = 2.5; ctx.stroke();
+    } else if (droneState.id === 'aegis') {
+      ctx.strokeStyle = 'rgba(0,229,255,0.75)'; ctx.lineWidth = 3;
+      ctx.beginPath(); safeArc(ctx, p.x, p.y - 8, 66 + Math.sin(runTime * 16) * 6); ctx.stroke();
+    }
+  }
+  if (p.ovTime > 0 || p.berserk > 0 || p.frenzyTime > 0 || p.inAltar || p.quickDrawTimer > 0) {
+    ctx.strokeStyle = p.frenzyTime > 0 ? '#ff6d00' : (p.ovTime > 0 || p.inAltar || p.quickDrawTimer > 0) ? '#ffe600' : '#ff3d00';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); safeArc(ctx, p.x, p.y - 10, 27 + Math.sin(runTime * 18) * 3); ctx.stroke();
+  }
+  if (droneState && droneState.id === 'aegis' && droneState.shieldReady) {
+    ctx.strokeStyle = 'rgba(0,229,255,0.82)'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); safeArc(ctx, p.x, p.y - 10, 32 + Math.sin(runTime * 6) * 2); ctx.stroke();
+    ctx.fillStyle = 'rgba(0,229,255,0.08)'; ctx.fill();
+  }
+
+  // ==================== CLASS 1: GHOST SNIPER (幽靈狙擊者) ====================
+  if (classId === 'sniper') {
+    // Flowing Optical Stealth Cloak (光學披風) trailing opposite to aim
+    const backAng = p.ang + Math.PI;
+    const flutter = Math.sin(runTime * 11) * 5;
+    const perpX = -Math.sin(backAng), perpY = Math.cos(backAng);
+    const tipX = p.x + Math.cos(backAng) * 28 + perpX * flutter;
+    const tipY = p.y - 6 + Math.sin(backAng) * 24 + perpY * flutter;
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,229,255,0.22)';
+    ctx.strokeStyle = 'rgba(125,243,255,0.75)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(p.x + perpX * 11, p.y - 18 + perpY * 6);
+    ctx.lineTo(tipX + perpX * 8, tipY + perpY * 5);
+    ctx.lineTo(tipX - perpX * 8, tipY - perpY * 5);
+    ctx.lineTo(p.x - perpX * 11, p.y - 18 - perpY * 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // Sleek light-armor legs
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(p.x - 8, p.y + 1, 5, 11);
+    ctx.fillRect(p.x + 3, p.y + 1, 5, 11);
+    ctx.fillStyle = '#e2f1ff';
+    ctx.fillRect(p.x - 8, p.y + 3, 5, 4);
+    ctx.fillRect(p.x + 3, p.y + 3, 5, 4);
+
+    // Pearl-white agile torso with neon cyan V-core
+    ctx.fillStyle = '#e2f1ff';
+    ctx.fillRect(p.x - 11, p.y - 21, 22, 23);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(p.x - 7, p.y - 17, 14, 15);
+    ctx.fillStyle = '#00e5ff';
+    ctx.beginPath();
+    ctx.moveTo(p.x - 5, p.y - 15);
+    ctx.lineTo(p.x + 5, p.y - 15);
+    ctx.lineTo(p.x, p.y - 5);
+    ctx.closePath();
+    ctx.fill();
+
+    // Angled sleek pauldrons
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(p.x - 16, p.y - 21, 6, 12);
+    ctx.fillRect(p.x + 10, p.y - 21, 6, 12);
+    ctx.fillStyle = tierTrim;
+    ctx.fillRect(p.x - 16, p.y - 21, 6, 3);
+    ctx.fillRect(p.x + 10, p.y - 21, 6, 3);
+
+    // Aerodynamic White Helm + Single-Eye Sniper Scope (單眼狙擊鏡)
+    ctx.fillStyle = '#f1f5f9';
+    ctx.beginPath(); safeArc(ctx, p.x, p.y - 26, 10); ctx.fill();
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(p.x - 7, p.y - 29, 14, 5);
+    const eyeX = p.x + Math.cos(p.ang) * 3.5;
+    const eyeY = p.y - 26.5 + Math.sin(p.ang) * 1.5;
+    ctx.fillStyle = p.ovTime > 0 ? '#ffe600' : '#00f0ff';
+    ctx.beginPath(); safeArc(ctx, eyeX, eyeY, 3.6); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); safeArc(ctx, eyeX, eyeY, 1.5); ctx.fill();
+
+    // Long Rail-Sniper Barrel + faint optical laser sight
+    ctx.save();
+    ctx.translate(p.x, p.y - 10);
+    ctx.rotate(p.ang);
+    ctx.strokeStyle = 'rgba(0,229,255,0.38)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(30, 0); ctx.lineTo(68, 0); ctx.stroke();
+    ctx.fillStyle = '#1e293b'; ctx.fillRect(4, -3.5, 29, 7);
+    ctx.fillStyle = '#e2f1ff'; ctx.fillRect(6, -4, 15, 2.5);
+    ctx.fillStyle = p.ovTime > 0 ? '#ffe600' : weaponCol; ctx.fillRect(14, -1.5, 19, 3);
+    if (p.muzzle > 0) { ctx.fillStyle = '#a5f3fc'; ctx.beginPath(); safeArc(ctx, 35, 0, 9); ctx.fill(); }
+    ctx.restore();
+    return;
+  }
+
+  // ==================== CLASS 2: INFERNO BERSERKER (煉獄狂戰士) ====================
+  if (classId === 'berserker') {
+    // Flame Ram Dash Cone Aura
+    if (p.dashTime > 0) {
+      ctx.save();
+      ctx.translate(p.x, p.y - 10);
+      ctx.rotate(Math.atan2(p.vy, p.vx));
+      ctx.fillStyle = 'rgba(255,61,0,0.42)';
+      ctx.beginPath();
+      ctx.moveTo(34, 0);
+      ctx.lineTo(-14, -24);
+      ctx.lineTo(-8, 0);
+      ctx.lineTo(-14, 24);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#ffe600';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Heavy Obsidian-Crimson Greaves
+    ctx.fillStyle = '#181115';
+    ctx.fillRect(p.x - 10, p.y + 1, 7, 11);
+    ctx.fillRect(p.x + 3, p.y + 1, 7, 11);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(p.x - 10, p.y + 4, 7, 2.5);
+    ctx.fillRect(p.x + 3, p.y + 4, 7, 2.5);
+
+    // Broad Crimson-Black-Gold Heavy Torso
+    ctx.fillStyle = '#181115';
+    ctx.fillRect(p.x - 15, p.y - 23, 30, 26);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(p.x - 12, p.y - 21, 24, 20);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(p.x - 12, p.y - 21, 24, 3);
+    ctx.fillStyle = '#ffea00';
+    ctx.beginPath(); safeArc(ctx, p.x, p.y - 12, 3.8); ctx.fill();
+
+    // Spiked Pauldrons (尖刺重甲肩甲)
+    ctx.fillStyle = '#991b1b';
+    ctx.fillRect(p.x - 21, p.y - 23, 8, 16);
+    ctx.fillRect(p.x + 13, p.y - 23, 8, 16);
+    ctx.fillStyle = '#fbbf24';
+    // Left spikes
+    ctx.beginPath();
+    ctx.moveTo(p.x - 20, p.y - 23); ctx.lineTo(p.x - 26, p.y - 31); ctx.lineTo(p.x - 14, p.y - 23);
+    ctx.moveTo(p.x - 21, p.y - 16); ctx.lineTo(p.x - 27, p.y - 19); ctx.lineTo(p.x - 21, p.y - 11);
+    // Right spikes
+    ctx.moveTo(p.x + 20, p.y - 23); ctx.lineTo(p.x + 26, p.y - 31); ctx.lineTo(p.x + 14, p.y - 23);
+    ctx.moveTo(p.x + 21, p.y - 16); ctx.lineTo(p.x + 27, p.y - 19); ctx.lineTo(p.x + 21, p.y - 11);
+    ctx.fill();
+
+    // Flame Horned Helmet (烈焰角盔)
+    ctx.fillStyle = '#241317';
+    ctx.beginPath(); safeArc(ctx, p.x, p.y - 27, 11); ctx.fill();
+    // Curved infernal horns
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(p.x - 8, p.y - 31); ctx.quadraticCurveTo(p.x - 18, p.y - 37, p.x - 14, p.y - 45);
+    ctx.moveTo(p.x + 8, p.y - 31); ctx.quadraticCurveTo(p.x + 18, p.y - 37, p.x + 14, p.y - 45);
+    ctx.stroke();
+    // Flickering flame crest
+    const flH = 7 + Math.sin(runTime * 22) * 2.5;
+    ctx.fillStyle = '#ff3d00';
+    ctx.beginPath();
+    ctx.moveTo(p.x - 4, p.y - 36); ctx.lineTo(p.x, p.y - 36 - flH); ctx.lineTo(p.x + 4, p.y - 36);
+    ctx.closePath(); ctx.fill();
+    // Glowing molten visor eyes
+    ctx.fillStyle = p.ovTime > 0 ? '#ffffff' : '#ffea00';
+    ctx.fillRect(p.x - 6, p.y - 29, 4.5, 3);
+    ctx.fillRect(p.x + 1.5, p.y - 29, 4.5, 3);
+
+    // Giant Crimson Plasma Greatblade (巨型光刃) + Right-Hand Heavy Weapon
+    ctx.save();
+    ctx.translate(p.x, p.y - 10);
+    ctx.rotate(p.ang);
+    // Primary gun (right side)
+    ctx.fillStyle = '#1c1518'; ctx.fillRect(4, 2, 22, 7);
+    ctx.fillStyle = p.ovTime > 0 ? '#ffe600' : weaponCol; ctx.fillRect(14, 3.5, 12, 3.5);
+    if (p.muzzle > 0) { ctx.fillStyle = '#fff59d'; ctx.beginPath(); safeArc(ctx, 29, 5, 9); ctx.fill(); }
+
+    // Giant Crimson Plasma Greatblade (left side, swings dynamically on fire!)
+    const swingOff = p.bladeSwing > 0 ? Math.sin((1 - p.bladeSwing / 0.18) * Math.PI) * 1.45 - 0.65 : -0.45;
+    ctx.rotate(swingOff);
+    ctx.fillStyle = '#f59e0b'; ctx.fillRect(2, -13, 7, 5); // crossguard
+    ctx.fillStyle = '#ff1744';
+    ctx.beginPath();
+    ctx.moveTo(8, -14); ctx.lineTo(36, -11); ctx.lineTo(41, -10.5); ctx.lineTo(34, -7); ctx.lineTo(8, -7);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#fff59d';
+    ctx.fillRect(10, -12, 24, 2.2);
+    ctx.restore();
+    return;
+  }
+
+  // ==================== CLASS 3: AEGIS VANGUARD (聖盾先鋒) ====================
+  // Personal Energy Shield Hex Aura (when shield > 0)
+  if (p.maxShield > 0 && p.shield > 0) {
+    ctx.save();
+    ctx.translate(p.x, p.y - 10);
+    ctx.rotate(runTime * 0.55);
+    const shAlpha = 0.25 + 0.45 * (p.shield / Math.max(1, p.maxShield));
+    drawHexRing(ctx, 30 + Math.sin(runTime * 5) * 1.5, `rgba(52,211,153,${shAlpha.toFixed(3)})`, 2.2);
+    ctx.restore();
+  }
+
+  // Heavy Fortress Greaves
+  ctx.fillStyle = '#064e3b';
+  ctx.fillRect(p.x - 11, p.y + 1, 8, 12);
+  ctx.fillRect(p.x + 3, p.y + 1, 8, 12);
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(p.x - 11, p.y + 2, 8, 3);
+  ctx.fillRect(p.x + 3, p.y + 2, 8, 3);
+
+  // Heavy Emerald-Gold Bastion Chassis (翡翠金重裝堡壘)
+  ctx.fillStyle = '#065f46';
+  ctx.fillRect(p.x - 16, p.y - 24, 32, 27);
+  ctx.fillStyle = '#10b981';
+  ctx.fillRect(p.x - 13, p.y - 22, 26, 21);
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(p.x - 13, p.y - 22, 26, 21);
+  // Central emerald reactor gem
+  ctx.fillStyle = '#a7f3d0';
+  ctx.beginPath(); safeArc(ctx, p.x, p.y - 12, 4.2); ctx.fill();
+
+  // Heavy Bastion Shoulder Towers
+  ctx.fillStyle = '#047857';
+  ctx.fillRect(p.x - 22, p.y - 24, 9, 17);
+  ctx.fillRect(p.x + 13, p.y - 24, 9, 17);
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(p.x - 22, p.y - 24, 9, 4);
+  ctx.fillRect(p.x + 13, p.y - 24, 9, 4);
+  ctx.fillStyle = tierTrim;
+  ctx.fillRect(p.x - 22, p.y - 11, 9, 2.5);
+  ctx.fillRect(p.x + 13, p.y - 11, 9, 2.5);
+
+  // Knight-Fortress Helmet with T-Visor
+  ctx.fillStyle = '#065f46';
+  ctx.beginPath(); safeArc(ctx, p.x, p.y - 27, 11.5); ctx.fill();
+  ctx.strokeStyle = '#facc15'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = p.ovTime > 0 ? '#ffe600' : '#34d399';
+  ctx.fillRect(p.x - 7, p.y - 29, 14, 3.5);
+  ctx.fillRect(p.x - 2, p.y - 29, 4, 8);
+
+  // Right-Hand Tactical Cannon + Left-Hand Glowing Hex Energy Shield (左手發光六角能量盾)
+  ctx.save();
+  ctx.translate(p.x, p.y - 10);
+  ctx.rotate(p.ang);
+
+  // Right-hand weapon
+  ctx.fillStyle = '#182420'; ctx.fillRect(5, 3, 22, 7.5);
+  ctx.fillStyle = p.ovTime > 0 ? '#ffe600' : weaponCol; ctx.fillRect(14, 4.5, 13, 4);
+  if (p.muzzle > 0) { ctx.fillStyle = '#fff59d'; ctx.beginPath(); safeArc(ctx, 30, 6.5, 9); ctx.fill(); }
+
+  // Left-hand glowing hexagonal energy shield
+  const hasShield = p.shield > 0;
+  ctx.save();
+  ctx.translate(11, -15);
+  ctx.rotate(-0.35);
+  ctx.fillStyle = hasShield ? 'rgba(16,185,129,0.44)' : 'rgba(16,185,129,0.16)';
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = (Math.PI / 3) * i;
+    const rx = Math.cos(a) * 11, ry = Math.sin(a) * 14;
+    if (i === 0) ctx.moveTo(rx, ry);
+    else ctx.lineTo(rx, ry);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = hasShield ? '#6ee7b7' : '#059669';
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+  // Inner gold emitter & hex lattice
+  ctx.strokeStyle = hasShield ? '#facc15' : 'rgba(250,204,21,0.45)';
+  ctx.lineWidth = 1.4;
+  drawHexRing(ctx, 5.5, hasShield ? '#facc15' : 'rgba(250,204,21,0.45)', 1.5);
+  ctx.fillStyle = hasShield ? '#ffffff' : '#6ee7b7';
+  ctx.beginPath(); safeArc(ctx, 0, 0, 2.6); ctx.fill();
+  ctx.restore();
+
+  ctx.restore();
+};
+

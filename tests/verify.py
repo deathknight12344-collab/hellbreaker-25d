@@ -87,9 +87,14 @@ def run_static_checks() -> None:
 
     config_js = (ROOT / "js/config.js").read_text(encoding="utf-8")
     assert "BOUNTY_ACHIEVEMENTS" in config_js, "Missing BOUNTY_ACHIEVEMENTS in config.js"
+    assert "PLAYER_CLASSES" in config_js and "DEFAULT_CLASS_ID" in config_js, "Missing PLAYER_CLASSES in config.js"
+    assert "drawPlayerMech" in vfx_js and "drawHologramDecoy" in vfx_js and "drawSlashWave" in vfx_js, "Missing v6.0 mech/VFX renderers in vfx.js"
+    assert "renderClassSelector" in game_js, "Missing renderClassSelector in game.js"
     assert "triggerDroneOverload" in game_js, "Missing triggerDroneOverload in game.js"
     assert "openPauseModal" in game_js and "closePauseModal" in game_js, "Missing Pause & Build Inspector modal handlers"
     assert "joySensitivity" in game_js and "dynamicLighting" in game_js, "Missing mobile sensitivity & dynamic lighting settings"
+    assert "hudShieldRow" in html and "classGrid" in html, "Missing v6.0 HUD shield row or class selector in index.html"
+    assert ".class-grid" in style_css and ".overlay .class-card" in style_css, "Missing v6.0 class selector CSS in style.css"
 
     print("  ✓ All static compliance checks passed.")
 
@@ -419,6 +424,7 @@ def run_browser_e2e(base_url: str) -> None:
         # Switch each weapon A & B, reload to verify persistence, and verify actual fireWeaponSnapshot()
         for wid, (awk_a, awk_b) in expected_awakenings.items():
             for br, expected_awk in [("A", awk_a), ("B", awk_b)]:
+                page.keyboard.press("Escape")
                 page.evaluate(
                     """([wId, br]) => {
                       const s = JSON.parse(localStorage.getItem('hb_v47_save'));
@@ -589,6 +595,62 @@ def run_browser_e2e(base_url: str) -> None:
         assert persisted_set["joySensitivity"] == 1.4 and persisted_set["dynamicLighting"] is False
         print("  ✓ In-Combat Pause & Build Inspector, resume flow, and synced Mobile Feel / Lighting settings verified.")
 
+        # 10.6 Verify v6.0 Three Playable Mech Classes: Switching, Combat Mechanics, HUD Shield Bar & Save Persistence
+        page.goto(base_url, wait_until="networkidle")
+        page.wait_for_selector("#hubOverlay:not(.hidden)")
+        assert page.locator("#classGrid .class-card").count() == 3, "Expected 3 playable class cards on Hub"
+
+        # Verify normalizeSave backward compatibility & invalid class sanitization
+        norm_cls_legacy = page.evaluate("() => window.__HB_TEST__.normalizeSave({ coins: 300 })")
+        assert norm_cls_legacy["playerClass"] == "sniper", f"Expected legacy default class 'sniper', got {norm_cls_legacy['playerClass']}"
+        norm_cls_bad = page.evaluate("() => window.__HB_TEST__.normalizeSave({ playerClass: 'INVALID_CLASS' })")
+        assert norm_cls_bad["playerClass"] == "sniper", f"Expected invalid class fallback 'sniper', got {norm_cls_bad['playerClass']}"
+
+        # 10.6a Ghost Sniper (sniper): select, persist, enter combat, verify HUD & 2s hologram decoy + extended dash
+        page.click('#classGrid .class-card[data-class="sniper"]')
+        page.goto(base_url, wait_until="networkidle")
+        page.wait_for_selector('#classGrid .class-card[data-class="sniper"].sel')
+        assert page.evaluate("() => window.__HB_TEST__.getSave().playerClass") == "sniper"
+        page.click("#btnStartStage")
+        page.wait_for_selector("#hud:not(.hidden)")
+        assert "幽靈狙擊者" in page.locator("#hudClassTag").inner_text()
+        assert page.locator("#hudShieldRow.hidden").count() == 1, "Sniper should not show personal shield bar"
+        sniper_res = page.evaluate("() => window.__HB_TEST__.simulateClassTest('sniper')")
+        assert sniper_res and sniper_res["hasDecoyImmediate"] is True and sniper_res["decoyLifeImmediate"] == 2.0, f"Sniper decoy failed: {sniper_res}"
+        assert sniper_res["dashDist"] > 150, f"Sniper extended dash too short: {sniper_res}"
+
+        # 10.6b Inferno Berserker (berserker): select, persist across reload, enter combat, verify blade wave + bullet slice + flame ram
+        page.goto(base_url, wait_until="networkidle")
+        page.wait_for_selector("#hubOverlay:not(.hidden)")
+        page.click('#classGrid .class-card[data-class="berserker"]')
+        page.goto(base_url, wait_until="networkidle")
+        page.wait_for_selector('#classGrid .class-card[data-class="berserker"].sel')
+        assert page.evaluate("() => window.__HB_TEST__.getSave().playerClass") == "berserker"
+        page.click("#btnStartStage")
+        page.wait_for_selector("#hud:not(.hidden)")
+        assert "煉獄狂戰士" in page.locator("#hudClassTag").inner_text()
+        assert page.locator("#hudShieldRow.hidden").count() == 1, "Berserker should not show personal shield bar"
+        berk_res = page.evaluate("() => window.__HB_TEST__.simulateClassTest('berserker')")
+        assert berk_res and berk_res["wavesSpawned"] >= 1 and berk_res["eBulletsAfterSlash"] == 0 and berk_res["rammedEnemy"] is True, f"Berserker mechanics failed: {berk_res}"
+
+        # 10.6c Aegis Vanguard (vanguard): select, persist across reload, enter combat, verify HUD shield bar + absorb + 6s regen + 5.4s drone overload
+        page.goto(base_url, wait_until="networkidle")
+        page.wait_for_selector("#hubOverlay:not(.hidden)")
+        page.click('#classGrid .class-card[data-class="vanguard"]')
+        page.goto(base_url, wait_until="networkidle")
+        page.wait_for_selector('#classGrid .class-card[data-class="vanguard"].sel')
+        assert page.evaluate("() => window.__HB_TEST__.getSave().playerClass") == "vanguard"
+        page.click("#btnStartStage")
+        page.wait_for_selector("#hud:not(.hidden)")
+        assert "聖盾先鋒" in page.locator("#hudClassTag").inner_text()
+        page.wait_for_selector("#hudShieldRow:not(.hidden)")
+        van_res = page.evaluate("() => window.__HB_TEST__.simulateClassTest('vanguard')")
+        assert van_res and van_res["maxSh"] > 0 and van_res["shAfterHit"] < van_res["shBefore"] and van_res["hpAfterHit"] == van_res["hpBefore"], f"Vanguard shield absorb failed: {van_res}"
+        assert van_res["delayAfterHit"] == 6.0 and van_res["shAfterRegen"] > van_res["shAfterHit"], f"Vanguard 6s shield regen failed: {van_res}"
+        assert van_res["ovDur"] == 5.4, f"Vanguard +35% drone overload duration failed: {van_res}"
+        assert van_res["maxHp"] > berk_res["maxHp"] > sniper_res["maxHp"], f"Expected HP ordering Vanguard > Berserker > Sniper: {van_res['maxHp']}, {berk_res['maxHp']}, {sniper_res['maxHp']}"
+        print("  ✓ Three Playable Mech Classes (Sniper / Berserker / Vanguard) switching, combat mechanics, HUD shield & save persistence verified.")
+
         # 11. Verify Mobile Small-Screen (390x664) UI vertical scrolling & Audio unlock/visibility resume
         context.close()
         mobile_ctx = browser.new_context(
@@ -607,10 +669,13 @@ def run_browser_e2e(base_url: str) -> None:
               const overlay = document.getElementById('hubOverlay');
               const panel = overlay.querySelector('.panel');
               const startBtn = document.getElementById('btnStartStage');
+              const clsCard = document.querySelector('#classGrid .class-card');
               const ovStyle = getComputedStyle(overlay);
               const pnStyle = getComputedStyle(panel);
               const btnStyle = getComputedStyle(startBtn);
+              const clsStyle = clsCard ? getComputedStyle(clsCard) : null;
               const canScroll = panel.scrollHeight > panel.clientHeight;
+              const noHorizOverflow = panel.scrollWidth <= panel.clientWidth + 2;
               panel.scrollTop = panel.scrollHeight;
               const scrolledTop = panel.scrollTop;
               return {
@@ -618,6 +683,8 @@ def run_browser_e2e(base_url: str) -> None:
                 pnOverflowY: pnStyle.overflowY,
                 pnTouchAction: pnStyle.touchAction,
                 btnTouchAction: btnStyle.touchAction,
+                clsTouchAction: clsStyle ? clsStyle.touchAction : '',
+                noHorizOverflow,
                 canScroll,
                 scrolledTop
               };
@@ -625,6 +692,8 @@ def run_browser_e2e(base_url: str) -> None:
         )
         assert scroll_check["pnOverflowY"] == "auto" and "pan-y" in scroll_check["pnTouchAction"], f"Hub panel scroll CSS invalid: {scroll_check}"
         assert scroll_check["btnTouchAction"] != "none", f"Hub button locked by touch-action: none: {scroll_check}"
+        assert "pan-y" in scroll_check["clsTouchAction"], f"Class card missing pan-y touch-action: {scroll_check}"
+        assert scroll_check["noHorizOverflow"], f"Hub panel overflowed horizontally on 390x664 mobile: {scroll_check}"
         assert scroll_check["canScroll"] and scroll_check["scrolledTop"] > 0, f"Hub panel did not scroll on 390x664 mobile: {scroll_check}"
 
         # Open Armory on mobile, verify scrolling to bottom weapon cards & audio unlock on tap

@@ -12,7 +12,7 @@ button { touch-action: manipulation; user-select: none; -webkit-user-select: non
 /* Overlays (Smooth mobile vertical scrolling, never locked by global touch-action: none) */
 .overlay { position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; background: radial-gradient(circle at center, rgba(48,10,16,0.92), rgba(6,4,9,0.98)); padding: 10px; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; }
 .panel { width: 100%; max-width: 900px; max-height: calc(100dvh - 20px); margin: auto 0; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; background: var(--panel); border: 1.5px solid rgba(255,42,31,0.68); border-radius: 12px; padding: 14px 16px 20px; box-shadow: 0 0 38px rgba(255,35,0,0.28), inset 0 0 24px rgba(255,42,31,0.08); }
-.overlay button, .overlay .btn, .overlay .branch-btn, .overlay .stage-card, .overlay .affix-chip, .overlay .drone-card, .overlay .wupg-card, .overlay .arm-item, .overlay .rune-card, .overlay .switch { touch-action: pan-y; }
+.overlay button, .overlay .btn, .overlay .branch-btn, .overlay .stage-card, .overlay .affix-chip, .overlay .drone-card, .overlay .wupg-card, .overlay .arm-item, .overlay .rune-card, .overlay .switch, .overlay .class-card { touch-action: pan-y; }
 .title-main { font-size: clamp(19px, 4.5vw, 31px); font-weight: 900; letter-spacing: 1.4px; text-align: center; background: linear-gradient(180deg, #fff 10%, #ff9100 55%, #ff1e00 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
 .subtitle { text-align: center; font-size: 11px; color: var(--gold); letter-spacing: 0.8px; margin: 2px 0 10px; font-weight: 800; }
 
@@ -187,7 +187,7 @@ button { touch-action: manipulation; user-select: none; -webkit-user-select: non
   .overlay { padding: 6px; }
   .panel { max-height: calc(100dvh - 12px); padding: 12px 10px 26px; }
   .stage-grid, .affix-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
-  .armory-grid, .drone-grid, .wupg-grid, .bounty-grid, .pause-chip-grid { grid-template-columns: 1fr; }
+  .armory-grid, .drone-grid, .wupg-grid, .bounty-grid, .pause-chip-grid, .class-grid { grid-template-columns: 1fr; }
   .branch-wrap { grid-template-columns: 1fr; }
   .settings-bar { flex-direction: column; align-items: stretch; }
 }
@@ -230,5 +230,31 @@ button { touch-action: manipulation; user-select: none; -webkit-user-select: non
 .bb-title { font-size: 14px; font-weight: 900; color: #fff; margin-top: 1px; }
 .bb-sub { font-size: 11px; color: #ffdca8; font-weight: 700; margin-top: 1px; }
 @keyframes bannerDrop { from { opacity: 0; transform: translate(-50%, -18px) scale(0.95); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
+
+/* v6.0 Three Playable Mech Classes Selector & Combat HUD Shield Bar */
+.badge.emerald { color: #6ee7b7; border-color: rgba(16,185,129,0.52); background: rgba(16,185,129,0.1); }
+.hud-class-tag { font-size: 10.5px; font-weight: 900; color: #e2f1ff; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.24); border-radius: 5px; padding: 2px 6px; text-align: center; letter-spacing: 0.4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar-sh { background: linear-gradient(90deg, #059669, #34d399, #a7f3d0); box-shadow: 0 0 8px rgba(52,211,153,0.45); }
+.bar-sh.recharging { animation: shRecharge 0.55s infinite alternate; }
+@keyframes shRecharge { from { filter: brightness(1); } to { filter: brightness(1.35); } }
+
+.class-box { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.16); border-radius: 10px; padding: 9px 10px; margin-bottom: 10px; }
+.class-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; font-weight: 900; color: #e2f1ff; margin-bottom: 8px; }
+.class-hint { font-size: 11px; color: var(--gold); background: rgba(255,208,0,0.12); border: 1px solid rgba(255,208,0,0.35); padding: 2px 8px; border-radius: 6px; }
+.class-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.class-card { position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; background: rgba(255,255,255,0.035); border: 1.5px solid rgba(255,255,255,0.15); border-radius: 9px; padding: 9px 10px; cursor: pointer; transition: border-color 0.14s, background 0.14s, box-shadow 0.14s; min-width: 0; }
+.class-card.sel { border-color: var(--class-col, #00e5ff); background: rgba(255,255,255,0.085); box-shadow: 0 0 16px rgba(0,229,255,0.22); }
+.class-card[data-class="sniper"].sel { background: linear-gradient(160deg, rgba(0,229,255,0.18), rgba(14,24,40,0.92)); box-shadow: 0 0 16px rgba(0,229,255,0.32); }
+.class-card[data-class="berserker"].sel { background: linear-gradient(160deg, rgba(255,59,48,0.22), rgba(38,10,12,0.92)); box-shadow: 0 0 16px rgba(255,59,48,0.34); }
+.class-card[data-class="vanguard"].sel { background: linear-gradient(160deg, rgba(16,185,129,0.22), rgba(10,32,26,0.92)); box-shadow: 0 0 16px rgba(16,185,129,0.32); }
+.class-top { display: flex; justify-content: space-between; align-items: center; gap: 4px; }
+.class-name { font-size: 13.5px; font-weight: 900; color: #fff; display: flex; align-items: center; gap: 4px; }
+.class-role { font-size: 9.5px; font-weight: 900; padding: 1px 6px; border-radius: 4px; color: #0a0a0f; background: var(--class-col, #00e5ff); white-space: nowrap; }
+.class-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.class-tag { font-size: 9.5px; font-weight: 800; color: #f1e9e4; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); border-radius: 4px; padding: 1px 5px; }
+.class-desc { font-size: 10.5px; color: #dcd0ca; line-height: 1.38; }
+.class-foot { display: flex; justify-content: flex-end; align-items: center; font-size: 10px; font-weight: 900; color: var(--muted); margin-top: 2px; }
+.class-card.sel .class-foot { color: var(--gold); }
+
 
 

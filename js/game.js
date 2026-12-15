@@ -1,4 +1,4 @@
-/* ==================== HELLBREAKER 2.5D v5.6 MAIN GAME ENGINE ==================== */
+/* ==================== HELLBREAKER 2.5D v6.0 MAIN GAME ENGINE ==================== */
 import {
   WORLD_W,
   WORLD_H,
@@ -17,11 +17,13 @@ import {
   INFERNO_AFFIXES,
   BOUNTY_BONUS_PER_UNLOCK,
   BOUNTY_ACHIEVEMENTS,
+  DEFAULT_CLASS_ID,
+  PLAYER_CLASSES,
   DEFAULT_SETTINGS,
   createDefaultSave
 } from './config.js';
 import { AudioSys } from './audio.js';
-import { Vfx, buildFloorCache, safeArc } from './vfx.js';
+import { Vfx, buildFloorCache, safeArc, drawPlayerMech, drawHologramDecoy, drawSlashWave } from './vfx.js';
 import {
   createBossEntity,
   interruptBossSkill,
@@ -151,6 +153,12 @@ const normalizeSave = (rawObj) => {
   const dynamicLighting = (typeof rawSettings.dynamicLighting === 'boolean') ? rawSettings.dynamicLighting : DEFAULT_SETTINGS.dynamicLighting;
   merged.settings = { joySensitivity: joySens, dynamicLighting };
 
+  // Playable Mech Class migration (v6.0, backward-compatible with legacy saves)
+  const validClassIds = new Set(PLAYER_CLASSES.map(c => c.id));
+  merged.playerClass = (typeof p.playerClass === 'string' && validClassIds.has(p.playerClass))
+    ? p.playerClass
+    : DEFAULT_CLASS_ID;
+
   return merged;
 };
 
@@ -192,6 +200,8 @@ let cam = { x: 0, y: 0 };
 let player, enemies = [], bullets = [], eBullets = [], pickups = [];
 let zones = [], pillars = [], barrels = [], supplyCrates = [], mines = [], altar = null;
 let droneState = null;
+let hologram = null;
+let slashWaves = [];
 let runRunes = {};
 
 // Hard caps for 60 FPS mobile stability in Double Horde & Endless Mode
@@ -200,6 +210,7 @@ const MAX_EBULLETS = 180;
 const MAX_ZONES = 24;
 const MAX_PICKUPS = 90;
 const MAX_AFTERIMAGES = 16;
+const MAX_SLASH_WAVES = 20;
 
 const pushZone = (z) => {
   if (zones.length >= MAX_ZONES) {
@@ -324,9 +335,10 @@ const syncCollectionBounties = () => {
   if (save.endlessBestTime > 0) recordBountyProgress('endlessSurvive', save.endlessBestTime, 'max', false);
 };
 
-const getCdrMult = () => Math.max(0.45, (1 - save.upg.cdr * 0.06) * (runRunes.cdr ? 0.8 : 1));
-const getDmgMult = () => (1 + save.upg.dmg * 0.12 + getBountyBonus().dmg) * (runRunes.dmg ? 1.22 : 1) * (hasAffix('glassCannon') ? 2.0 : 1) * (player && player.frenzyTime > 0 ? 1.3 : 1);
-const getShredMult = () => (runRunes.shred ? 1.45 : 1);
+const getPlayerClass = () => PLAYER_CLASSES.find(c => c.id === (player && player.classId ? player.classId : save.playerClass)) || PLAYER_CLASSES[0];
+const getCdrMult = () => Math.max(0.36, (1 - save.upg.cdr * 0.06) * (runRunes.cdr ? 0.8 : 1) * getPlayerClass().cdrMult);
+const getDmgMult = () => (1 + save.upg.dmg * 0.12 + getBountyBonus().dmg) * (runRunes.dmg ? 1.22 : 1) * (hasAffix('glassCannon') ? 2.0 : 1) * (player && player.frenzyTime > 0 ? 1.3 : 1) * getPlayerClass().dmgMult;
+const getShredMult = () => (runRunes.shred ? 1.45 : 1) * getPlayerClass().shredMult;
 const getStyle = () => STYLE_TIERS[styleTier];
 
 const addStyle = (pts) => {
@@ -391,20 +403,21 @@ const fireAegisEmpWave = () => {
 
 const triggerDroneOverload = () => {
   if (!droneState || !player) return false;
-  droneState.overloadTimer = 4.0;
+  const ovDur = Math.round(4.0 * getPlayerClass().droneOverloadMult * 10) / 10;
+  droneState.overloadTimer = ovDur;
   droneState.overloadPulseCd = 0;
   recordBountyProgress('droneOverload', 1, 'add', true);
   if (droneState.id === 'vulcan') {
     droneState.fireCd = 0;
     Vfx.addShockwave(droneState.x, droneState.y, 92, '#ff9100', { lineWidth: 4.5, life: 0.28 });
-    Vfx.addText(droneState.x, droneState.y - 26, '🔥 火神狂暴超載 4s!', '#ffe600', 14);
+    Vfx.addText(droneState.x, droneState.y - 26, `🔥 火神狂暴超載 ${ovDur}s!`, '#ffe600', 14);
   } else if (droneState.id === 'medic') {
     Vfx.addShockwave(player.x, player.y, 115, '#4ade80', { lineWidth: 4.5, life: 0.32 });
-    Vfx.addText(droneState.x, droneState.y - 26, '💚 持續回血光環 4s!', '#4ade80', 14);
+    Vfx.addText(droneState.x, droneState.y - 26, `💚 持續回血光環 ${ovDur}s!`, '#4ade80', 14);
   } else if (droneState.id === 'aegis') {
     fireAegisEmpWave();
     droneState.overloadPulseCd = 0.85;
-    Vfx.addText(droneState.x, droneState.y - 26, '🛡️ 電磁衝擊波 4s!', '#00e5ff', 14);
+    Vfx.addText(droneState.x, droneState.y - 26, `🛡️ 電磁衝擊波 ${ovDur}s!`, '#00e5ff', 14);
   }
   return true;
 };
@@ -416,12 +429,18 @@ const startGame = (mode, idx = 0) => {
   if (mode === 'campaign') selStage = idx;
   floorPattern = buildFloorCache(ctx, stageObj);
   pillars = stageObj.obs.map(o => ({ x: o[0], y: o[1], w: o[2], h: o[3], zH: 38 }));
-  const maxHp = 120 + save.upg.tier * 25 + getBountyBonus().hp;
+  const cls = PLAYER_CLASSES.find(c => c.id === save.playerClass) || PLAYER_CLASSES[0];
+  const baseMaxHp = 120 + save.upg.tier * 25 + getBountyBonus().hp;
+  const maxHp = Math.max(40, Math.round(baseMaxHp * cls.hpMult));
+  const maxShield = cls.shieldRatio > 0 ? Math.round(maxHp * cls.shieldRatio) : 0;
   player = {
     x: WORLD_W / 2, y: WORLD_H - 200, r: 18, vx: 0, vy: 0, ang: -Math.PI / 2,
-    hp: maxHp, maxHp, wIdx: getUnlockedWeapons()[0] || 0, quickDrawTimer: 0,
-    fireCd: 0, dashCd: 0, dashMax: 1.8, dashTime: 0, invuln: 0, grazeCd: 0,
-    sub1Cd: 0, sub1Max: 4.0, sub2Cd: 0, sub2Max: 12.0, ultCd: 8.0, ultMax: 40.0,
+    classId: cls.id, hp: maxHp, maxHp,
+    shield: maxShield, maxShield, shieldDelay: 0, shieldRecharging: false,
+    wIdx: getUnlockedWeapons()[0] || 0, quickDrawTimer: 0,
+    fireCd: 0, bladeCd: 0, bladeSwing: 0,
+    dashCd: 0, dashMax: 1.8 * cls.cdrMult, dashTime: 0, dashHitSet: new Set(), invuln: 0, grazeCd: 0,
+    sub1Cd: 0, sub1Max: 4.0 * cls.cdrMult, sub2Cd: 0, sub2Max: 12.0 * cls.cdrMult, ultCd: 8.0 * cls.cdrMult, ultMax: 40.0 * cls.cdrMult,
     ovTime: 0, berserk: 0, frenzyTime: 0, muzzle: 0, webSlow: 0, afterimages: [], inAltar: false
   };
   cam.x = Math.max(0, Math.min(WORLD_W - W, player.x - W / 2));
@@ -431,6 +450,7 @@ const startGame = (mode, idx = 0) => {
 
   enemies = []; bullets = []; eBullets = []; pickups = [];
   zones = []; barrels = []; supplyCrates = []; mines = []; altar = null;
+  hologram = null; slashWaves = [];
   initDroneForRun();
   Vfx.reset();
   Vfx.initAmbient(stageObj.theme, W, H);
@@ -447,7 +467,14 @@ const startGame = (mode, idx = 0) => {
   document.getElementById('hud').classList.remove('hidden');
   document.getElementById('bossBarWrap').classList.add('hidden');
   document.getElementById('bossWarning').classList.add('hidden');
+  const clsTag = document.getElementById('hudClassTag');
+  if (clsTag) {
+    clsTag.textContent = `${cls.ico} ${cls.name}（${cls.role}）`;
+    clsTag.style.borderColor = cls.col;
+    clsTag.style.color = cls.col;
+  }
   renderWeaponBar();
+  updateHUD();
   spawnBarrel(); spawnBarrel();
   spawnSupplyCrate();
 
@@ -634,7 +661,8 @@ const switchWeapon = (idx) => {
   player.wIdx = idx;
   player.quickDrawTimer = 2.0;
   AudioSys.sfx('swap'); addStyle(5);
-  Vfx.addText(player.x, player.y - 34, '⚡快拔 +35%!', '#ffe600', 15);
+  const qdPct = Math.round((0.35 + getPlayerClass().quickDrawExtra) * 100);
+  Vfx.addText(player.x, player.y - 34, `⚡快拔 +${qdPct}%!`, '#ffe600', 15);
   Vfx.addBurst(player.x, player.y, '#ffd000', 8, 150);
   renderWeaponBar();
 };
@@ -649,6 +677,7 @@ const cycleWeapon = () => {
 const firePrimary = () => {
   if (bullets.length >= 150) return;
   const w = WEAPONS[player.wIdx];
+  const cls = getPlayerClass();
   const ov = player.ovTime > 0;
   const wLv = getWeaponLv(w.id);
   const awk = getWeaponAwakeningId(w.id);
@@ -663,12 +692,13 @@ const firePrimary = () => {
   player.fireCd = Math.max(0.05, w.cd * cdMult);
   player.muzzle = 0.06;
 
-  const qdMult = player.quickDrawTimer > 0 ? 1.35 : 1.0;
+  const qdBonus = 0.35 + cls.quickDrawExtra;
+  const qdMult = player.quickDrawTimer > 0 ? (1 + qdBonus) : 1.0;
   const wLvMult = 1 + wLv * 0.10;
   let dmg = w.dmg * wLvMult * getDmgMult() * (ov ? 1.42 : 1) * qdMult;
   let count = (ov && w.id === 0 ? 8 : w.pellets) + (ov && w.id !== 0 && w.pellets === 1 ? 1 : 0);
-  let spd = w.spd;
-  let range = w.range;
+  let spd = w.spd * cls.projSpdMult;
+  let range = w.range * cls.rangeMult;
   let spread = (ov && count > 1 ? Math.max(0.18, w.spread * 1.2) : w.spread);
   let col = ov ? '#ffe600' : w.col;
   let r = w.bfg ? (ov ? 20 : 15) : (w.pierce ? (ov ? 9 : 6) : 5);
@@ -747,6 +777,25 @@ const firePrimary = () => {
     Vfx.addBeam(player.x + Math.cos(player.ang) * 20, player.y + Math.sin(player.ang) * 20, player.x + Math.cos(player.ang) * 380, player.y + Math.sin(player.ang) * 380, '#f0abfc', 9, 0.15);
   }
 
+  // Inferno Berserker: Emit forward crimson plasma greatblade wave (damages enemies & slices enemy bullets)
+  if (cls.id === 'berserker' && player.bladeCd <= 0) {
+    player.bladeCd = 0.12;
+    player.bladeSwing = 0.18;
+    if (slashWaves.length >= MAX_SLASH_WAVES) slashWaves.shift();
+    slashWaves.push({
+      x: player.x + Math.cos(player.ang) * 26,
+      y: player.y + Math.sin(player.ang) * 26,
+      vx: Math.cos(player.ang) * 520,
+      vy: Math.sin(player.ang) * 520,
+      ang: player.ang,
+      r: 44,
+      dmg: 38 * getDmgMult() * (ov ? 1.35 : 1) * qdMult,
+      life: 0.28,
+      maxLife: 0.28,
+      hitSet: new Set()
+    });
+  }
+
   for (let i = 0; i < count; i++) {
     if (bullets.length >= 150) break;
     let ang = player.ang + (Math.random() - 0.5) * spread;
@@ -770,17 +819,34 @@ const firePrimary = () => {
 
 const doDash = () => {
   if (player.dashCd > 0) return;
-  player.dashTime = 0.16; player.invuln = 0.25;
-  player.dashMax = 1.8 * getCdrMult(); player.dashCd = player.dashMax;
+  const cls = getPlayerClass();
+  player.dashTime = cls.dashDur;
+  player.invuln = Math.max(0.25, cls.dashDur + 0.10);
+  player.dashMax = 1.8 * getCdrMult();
+  player.dashCd = player.dashMax;
+  player.dashHitSet = new Set();
   AudioSys.sfx('dash');
   if (runRunes.dashMine) mines.push({ x: player.x, y: player.y, t: 0.75, r: 120, dmg: 135 * getDmgMult() });
+
+  // Ghost Sniper: leave a 2.0s holographic decoy at origin that attracts enemies
+  if (cls.id === 'sniper') {
+    hologram = { x: player.x, y: player.y, r: 22, life: 2.0, maxLife: 2.0 };
+    Vfx.addShockwave(player.x, player.y, 74, '#00e5ff', { lineWidth: 3.5, life: 0.28 });
+    Vfx.addText(player.x, player.y - 32, '🎯 全像誘餌 2s!', '#67e8f9', 14);
+  } else if (cls.id === 'berserker') {
+    Vfx.addBurst(player.x, player.y, '#ff3d00', 14, 210);
+    Vfx.addShockwave(player.x, player.y, 72, '#ff6d00', { lineWidth: 4, life: 0.26 });
+  }
+
   const kbX = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
   const kbY = (keys.KeyS || keys.ArrowDown ? 1 : 0) - (keys.KeyW || keys.ArrowUp ? 1 : 0);
   const dx = joy.active ? joy.dx : kbX;
   const dy = joy.active ? joy.dy : kbY;
   const ang = (Math.hypot(dx, dy) > 0.1) ? Math.atan2(dy, dx) : player.ang;
-  player.vx = Math.cos(ang) * 820; player.vy = Math.sin(ang) * 820;
-  Vfx.addBurst(player.x, player.y, '#00e5ff', 8, 150);
+  const dashSpd = 820 * cls.dashSpdMult;
+  player.vx = Math.cos(ang) * dashSpd;
+  player.vy = Math.sin(ang) * dashSpd;
+  Vfx.addBurst(player.x, player.y, cls.col, 8, 150);
 };
 
 const fireSub1Volley = () => {
@@ -881,20 +947,22 @@ const applyElementAndReact = (e, elem, baseDmg) => {
   const effElem = elem === 'void' ? (['fire','volt','ice','toxic'][Math.floor(Math.random() * 4)]) : elem;
   if (e.aura && e.aura !== effElem && e.reactCd <= 0) {
     const pair = [e.aura, effElem].sort().join('+');
+    const elemMult = getPlayerClass().elemComboMult;
+    const reactBase = baseDmg * elemMult;
     let reacted = false;
     if (pair === 'fire+ice') {
       reacted = true; e.aura = null; e.auraT = 0; e.reactCd = 0.4;
       AudioSys.sfx('combo'); addStyle(24);
       Vfx.addBurst(e.x, e.y, '#7ce8ff', 18, 260);
       Vfx.addText(e.x, e.y - 44, '💎 碎冰重擊！', '#7ce8ff', 17);
-      damageEnemy(e, baseDmg * 2.8, -1, 'combo', 3.2);
-      explodeAt(e.x, e.y, 120, baseDmg * 1.4, -1, 'combo', 2.0);
+      damageEnemy(e, reactBase * 2.8, -1, 'combo', 3.2);
+      explodeAt(e.x, e.y, 120, reactBase * 1.4, -1, 'combo', 2.0);
     } else if (pair === 'toxic+volt') {
       reacted = true; e.aura = null; e.auraT = 0; e.reactCd = 0.4;
       AudioSys.sfx('combo'); addStyle(24);
       Vfx.addBurst(e.x, e.y, '#76ff03', 20, 280);
       Vfx.addText(e.x, e.y - 44, '☣️ 毒氣引爆！', '#76ff03', 17);
-      explodeAt(e.x, e.y, 175, baseDmg * 2.1, -1, 'combo', 2.4);
+      explodeAt(e.x, e.y, 175, reactBase * 2.1, -1, 'combo', 2.4);
     } else if (pair === 'fire+volt') {
       reacted = true; e.aura = null; e.auraT = 0; e.reactCd = 0.4;
       AudioSys.sfx('combo'); addStyle(22);
@@ -903,7 +971,7 @@ const applyElementAndReact = (e, elem, baseDmg) => {
       for (const ne of [...enemies]) {
         if (Math.hypot(ne.x - e.x, ne.y - e.y) < 155) {
           if (ne.type !== 'boss') ne.stunMob = Math.max(ne.stunMob || 0, 0.8);
-          damageEnemy(ne, baseDmg * 1.8, -1, 'combo', 2.5);
+          damageEnemy(ne, reactBase * 1.8, -1, 'combo', 2.5);
         }
       }
     }
@@ -1009,12 +1077,19 @@ const damageEnemy = (e, dmg, wId, src, shieldMult = 1.0, hitX = null, hitY = nul
     }
   }
 
+  const cls = getPlayerClass();
+  if (cls.longRangeMaxBonus > 0 && player && (src === 'pri' || src === 'sub1' || src === 'sub2')) {
+    const distToEnemy = Math.hypot(e.x - player.x, e.y - player.y);
+    const lrFrac = Math.max(0, Math.min(1, (distToEnemy - 120) / 400));
+    if (lrFrac > 0) dmg *= (1 + lrFrac * cls.longRangeMaxBonus);
+  }
+
   let weak = false, crit = false;
   if (e.type === 'boss' && wId >= 0 && (wId === e.weak || (e.weak >= 0 && WEAPONS[wId].elem === WEAPONS[e.weak].elem))) {
     dmg *= 2.0; shieldMult *= 2.2; weak = true; addStyle(3);
   }
   const bloodCrit = runRunes.bloodRage ? (1 - player.hp / Math.max(1, player.maxHp)) * 0.6 : 0;
-  if (Math.random() < 0.08 + save.upg.crit * 0.05 + getBountyBonus().crit + bloodCrit + (extraCrit || 0)) { dmg *= 1.75; crit = true; }
+  if (Math.random() < 0.08 + save.upg.crit * 0.05 + getBountyBonus().crit + cls.critBonus + bloodCrit + (extraCrit || 0)) { dmg *= 1.75; crit = true; }
 
   if (e.type === 'boss' && src === 'ult') {
     dmg *= 0.45;
@@ -1092,6 +1167,18 @@ const killEnemy = (e, src) => {
   if (src === 'sub1' && runRunes.chainSub1) {
     explodeAt(e.x, e.y, 95, 75 * getDmgMult(), -1, 'chain', 1.4, 'fire');
   }
+  // Inferno Berserker: close-range kill restores 3% max HP
+  if (player && player.classId === 'berserker' && player.hp > 0) {
+    const kDist = Math.hypot(e.x - player.x, e.y - player.y);
+    if (kDist <= 220 || src === 'blade' || src === 'dash') {
+      const healAmt = Math.max(1, Math.round(player.maxHp * 0.03));
+      const beforeHp = player.hp;
+      player.hp = Math.min(player.maxHp, player.hp + healAmt);
+      if (player.hp > beforeHp) {
+        Vfx.addText(player.x, player.y - 28, `+${Math.round(player.hp - beforeHp)} 🩸`, '#ff6b6b', 12);
+      }
+    }
+  }
 
   const coinMult = (difficulty ? 1.6 : 1) * (1 + getStyle().coin + getAffixCoinBonus());
   const cVal = Math.round((e.type === 'golden' ? 130 : e.type === 'boss' ? 240 : e.type === 'miniboss' ? 80 : e.type === 'shield' ? 14 : 5) * coinMult);
@@ -1143,12 +1230,16 @@ const explodeAt = (x, y, r, dmg, wId, src, shieldMult = 1.2, elem = null) => {
     }
   }
   for (let i = barrels.length - 1; i >= 0; i--) {
-    if (Math.hypot(barrels[i].x - x, barrels[i].y - y) < r + barrels[i].r) detonateBarrel(i);
+    const brl = barrels[i];
+    if (!brl) continue;
+    if (Math.hypot(brl.x - x, brl.y - y) < r + brl.r) detonateBarrel(i);
   }
   for (let i = supplyCrates.length - 1; i >= 0; i--) {
-    if (Math.hypot(supplyCrates[i].x - x, supplyCrates[i].y - y) < r + supplyCrates[i].r) {
-      supplyCrates[i].hp -= dmg; supplyCrates[i].flash = 0.08;
-      if (supplyCrates[i].hp <= 0) destroySupplyCrate(i);
+    const sc = supplyCrates[i];
+    if (!sc) continue;
+    if (Math.hypot(sc.x - x, sc.y - y) < r + sc.r) {
+      sc.hp -= dmg; sc.flash = 0.08;
+      if (sc.hp <= 0) destroySupplyCrate(i);
     }
   }
 };
@@ -1196,10 +1287,31 @@ const hitPlayer = (dmg) => {
     }
     return;
   }
-  const red = 1 - save.upg.tier * 0.06;
+  const cls = getPlayerClass();
+  const red = (1 - save.upg.tier * 0.06) * cls.dmgTakenMult;
   const glassMult = hasAffix('glassCannon') ? 2.0 : 1;
-  const d = Math.max(4, Math.round(dmg * red * (difficulty ? 1.25 : 1) * glassMult));
-  player.invuln = 0.48; Vfx.setShake(8.5); player.hp -= d;
+  let d = Math.max(4, Math.round(dmg * red * (difficulty ? 1.25 : 1) * glassMult));
+  player.invuln = 0.48;
+  player.shieldDelay = 6.0;
+  player.shieldRecharging = false;
+
+  // Aegis Vanguard: Personal Energy Shield absorbs damage first
+  if (player.maxShield > 0 && player.shield > 0) {
+    const absorbed = Math.min(player.shield, d);
+    player.shield = Math.max(0, player.shield - absorbed);
+    d -= absorbed;
+    Vfx.setShake(5.5);
+    Vfx.addBurst(player.x, player.y, '#34d399', 10, 180);
+    if (player.shield <= 0) {
+      Vfx.addShockwave(player.x, player.y, 110, '#34d399', { lineWidth: 5, life: 0.3 });
+      Vfx.addText(player.x, player.y - 34, '🛡️ 能量護盾破裂！', '#6ee7b7', 14);
+    } else if (d <= 0) {
+      Vfx.addText(player.x, player.y - 30, `🛡️ -${Math.round(absorbed)}`, '#6ee7b7', 13);
+      return;
+    }
+  }
+
+  Vfx.setShake(8.5); player.hp -= d;
   if (styleTier > 0) { styleTier--; styleMeter = 40; AudioSys.setTempoBoost(styleTier >= 4 ? 1.12 : 1.0); }
   Vfx.addBurst(player.x, player.y, '#ff1744', 9, 170);
   if (player.hp <= 0) { player.hp = 0; finishStage(false); }
@@ -1489,6 +1601,8 @@ const update = (rawDt) => {
 
   // Player Timers & Silky Frame-Rate Independent Velocity Smoothing
   if (player.fireCd > 0) player.fireCd -= simDt;
+  if (player.bladeCd > 0) player.bladeCd = Math.max(0, player.bladeCd - simDt);
+  if (player.bladeSwing > 0) player.bladeSwing = Math.max(0, player.bladeSwing - simDt);
   if (player.dashCd > 0) player.dashCd = Math.max(0, player.dashCd - simDt);
   if (player.sub1Cd > 0) player.sub1Cd = Math.max(0, player.sub1Cd - simDt);
   if (player.sub2Cd > 0) player.sub2Cd = Math.max(0, player.sub2Cd - simDt);
@@ -1502,9 +1616,49 @@ const update = (rawDt) => {
   if (player.frenzyTime > 0) player.frenzyTime = Math.max(0, player.frenzyTime - simDt);
   if (player.webSlow > 0) player.webSlow = Math.max(0, player.webSlow - simDt);
 
+  // Aegis Vanguard: Auto-regenerating Personal Energy Shield (recharges after 6s without taking damage)
+  if (player.maxShield > 0 && player.shield < player.maxShield) {
+    if (player.shieldDelay > 0) {
+      player.shieldDelay = Math.max(0, player.shieldDelay - simDt);
+      player.shieldRecharging = false;
+    } else {
+      player.shieldRecharging = true;
+      player.shield = Math.min(player.maxShield, player.shield + player.maxShield * 0.25 * simDt);
+      if (player.shield >= player.maxShield) player.shieldRecharging = false;
+    }
+  } else {
+    player.shieldRecharging = false;
+  }
+
+  // Ghost Sniper: Hologram Decoy timer
+  if (hologram) {
+    hologram.life -= simDt;
+    if (hologram.life <= 0) {
+      Vfx.addBurst(hologram.x, hologram.y, '#00e5ff', 8, 140);
+      hologram = null;
+    }
+  }
+
   if (player.dashTime > 0) {
     player.dashTime -= simDt;
     player.afterimages.push({ x: player.x, y: player.y, life: 0.16 });
+    // Inferno Berserker: Flame Ram dash collides & scorches enemies in path
+    if (player.classId === 'berserker' && !bossKillSeq) {
+      for (const e of [...enemies]) {
+        if (e.dying || (player.dashHitSet && player.dashHitSet.has(e))) continue;
+        if (Math.hypot(e.x - player.x, e.y - player.y) < e.r + player.r + 22) {
+          if (player.dashHitSet) player.dashHitSet.add(e);
+          const ramDmg = 95 * getDmgMult();
+          damageEnemy(e, ramDmg, -1, 'dash', 2.0, e.x, e.y, 'fire');
+          Vfx.addBurst(e.x, e.y, '#ff5722', 10, 220);
+          Vfx.addText(e.x, e.y - 30, '🔥 烈焰撞擊!', '#ff9100', 15);
+          if (e.type !== 'boss' && e.type !== 'miniboss') {
+            const ka = Math.atan2(e.y - player.y, e.x - player.x);
+            moveWithWallSlide(e, Math.cos(ka) * 40, Math.sin(ka) * 40);
+          }
+        }
+      }
+    }
   } else {
     const kbX = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
     const kbY = (keys.KeyS || keys.ArrowDown ? 1 : 0) - (keys.KeyW || keys.ArrowUp ? 1 : 0);
@@ -1829,6 +1983,61 @@ const update = (rawDt) => {
     }
   }
 
+  // Inferno Berserker: Crimson Plasma Greatblade Waves (damage enemies & slice enemy bullets)
+  for (let i = slashWaves.length - 1; i >= 0; i--) {
+    const sw = slashWaves[i];
+    sw.x += sw.vx * simDt;
+    sw.y += sw.vy * simDt;
+    sw.life -= simDt;
+    // Slice enemy bullets in wave radius
+    for (let bi = eBullets.length - 1; bi >= 0; bi--) {
+      const eb = eBullets[bi];
+      if (Math.hypot(eb.x - sw.x, eb.y - sw.y) < sw.r + eb.r) {
+        Vfx.addBurst(eb.x, eb.y, '#ff6d00', 3, 130);
+        eBullets.splice(bi, 1);
+        addStyle(2);
+      }
+    }
+    // Damage enemies in wave radius (once per wave)
+    for (const e of [...enemies]) {
+      if (e.dying || sw.hitSet.has(e)) continue;
+      if (Math.hypot(e.x - sw.x, e.y - sw.y) < sw.r + e.r) {
+        sw.hitSet.add(e);
+        damageEnemy(e, sw.dmg, -1, 'blade', 1.6, sw.x, sw.y, 'fire');
+        Vfx.addBurst(e.x, e.y, '#ff1744', 5, 160);
+      }
+    }
+    // Damage boss constructs, barrels, and supply crates
+    const bossForWave = enemies.find(e => e.type === 'boss' && !e.dying);
+    if (bossForWave) {
+      for (const c of [...getBossConstructs(bossForWave)]) {
+        if (!sw.hitSet.has(c) && Math.hypot(c.x - sw.x, c.y - sw.y) < sw.r + c.r) {
+          sw.hitSet.add(c);
+          damageBossConstruct(bossForWave, c, sw.dmg, bossConstructHooks);
+        }
+      }
+    }
+    for (let bi = barrels.length - 1; bi >= 0; bi--) {
+      const brl = barrels[bi];
+      if (!brl) continue;
+      if (!sw.hitSet.has(brl) && Math.hypot(brl.x - sw.x, brl.y - sw.y) < sw.r + brl.r) {
+        sw.hitSet.add(brl);
+        brl.hp -= sw.dmg;
+        if (brl.hp <= 0) detonateBarrel(bi);
+      }
+    }
+    for (let si = supplyCrates.length - 1; si >= 0; si--) {
+      const sc = supplyCrates[si];
+      if (!sc) continue;
+      if (!sw.hitSet.has(sc) && Math.hypot(sc.x - sw.x, sc.y - sw.y) < sw.r + sc.r) {
+        sw.hitSet.add(sc);
+        sc.hp -= sw.dmg; sc.flash = 0.08;
+        if (sc.hp <= 0) destroySupplyCrate(si);
+      }
+    }
+    if (sw.life <= 0) slashWaves.splice(i, 1);
+  }
+
   // Zones & Beams
   for (let i = zones.length - 1; i >= 0; i--) {
     const z = zones[i]; z.life -= simDt; z.tick -= simDt;
@@ -1890,7 +2099,8 @@ const update = (rawDt) => {
     if (e.auraT > 0) { e.auraT -= simDt; if (e.auraT <= 0) e.aura = null; }
 
     const spd = e.spd * (e.slow > 0 ? 0.5 : 1);
-    const dx = player.x - e.x, dy = player.y - e.y, d = Math.max(0.001, Math.hypot(dx, dy));
+    const aimTarget = (hologram && e.type !== 'golden') ? hologram : player;
+    const dx = aimTarget.x - e.x, dy = aimTarget.y - e.y, d = Math.max(0.001, Math.hypot(dx, dy));
     e.ang = Math.atan2(dy, dx);
 
     if (e.type === 'boss') {
@@ -1922,7 +2132,8 @@ const update = (rawDt) => {
         }
       }
     }
-    if (d < e.r + player.r && player.invuln <= 0 && e.type !== 'golden') hitPlayer(e.type === 'boss' ? 24 : e.type === 'bomber' ? 22 : 14);
+    const distToPlayer = Math.hypot(player.x - e.x, player.y - e.y);
+    if (distToPlayer < e.r + player.r && player.invuln <= 0 && e.type !== 'golden') hitPlayer(e.type === 'boss' ? 24 : e.type === 'bomber' ? 22 : 14);
   }
 
   // Enemy Bullets + Graze (Turbo affix boosts enemy bullet speed by +30%)
@@ -1989,10 +2200,27 @@ const setBtnCd = (id, cd, max) => {
 const updateHUD = () => {
   document.getElementById('hpFill').style.width = (player.hp / Math.max(1, player.maxHp) * 100) + '%';
   document.getElementById('hpTxt').textContent = Math.ceil(player.hp);
+  const shRow = document.getElementById('hudShieldRow');
+  if (shRow) {
+    const hasSh = player.maxShield > 0;
+    shRow.classList.toggle('hidden', !hasSh);
+    if (hasSh) {
+      const shFill = document.getElementById('shFill');
+      const shTxt = document.getElementById('shTxt');
+      if (shFill) {
+        shFill.style.width = Math.max(0, Math.min(100, (player.shield / Math.max(1, player.maxShield)) * 100)) + '%';
+        shFill.classList.toggle('recharging', Boolean(player.shieldRecharging));
+      }
+      if (shTxt) shTxt.textContent = Math.ceil(player.shield);
+    }
+  }
   document.getElementById('ovFill').style.width = (player.ovTime / 5.0 * 100) + '%';
   document.getElementById('ovTxt').textContent = player.ovTime > 0 ? `${player.ovTime.toFixed(1)}s` : '待命';
   document.getElementById('qdBuff').classList.toggle('hidden', player.quickDrawTimer <= 0);
-  if (player.quickDrawTimer > 0) document.getElementById('qdBuff').textContent = `⚡ 快拔 +35% (${player.quickDrawTimer.toFixed(1)}s)`;
+  if (player.quickDrawTimer > 0) {
+    const qdPct = Math.round((0.35 + getPlayerClass().quickDrawExtra) * 100);
+    document.getElementById('qdBuff').textContent = `⚡ 快拔 +${qdPct}% (${player.quickDrawTimer.toFixed(1)}s)`;
+  }
 
   const fEl = document.getElementById('frenzyBuff');
   if (fEl) {
@@ -2144,43 +2372,13 @@ const drawDrone = (d) => {
 };
 
 const drawSlayer = (p) => {
-  for (const a of p.afterimages) {
-    ctx.fillStyle = `rgba(0,229,255,${Math.max(0, a.life * 2.2)})`;
-    ctx.beginPath(); safeArc(ctx, a.x, a.y - 10, 16); ctx.fill();
-  }
-  ctx.fillStyle = 'rgba(0,0,0,0.52)'; ctx.beginPath(); ctx.ellipse(p.x, p.y + 12, 18, 9, 0, 0, Math.PI * 2); ctx.fill();
-  if (droneState && droneState.overloadTimer > 0) {
-    if (droneState.id === 'medic') {
-      ctx.fillStyle = 'rgba(74,222,128,0.12)';
-      ctx.beginPath(); safeArc(ctx, p.x, p.y - 8, 86 + Math.sin(runTime * 10) * 5); ctx.fill();
-      ctx.strokeStyle = 'rgba(74,222,128,0.72)'; ctx.lineWidth = 2.5;
-      ctx.stroke();
-    } else if (droneState.id === 'aegis') {
-      ctx.strokeStyle = 'rgba(0,229,255,0.75)'; ctx.lineWidth = 3;
-      ctx.beginPath(); safeArc(ctx, p.x, p.y - 8, 66 + Math.sin(runTime * 16) * 6); ctx.stroke();
-    }
-  }
-  if (p.ovTime > 0 || p.berserk > 0 || p.frenzyTime > 0 || p.inAltar || p.quickDrawTimer > 0) {
-    ctx.strokeStyle = p.frenzyTime > 0 ? '#ff6d00' : (p.ovTime > 0 || p.inAltar || p.quickDrawTimer > 0) ? '#ffe600' : '#ff3d00';
-    ctx.lineWidth = 3;
-    ctx.beginPath(); safeArc(ctx, p.x, p.y - 10, 27 + Math.sin(runTime * 18) * 3); ctx.stroke();
-  }
-  if (droneState && droneState.id === 'aegis' && droneState.shieldReady) {
-    ctx.strokeStyle = 'rgba(0,229,255,0.82)'; ctx.lineWidth = 2.5;
-    ctx.beginPath(); safeArc(ctx, p.x, p.y - 10, 32 + Math.sin(runTime * 6) * 2); ctx.stroke();
-    ctx.fillStyle = 'rgba(0,229,255,0.08)'; ctx.fill();
-  }
-  const tierCol = ['#4a5d4e','#2e7d5b','#0284c7','#7c3aed','#ea580c','#eab308'][save.upg.tier] || '#4a5d4e';
-  ctx.fillStyle = '#1f2428'; ctx.fillRect(p.x - 9, p.y + 2, 6, 10); ctx.fillRect(p.x + 3, p.y + 2, 6, 10);
-  ctx.fillStyle = tierCol; ctx.fillRect(p.x - 13, p.y - 22, 26, 25);
-  ctx.fillStyle = '#20242a'; ctx.fillRect(p.x - 18, p.y - 21, 7, 15); ctx.fillRect(p.x + 11, p.y - 21, 7, 15);
-  ctx.fillStyle = '#2b3830'; ctx.beginPath(); safeArc(ctx, p.x, p.y - 26, 11); ctx.fill();
-  ctx.fillStyle = p.ovTime > 0 ? '#ffe600' : '#00e5ff'; ctx.fillRect(p.x - 6, p.y - 28, 12, 4);
-  ctx.save(); ctx.translate(p.x, p.y - 10); ctx.rotate(p.ang);
-  ctx.fillStyle = '#18181e'; ctx.fillRect(4, -4, 24, 8);
-  ctx.fillStyle = p.ovTime > 0 ? '#ffe600' : WEAPONS[p.wIdx].col; ctx.fillRect(15, -2, 13, 4);
-  if (p.muzzle > 0) { ctx.fillStyle = '#fff59d'; ctx.beginPath(); safeArc(ctx, 30, 0, 9); ctx.fill(); }
-  ctx.restore();
+  drawPlayerMech(ctx, p, {
+    classId: p.classId || save.playerClass,
+    armorTier: save.upg.tier,
+    weaponCol: (WEAPONS[p.wIdx] && WEAPONS[p.wIdx].col) || '#ff6d3d',
+    runTime,
+    droneState
+  });
 };
 
 const drawEnemy = (e) => {
@@ -2291,12 +2489,14 @@ const render = () => {
     ...enemies.map(e => ({ y: e.y, fn: () => drawEnemy(e) })),
     { y: player.y, fn: () => drawSlayer(player) }
   ];
+  if (hologram) drawList.push({ y: hologram.y, fn: () => drawHologramDecoy(ctx, hologram, runTime) });
   if (droneState) drawList.push({ y: droneState.y + 1, fn: () => drawDrone(droneState) });
   drawList.sort((a, b) => a.y - b.y);
   for (const item of drawList) item.fn();
   renderBossConstructs(ctx, boss, runTime);
 
   Vfx.renderBeams(ctx);
+  for (const sw of slashWaves) drawSlashWave(ctx, sw);
 
   for (const b of bullets) { ctx.fillStyle = b.col; ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r); ctx.fill(); }
   for (const b of eBullets) { ctx.fillStyle = b.col; ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r); ctx.fill(); }
@@ -2306,7 +2506,8 @@ const render = () => {
   if (highLighting) {
     Vfx.renderDynamicLighting(ctx, cam, W, H, {
       stageObj, player, bullets, eBullets, zones, altar, supplyCrates,
-      activeEvent, mines, pickups, pillars, boss, bossKillSeq, runTime
+      activeEvent, mines, pickups, pillars, boss, bossKillSeq, runTime,
+      hologram, slashWaves
     });
   }
   Vfx.renderShockwaves(ctx);
@@ -2452,6 +2653,16 @@ const renderBountyGallery = () => {
 };
 
 const renderPauseBuild = () => {
+  const cEl = document.getElementById('pauseClass');
+  if (cEl && player) {
+    const cls = getPlayerClass();
+    cEl.innerHTML = `
+      <div><b style="color:${cls.col}">${cls.ico} ${cls.name}</b>（${cls.role}）</div>
+      <div style="font-size:11px;color:#e5d8d0;margin-top:3px">${cls.tags.join(' ｜ ')}</div>
+      <div style="font-size:11px;color:var(--muted);margin-top:3px">${cls.desc}</div>
+    `;
+  }
+
   const wEl = document.getElementById('pauseWeapon');
   if (wEl && player) {
     const w = WEAPONS[player.wIdx] || WEAPONS[0];
@@ -2519,9 +2730,48 @@ const closePauseModal = () => {
   toast('繼續戰鬥！');
 };
 
+const renderClassSelector = () => {
+  const grid = document.getElementById('classGrid');
+  const hint = document.getElementById('classSelectedHint');
+  const curCls = PLAYER_CLASSES.find(c => c.id === save.playerClass) || PLAYER_CLASSES[0];
+  if (hint) hint.textContent = `當前：${curCls.ico} ${curCls.name}（${curCls.role}）`;
+  if (!grid) return;
+  grid.innerHTML = PLAYER_CLASSES.map(c => {
+    const isSel = c.id === curCls.id;
+    return `<div class="class-card ${isSel ? 'sel' : ''}" data-class="${c.id}" style="--class-col:${c.col}">
+      <div>
+        <div class="class-top">
+          <span class="class-name">${c.ico} ${c.name}</span>
+          <span class="class-role">${c.role}</span>
+        </div>
+        <div class="class-tags" style="margin-top:5px">
+          ${c.tags.map(t => `<span class="class-tag">${t}</span>`).join('')}
+        </div>
+        <div class="class-desc" style="margin-top:5px">${c.desc}</div>
+      </div>
+      <div class="class-foot">${isSel ? '✅ 出戰中' : '點擊切換出戰'}</div>
+    </div>`;
+  }).join('');
+  grid.querySelectorAll('.class-card').forEach(el => el.onclick = () => {
+    const nextId = el.dataset.class;
+    if (!PLAYER_CLASSES.some(c => c.id === nextId)) return;
+    if (save.playerClass !== nextId) {
+      save.playerClass = nextId;
+      saveNow();
+      AudioSys.sfx('swap');
+      const chosen = PLAYER_CLASSES.find(c => c.id === nextId);
+      renderHub();
+      toast(`已切換出戰職業：${chosen.ico} ${chosen.name}！`);
+    }
+  });
+};
+
 const renderHub = () => {
   document.getElementById('hubCoins').textContent = save.coins;
   document.getElementById('hubTier').textContent = `MK-${save.upg.tier + 1}`;
+  const curCls = PLAYER_CLASSES.find(c => c.id === save.playerClass) || PLAYER_CLASSES[0];
+  const hubClsEl = document.getElementById('hubClass');
+  if (hubClsEl) hubClsEl.textContent = `${curCls.ico} ${curCls.name}`;
   const eqDrone = getEquippedDrone();
   const hubDroneEl = document.getElementById('hubDrone');
   if (hubDroneEl) hubDroneEl.textContent = eqDrone ? `${eqDrone.def.ico} ${eqDrone.def.name.slice(0, 4)} Lv.${eqDrone.lv}` : '未裝備';
@@ -2537,6 +2787,7 @@ const renderHub = () => {
     titleTxt.textContent = activeTitle || '無';
   }
 
+  renderClassSelector();
   applySettingsUI();
   document.getElementById('endlessRecTxt').textContent = `最佳存活時間：${fmtTime(save.endlessBestTime)} ｜ 最高擊殺數：${save.endlessBestKills}`;
   renderAffixes();
@@ -2839,15 +3090,91 @@ const loop = (now) => {
 window.__HB_TEST__ = {
   getState: () => ({
     state, gameMode, act, kills, endlessBossKills,
+    playerClass: save.playerClass,
     bossKillLocked, stageSettled, hasBossKillSeq: Boolean(bossKillSeq),
     drone: droneState ? { id: droneState.id, lv: droneState.lv, overloadTimer: droneState.overloadTimer } : null,
     bountyBonus: getBountyBonus(),
     settings: { ...save.settings },
     runRunes: { ...runRunes },
-    player: player ? { x: player.x, y: player.y, r: player.r, hp: player.hp, maxHp: player.maxHp, wIdx: player.wIdx } : null,
+    hasHologram: Boolean(hologram),
+    hologramLife: hologram ? hologram.life : 0,
+    slashWaveCount: slashWaves.length,
+    player: player ? {
+      x: player.x, y: player.y, r: player.r, hp: player.hp, maxHp: player.maxHp,
+      classId: player.classId, shield: player.shield, maxShield: player.maxShield,
+      shieldDelay: player.shieldDelay, shieldRecharging: player.shieldRecharging,
+      wIdx: player.wIdx
+    } : null,
     pillars: pillars.map(p => ({ x: p.x, y: p.y, w: p.w, h: p.h })),
-    counts: { bullets: bullets.length, eBullets: eBullets.length, zones: zones.length, pickups: pickups.length, enemies: enemies.length }
+    counts: { bullets: bullets.length, eBullets: eBullets.length, zones: zones.length, pickups: pickups.length, enemies: enemies.length, slashWaves: slashWaves.length }
   }),
+  simulateClassTest: (classId) => {
+    if (!player || player.classId !== classId) return null;
+    if (classId === 'sniper') {
+      player.dashCd = 0;
+      const startX = player.x, startY = player.y;
+      doDash();
+      const hasDecoyImmediate = Boolean(hologram);
+      const decoyLifeImmediate = hologram ? hologram.life : 0;
+      for (let i = 0; i < 6; i++) update(0.04);
+      const dashDist = Math.hypot(player.x - startX, player.y - startY);
+      return { classId, hasDecoyImmediate, decoyLifeImmediate, dashDist, maxHp: player.maxHp };
+    }
+    if (classId === 'berserker') {
+      slashWaves = [];
+      player.bladeCd = 0;
+      player.fireCd = 0;
+      player.ang = 0;
+      eBullets = [
+        { x: player.x + 56, y: player.y, vx: -60, vy: 0, r: 6, dmg: 10, col: '#ff5252', life: 3 }
+      ];
+      firePrimary();
+      const wavesSpawned = slashWaves.length;
+      update(0.05);
+      const eBulletsAfterSlash = eBullets.length;
+      // Test Flame Ram dash damaging enemy in front
+      enemies = [];
+      spawnEnemy('shield', Math.min(WORLD_W - 80, player.x + 65), player.y);
+      const dummy = enemies[enemies.length - 1];
+      const dummyHpBefore = dummy.hp;
+      player.dashCd = 0;
+      player.ang = 0;
+      doDash();
+      for (let i = 0; i < 4; i++) update(0.04);
+      return {
+        classId, wavesSpawned, eBulletsAfterSlash,
+        rammedEnemy: dummy.hp < dummyHpBefore,
+        maxHp: player.maxHp
+      };
+    }
+    if (classId === 'vanguard') {
+      const maxSh = player.maxShield;
+      if (droneState && droneState.id === 'aegis') droneState.shieldReady = false;
+      player.invuln = 0;
+      const hpBefore = player.hp;
+      const shBefore = player.shield;
+      hitPlayer(25);
+      const shAfterHit = player.shield;
+      const hpAfterHit = player.hp;
+      const delayAfterHit = player.shieldDelay;
+      // Advance 6.5s without taking damage to verify auto-regeneration
+      enemies = []; eBullets = []; spawnTimer = 99;
+      player.invuln = 10;
+      for (let i = 0; i < 140; i++) update(0.05);
+      const shAfterRegen = player.shield;
+      // Verify drone overload duration +35% (5.4s)
+      save.drones.levels.vulcan = Math.max(1, save.drones.levels.vulcan || 0);
+      save.drones.equipped = 'vulcan';
+      initDroneForRun();
+      triggerDroneOverload();
+      const ovDur = droneState ? droneState.overloadTimer : 0;
+      return {
+        classId, maxHp: player.maxHp, maxSh, shBefore, shAfterHit,
+        hpBefore, hpAfterHit, delayAfterHit, shAfterRegen, ovDur
+      };
+    }
+    return null;
+  },
   getSave: () => JSON.parse(JSON.stringify(save)),
   normalizeSave,
   recordBountyProgress,
