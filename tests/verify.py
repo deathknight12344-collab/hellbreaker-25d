@@ -99,6 +99,12 @@ def run_static_checks() -> None:
     assert all(th in vfx_js for th in ("'bone'", "'quantum'", "'bloodmoon'", "'omega'")), "Missing v6.2 Stage 9-12 themes in vfx.js"
     assert all(k in bosses_js for k in ("boneSpike", "mirage", "bloodMoon", "batSpiral", "crossBeams")), "Missing v6.2 Stage 9-12 boss mechanics in bosses.js"
     assert ".chapter-group" in style_css and ".chapter-grid" in style_css, "Missing v6.2 chapter grouping CSS in style.css"
+    assert all(w in config_js for w in ("轉輪加特林", "幽能斬艦刀", "天網蜂群飛彈", "次元重力砲")), "Missing 4 new main weapons in config.js"
+    assert "SUB1_DEFS" in config_js and "SUB2_DEFS" in config_js, "Missing SUB1_DEFS / SUB2_DEFS in config.js"
+    assert "weakTxt" not in config_js and "弱點：" not in game_js, "Old boss weakness hints must be removed"
+    assert "triggerArmorBreakResonance" in game_js and "addResonance" in game_js, "Missing Armor-Break Resonance in game.js"
+    assert "subWeaponGrid" in html and "resWrap" in html, "Missing #subWeaponGrid or #resWrap in index.html"
+    assert ".subw-grid" in style_css and ".overlay .subw-card" in style_css, "Missing subweapon loadout CSS or mobile pan-y rule in style.css"
 
     print("  ✓ All static compliance checks passed.")
 
@@ -192,17 +198,26 @@ def run_browser_e2e(base_url: str) -> None:
         assert stage_count == 12, f"Expected 12 stage cards, found {stage_count}"
         hub_text = page.locator("#stageGrid").inner_text()
         assert "第 1 章 工業煉獄" in hub_text and "第 2 章 深淵要塞" in hub_text and "第 3 章 終焉星域" in hub_text
+        assert "弱點：" not in hub_text and "破甲共振" in hub_text, "Hub stages must use Armor-Break Resonance instead of old weakness text"
         assert page.locator("#hubCoins").inner_text().strip() == "200"
         assert page.locator("#hubTier").inner_text().strip() == "MK-1"
-        print("  ✓ Hub loaded cleanly under subpath (3 chapters, 12 stages rendered).")
+        print("  ✓ Hub loaded cleanly under subpath (3 chapters, 12 stages, Armor-Break Resonance UI rendered).")
 
-        # 2. Test Armory modal, coins, weapon unlock, Tactical Drones, and Weapon A/B Awakenings
+        # 2. Test Armory modal, coins, weapon unlock (12 weapons), Subweapon Loadout, Tactical Drones, and Weapon A/B Awakenings
         page.click("#btnOpenArmory")
         page.wait_for_selector("#armoryOverlay:not(.hidden)")
         page.click("#btnGiveCoins")
         page.click("#btnGiveCoins")
+        page.click("#btnGiveCoins")
         page.click("#btnUnlockAll")
-        assert int(page.locator("#armCoins").inner_text().strip()) >= 10200
+        assert int(page.locator("#armCoins").inner_text().strip()) >= 15200
+
+        # 2.0 Subweapon Loadout (#1 3-choose-1 & #2 3-choose-1)
+        assert page.locator("#subWeaponGrid .subw-card").count() == 6, "Expected 6 subweapon loadout cards (3 for #1, 3 for #2)"
+        page.click('#subWeaponGrid .subw-card[data-sub-slot="sub1"][data-sub-id="chainsaw"]')
+        page.click('#subWeaponGrid .subw-card[data-sub-slot="sub2"][data-sub-id="singularityMine"]')
+        assert page.locator('#subWeaponGrid .subw-card[data-sub-id="chainsaw"].sel').count() == 1
+        assert page.locator('#subWeaponGrid .subw-card[data-sub-id="singularityMine"].sel').count() == 1
 
         # 2a. Tactical Drones (3-choose-1 unlock, upgrade, equip switch)
         assert page.locator("#droneGrid .drone-card").count() == 3, "Expected 3 tactical drone cards"
@@ -212,8 +227,8 @@ def run_browser_e2e(base_url: str) -> None:
         page.click('#droneGrid button[data-drone-eq="aegis"]')
         assert page.locator('#droneGrid .drone-card[data-drone="aegis"].equipped').count() == 1
 
-        # 2b. Main Weapon max upgrade (Lv.5) & A/B awakening branch switching (Shotgun & Plasma)
-        assert page.locator("#weaponUpgGrid .wupg-card").count() == 8, "Expected 8 weapon upgrade cards"
+        # 2b. Main Weapon max upgrade (Lv.5) & A/B awakening branch switching (12 weapons)
+        assert page.locator("#weaponUpgGrid .wupg-card").count() == 12, "Expected 12 weapon upgrade cards"
         for _ in range(5):
             page.click('#weaponUpgGrid button[data-w-upg="0"]')
         page.wait_for_selector('#weaponUpgGrid button[data-w-br="0:B"]')
@@ -221,15 +236,15 @@ def run_browser_e2e(base_url: str) -> None:
         assert page.locator('#weaponUpgGrid button[data-w-br="0:B"].sel').count() == 1
 
         for _ in range(5):
-            page.click('#weaponUpgGrid button[data-w-upg="6"]')
-        page.wait_for_selector('#weaponUpgGrid button[data-w-br="6:A"]')
-        page.click('#weaponUpgGrid button[data-w-br="6:A"]')
-        assert page.locator('#weaponUpgGrid button[data-w-br="6:A"].sel').count() == 1
+            page.click('#weaponUpgGrid button[data-w-upg="8"]')
+        page.wait_for_selector('#weaponUpgGrid button[data-w-br="8:B"]')
+        page.click('#weaponUpgGrid button[data-w-br="8:B"]')
+        assert page.locator('#weaponUpgGrid button[data-w-br="8:B"].sel').count() == 1
 
         page.click("#btnCloseArmory")
         page.wait_for_selector("#armoryOverlay.hidden", state="attached")
         assert "電磁護盾" in page.locator("#hubDrone").inner_text()
-        print("  ✓ Armory modal, Tactical Drones (3-choose-1), and Weapon A/B Awakenings verified.")
+        print("  ✓ Armory modal, Subweapon Loadout, Tactical Drones (3-choose-1), and 12-Weapon A/B Awakenings verified.")
 
         # 2c. Toggle Inferno Affixes on Hub
         assert page.locator("#affixGrid .affix-chip").count() >= 3
@@ -240,24 +255,30 @@ def run_browser_e2e(base_url: str) -> None:
         assert "3 項詞綴" in affix_sum and "+145%" in affix_sum, f"Unexpected affix summary: {affix_sum}"
         print("  ✓ Inferno Affixes toggle and stacked coin bonus verified.")
 
-        # 3. Enter Campaign Stage 1 & verify gameplay, HUD, drone HUD, awakening tag, skills, and mobile touch
+        # 3. Enter Campaign Stage 1 & verify gameplay, HUD, subweapon button labels, 12 weapons, drone HUD, and mobile touch
         page.click('#stageGrid .stage-card[data-id="0"]')
         page.click("#btnStartStage")
         page.wait_for_selector("#hud:not(.hidden)")
         page.wait_for_selector("#hubOverlay.hidden", state="attached")
         assert "階段 1/4" in page.locator("#actTxt").inner_text()
-        assert page.locator("#weaponBar .w-slot").count() == 8
+        assert page.locator("#weaponBar .w-slot").count() == 12
+        assert page.locator("#weaponBar .w-weak").count() == 0, "Old weakness badges must not appear on weapon bar"
         assert page.locator("#weaponBar .w-branch-tag").count() >= 2
+        assert "鏈鋸波" in page.locator("#btnSub1").inner_text(), f"Expected #btnSub1 label updated, got {page.locator('#btnSub1').inner_text()}"
+        assert "黑洞雷" in page.locator("#btnSub2").inner_text(), f"Expected #btnSub2 label updated, got {page.locator('#btnSub2').inner_text()}"
         page.wait_for_selector("#droneHud:not(.hidden)")
 
-        # Exercise movement, skills, quick-draw swap, awakened weapon firing, and mobile touch events
+        # Exercise movement, skills, quick-draw swap, 12-weapon shortcuts (9, 0, -, =), and mobile touch events
         page.keyboard.down("KeyD")
-        page.wait_for_timeout(250)
+        page.wait_for_timeout(200)
         page.keyboard.press("ShiftLeft")
         page.keyboard.press("KeyQ")
         page.keyboard.press("KeyE")
         page.keyboard.press("KeyF")
-        page.keyboard.press("Digit7")
+        for key_code, exp_idx in [("Digit9", 8), ("Digit0", 9), ("Minus", 10), ("Equal", 11)]:
+            page.keyboard.press(key_code)
+            cur_w = page.evaluate("() => window.__HB_TEST__.getState().player.wIdx")
+            assert cur_w == exp_idx, f"Key {key_code} expected weapon {exp_idx}, got {cur_w}"
         page.wait_for_timeout(200)
         page.keyboard.up("KeyD")
 
@@ -385,24 +406,28 @@ def run_browser_e2e(base_url: str) -> None:
         page.click("#btnOpenArmory")
         page.wait_for_selector("#armoryOverlay:not(.hidden)")
         assert page.locator("#droneGrid .drone-card").count() == 3
-        assert page.locator("#weaponUpgGrid .wupg-card").count() == 8
+        assert page.locator("#subWeaponGrid .subw-card").count() == 6
+        assert page.locator("#weaponUpgGrid .wupg-card").count() == 12
+        legacy_sub = page.evaluate("() => window.__HB_TEST__.getSave().subWeapons")
+        assert legacy_sub == {"sub1": "missile", "sub2": "plasma"}, f"Unexpected legacy subWeapons default: {legacy_sub}"
         page.click("#btnCloseArmory")
         page.click("#btnStartStage")
         page.wait_for_selector("#hud:not(.hidden)")
         page.wait_for_timeout(400)
         print("  ✓ Legacy v4.7 localStorage save backward compatibility verified cleanly.")
 
-        # 7. Verify normalizeSave() edge cases (NaN, negative coins, corrupted upg/branches/affixes, Stage 9-12 cleared)
+        # 7. Verify normalizeSave() edge cases (NaN, negative coins, corrupted upg/branches/affixes/subWeapons, Stage 9-12 cleared)
         page.evaluate(
             """() => {
               const corrupted = {
                 coins: -999,
                 cleared: { "0": "S", "8": "S", "11": "A", "99": "HACK", "1": 123 },
-                unlocked: ["bad", -2, 99, 2],
+                unlocked: ["bad", -2, 99, 2, 11],
                 upg: { tier: -5, dmg: "NaN", spd: 999, cdr: null, crit: 3 },
                 drones: { equipped: "vulcan", levels: { vulcan: 0, medic: -1, aegis: 99 } },
-                weaponUpg: { "0": 99, "1": -3, "2": "NaN" },
-                weaponBranch: { "0": "b", "1": "INVALID", "2": null },
+                weaponUpg: { "0": 99, "1": -3, "2": "NaN", "11": 5 },
+                weaponBranch: { "0": "b", "1": "INVALID", "2": null, "11": "b" },
+                subWeapons: { sub1: "HACKED", sub2: 12345 },
                 affixes: ["doubleHorde", "nonexistent", "doubleHorde"],
                 endlessBestTime: -50,
                 endlessBestKills: "NaN"
@@ -416,50 +441,54 @@ def run_browser_e2e(base_url: str) -> None:
         assert norm["coins"] == 0, f"Expected negative coins clamped to 0, got {norm['coins']}"
         assert norm["cleared"] == {"0": "S", "8": "S", "11": "A"}, f"Unexpected sanitized cleared map: {norm['cleared']}"
         assert norm["upg"]["tier"] == 0 and norm["upg"]["dmg"] == 0 and norm["upg"]["spd"] == 6 and norm["upg"]["cdr"] == 0 and norm["upg"]["crit"] == 3
-        assert norm["unlocked"] == [0, 2], f"Unexpected unlocked list: {norm['unlocked']}"
+        assert norm["unlocked"] == [0, 2, 11], f"Unexpected unlocked list: {norm['unlocked']}"
         assert norm["drones"]["equipped"] is None and norm["drones"]["levels"]["aegis"] == 5
-        assert norm["weaponUpg"]["0"] == 5 and norm["weaponUpg"]["1"] == 0 and norm["weaponUpg"]["2"] == 0
-        assert norm["weaponBranch"]["0"] == "B" and norm["weaponBranch"]["1"] == "A" and norm["weaponBranch"]["2"] == "A"
+        assert norm["weaponUpg"]["0"] == 5 and norm["weaponUpg"]["1"] == 0 and norm["weaponUpg"]["2"] == 0 and norm["weaponUpg"]["11"] == 5
+        assert norm["weaponBranch"]["0"] == "B" and norm["weaponBranch"]["1"] == "A" and norm["weaponBranch"]["2"] == "A" and norm["weaponBranch"]["11"] == "B"
+        assert norm["subWeapons"] == {"sub1": "missile", "sub2": "plasma"}, f"Unexpected sanitized subWeapons: {norm['subWeapons']}"
         assert norm["affixes"] == ["doubleHorde"]
         assert norm["endlessBestTime"] == 0 and norm["endlessBestKills"] == 0
         # Also verify NaN coins falls back to default 200
         nan_res = page.evaluate("() => window.__HB_TEST__.normalizeSave({ coins: NaN })")
         assert nan_res["coins"] == 200, f"Expected NaN coins fallback 200, got {nan_res['coins']}"
-        print("  ✓ normalizeSave() edge cases (NaN, negative coins, corrupted fields) verified.")
+        print("  ✓ normalizeSave() edge cases (NaN, negative coins, corrupted subWeapons & 12-weapon fields) verified.")
 
-        # 8. Verify ALL 8 Weapons A/B Awakening persistence across reload & real firing differentiation
+        # 8. Verify ALL 12 Weapons A/B Awakening persistence, new weapon mechanics, Resonance, & all 6 Subweapons
         page.evaluate(
             """() => {
               const s = window.__HB_TEST__.getSave();
               s.coins = 50000;
               s.allUnlock = true;
-              for (let i = 0; i < 8; i++) {
+              for (let i = 0; i < 12; i++) {
                 s.weaponUpg[i] = 5;
                 s.weaponBranch[i] = (i % 2 === 0) ? 'B' : 'A';
               }
+              s.subWeapons = { sub1: 'arcChain', sub2: 'orbitalBarrage' };
               window.__HB_TEST__.setRawSaveAndHalt(s);
             }"""
         )
         page.goto(base_url, wait_until="networkidle")
         wait_for_hub_ready()
         reloaded_save = page.evaluate("() => window.__HB_TEST__.getSave()")
-        for wid in range(8):
+        for wid in range(12):
             expected_br = "B" if wid % 2 == 0 else "A"
             assert reloaded_save["weaponBranch"][str(wid)] == expected_br, f"Weapon {wid} branch lost after reload"
+        assert reloaded_save["subWeapons"] == {"sub1": "arcChain", "sub2": "orbitalBarrage"}, "Subweapon loadout lost after reload"
 
         # Test UI toggle in Armory -> reload -> verify persistence
         page.click("#btnOpenArmory")
         page.wait_for_selector("#armoryOverlay:not(.hidden)")
         page.click('#weaponUpgGrid button[data-w-br="0:A"]')
-        page.click('#weaponUpgGrid button[data-w-br="7:B"]')
+        page.click('#weaponUpgGrid button[data-w-br="11:B"]')
+        page.click('#subWeaponGrid .subw-card[data-sub-slot="sub1"][data-sub-id="chainsaw"]')
+        page.click('#subWeaponGrid .subw-card[data-sub-slot="sub2"][data-sub-id="singularityMine"]')
         page.goto(base_url, wait_until="networkidle")
         wait_for_hub_ready()
         after_toggle = page.evaluate("() => window.__HB_TEST__.getSave()")
-        assert after_toggle["weaponBranch"]["0"] == "A" and after_toggle["weaponBranch"]["7"] == "B"
+        assert after_toggle["weaponBranch"]["0"] == "A" and after_toggle["weaponBranch"]["11"] == "B"
+        assert after_toggle["subWeapons"] == {"sub1": "chainsaw", "sub2": "singularityMine"}
 
-        # Enter combat & verify ALL 8 weapons x BOTH A and B branches fire differentiated projectiles
-        page.click("#btnStartStage")
-        page.wait_for_selector("#hud:not(.hidden)")
+        # Enter combat & verify ALL 12 weapons x BOTH A and B branches fire differentiated projectiles
         expected_awakenings = {
             0: ("dragonsBreath", "heavySlug"),
             1: ("burstVolley", "homingNeedles"),
@@ -469,8 +498,12 @@ def run_browser_e2e(base_url: str) -> None:
             5: ("clusterRocket", "thermobaric"),
             6: ("chainArc", "megaOrb"),
             7: ("gravityWell", "binaryCollapse"),
+            8: ("incendiaryBelt", "twinRotary"),
+            9: ("phantomCrescent", "voidCleaver"),
+            10: ("hiveBarrage", "empTorpedo"),
+            11: ("eventHorizon", "chronoPulse"),
         }
-        # Switch each weapon A & B, reload to verify persistence, and verify actual fireWeaponSnapshot()
+        # Switch each weapon A & B, reload on boundary/new weapons + verify all 24 fireWeaponSnapshot()
         for wid, (awk_a, awk_b) in expected_awakenings.items():
             for br, expected_awk in [("A", awk_a), ("B", awk_b)]:
                 page.evaluate(
@@ -521,7 +554,71 @@ def run_browser_e2e(base_url: str) -> None:
                     assert snap[0]["gravityWell"] is True
                 elif expected_awk == "binaryCollapse":
                     assert len(snap) == 2 and snap[0]["blast"] == 125
-        print("  ✓ All 8 primary weapons x A/B awakening branches persisted & fired with differentiated trajectories.")
+                elif expected_awk == "incendiaryBelt":
+                    assert snap[0]["shieldMult"] >= 1.35
+                elif expected_awk == "twinRotary":
+                    assert len(snap) == 2
+                elif expected_awk == "phantomCrescent":
+                    assert len(snap) == 3 and snap[0]["bladeWave"] is True and snap[0]["sliceBullets"] is True
+                elif expected_awk == "voidCleaver":
+                    assert snap[0]["bladeWave"] is True and snap[0]["r"] >= 26 and snap[0]["ignoreBlock"] is True
+                elif expected_awk == "hiveBarrage":
+                    assert len(snap) == 7 and snap[0]["swarm"] is True and snap[0]["homing"] is True
+                elif expected_awk == "empTorpedo":
+                    assert len(snap) == 3 and snap[0]["blast"] >= 96 and snap[0]["shieldMult"] >= 2.0 and snap[0]["chainArc"] == 2
+                elif expected_awk == "eventHorizon":
+                    assert snap[0]["gravityCannon"] is True and snap[0]["collapseR"] >= 210 and snap[0]["collapseCryo"] is True
+                elif expected_awk == "chronoPulse":
+                    assert snap[0]["gravityCannon"] is True and snap[0]["blast"] == 92 and snap[0]["shieldMult"] >= 2.0
+        print("  ✓ All 12 primary weapons x A/B awakening branches (24 variants) persisted & fired with differentiated trajectories.")
+
+        # 8b. Verify 4 new weapon mechanics (Gatling spin-up, Blade bullet slicing, Swarm multi-target, Gravity delayed collapse)
+        nw_res = page.evaluate("() => window.__HB_TEST__.simulateNewWeaponsTest()")
+        assert nw_res and nw_res["spunCd"] < nw_res["firstCd"] and nw_res["spunVal"] >= 0.8, f"Gatling spin-up failed: {nw_res}"
+        assert nw_res["bladeCount"] >= 1 and nw_res["eBulletsAfterBlade"] == 0, f"Blade wave bullet slicing failed: {nw_res}"
+        assert nw_res["swarmCount"] >= 3 and nw_res["uniqueTargets"] >= 2, f"Swarm multi-target homing failed: {nw_res}"
+        assert nw_res["collapseCreated"] is True and nw_res["collapseDamaged"] is True, f"Gravity Cannon spatial collapse failed: {nw_res}"
+        print("  ✓ 4 new main weapons mechanics (Gatling spin-up, Blade slicing, Swarm multi-target, Gravity collapse) verified.")
+
+        # 8c. Verify universal Armor-Break Resonance (AoE true damage + 4s +25% vuln + 100% base damage on bosses)
+        res_test = page.evaluate("() => window.__HB_TEST__.simulateResonanceTest()")
+        assert res_test and res_test["trueDmgDealt"] >= 60 and res_test["aoeTrueDmgDealt"] >= 70, f"Resonance true dmg failed: {res_test}"
+        assert res_test["vulnPrimary"] == 4.0 and res_test["vulnNeighbor"] == 4.0, f"Resonance 4s vulnTimer failed: {res_test}"
+        assert 1.2 <= res_test["vulnRatio"] <= 1.3, f"Expected +25% vulnerability ratio ~1.25, got {res_test}"
+        assert res_test["bossDmgW0"] == res_test["bossDmgW8"] == res_test["bossDmgW11"], f"Boss damage should be equal 100% across weapons: {res_test}"
+        print("  ✓ Armor-Break Resonance detonation (+25% vuln 4s, AoE true dmg, 100% universal boss dmg) verified.")
+
+        # 8d. Verify all 6 Subweapon skills (#1 x3 & #2 x3) execution, HUD label sync, & Drone Overload synergy
+        for slot, sub_id, expected_lbl in [
+            ("sub1", "missile", "微飛彈"),
+            ("sub1", "chainsaw", "鏈鋸波"),
+            ("sub1", "arcChain", "電弧鏈"),
+            ("sub2", "plasma", "電漿砲"),
+            ("sub2", "singularityMine", "黑洞雷"),
+            ("sub2", "orbitalBarrage", "高爆幕"),
+        ]:
+            sw_res = page.evaluate("([sl, id]) => window.__HB_TEST__.simulateSubWeaponTest(sl, id)", [slot, sub_id])
+            assert sw_res and expected_lbl in sw_res["btnText"], f"Subweapon {slot}/{sub_id} HUD label mismatch: {sw_res}"
+            assert sw_res["e0Dmg"] > 0, f"Subweapon {slot}/{sub_id} dealt no damage: {sw_res}"
+            if sub_id == "chainsaw":
+                assert sw_res["hpDelta"] > 0 and sw_res["eBulletsRemaining"] == 0, f"Chainsaw lifesteal/slice failed: {sw_res}"
+            elif sub_id == "arcChain":
+                assert sw_res["e0Stunned"] is True and sw_res["e1Dmg"] > 0, f"Arc Chain bounce/stun failed: {sw_res}"
+            elif sub_id == "singularityMine":
+                assert sw_res["minesAfter"] >= 1 and sw_res["ovTimer"] > 0, f"Singularity Mine / Drone Overload failed: {sw_res}"
+            elif sub_id == "orbitalBarrage":
+                assert sw_res["bulletsAfter"] >= 6 and sw_res["ovTimer"] > 0, f"Orbital Barrage / Drone Overload failed: {sw_res}"
+            elif sub_id == "plasma":
+                assert sw_res["ovTimer"] > 0, f"Plasma Drone Overload failed: {sw_res}"
+        # Restore default subweapons for subsequent tests
+        page.evaluate(
+            """() => {
+              const s = window.__HB_TEST__.getSave();
+              s.subWeapons = { sub1: 'missile', sub2: 'plasma' };
+              window.__HB_TEST__.setRawSaveAndHalt(s);
+            }"""
+        )
+        print("  ✓ All 6 customizable Subweapon skills (#1 x3, #2 x3), HUD labels & Drone Overload synergy verified.")
 
         # 9. Verify Stage 8 Black Hole gravity pull + cover collision boundary & Boss Death Single-Lock (2 consecutive boss kills)
         for boss_stage_id in [0, 7]:
@@ -748,12 +845,14 @@ def run_browser_e2e(base_url: str) -> None:
         assert scroll_check["noHorizOverflow"], f"Hub panel overflowed horizontally on 390x664 mobile: {scroll_check}"
         assert scroll_check["canScroll"] and scroll_check["scrolledTop"] > 0, f"Hub panel did not scroll on 390x664 mobile: {scroll_check}"
 
-        # Open Armory on mobile, verify scrolling to bottom weapon cards & audio unlock on tap
+        # Open Armory on mobile, verify scrolling to bottom weapon cards (12 weapons + subweapon loadout) & audio unlock on tap
         m_page.click("#btnOpenArmory")
         m_page.wait_for_selector("#armoryOverlay:not(.hidden)")
         arm_scroll = m_page.evaluate(
             """() => {
               const panel = document.querySelector('#armoryOverlay .panel');
+              const subCard = document.querySelector('#subWeaponGrid .subw-card');
+              const wCard = document.querySelector('#weaponUpgGrid .wupg-card');
               panel.scrollTop = panel.scrollHeight;
               document.dispatchEvent(new Event('visibilitychange'));
               window.dispatchEvent(new Event('pageshow'));
@@ -761,10 +860,18 @@ def run_browser_e2e(base_url: str) -> None:
               return {
                 canScroll: panel.scrollHeight > panel.clientHeight,
                 scrolledTop: panel.scrollTop,
+                noHorizOverflow: panel.scrollWidth <= panel.clientWidth + 2,
+                subTouchAction: subCard ? getComputedStyle(subCard).touchAction : '',
+                wTouchAction: wCard ? getComputedStyle(wCard).touchAction : '',
+                wCount: document.querySelectorAll('#weaponUpgGrid .wupg-card').length,
+                subCount: document.querySelectorAll('#subWeaponGrid .subw-card').length,
                 audioState: window.__HB_TEST__.getAudioState()
               };
             }"""
         )
+        assert arm_scroll["wCount"] == 12 and arm_scroll["subCount"] == 6, f"Unexpected mobile Armory card counts: {arm_scroll}"
+        assert "pan-y" in arm_scroll["subTouchAction"] and "pan-y" in arm_scroll["wTouchAction"], f"Armory cards missing pan-y: {arm_scroll}"
+        assert arm_scroll["noHorizOverflow"], f"Armory overflowed horizontally on 390x664 mobile: {arm_scroll}"
         assert arm_scroll["canScroll"] and arm_scroll["scrolledTop"] > 0, f"Armory panel did not scroll on mobile: {arm_scroll}"
         assert arm_scroll["audioState"] != "uninitialized", f"AudioContext did not initialize on mobile tap: {arm_scroll}"
         m_page.click("#btnCloseArmory")

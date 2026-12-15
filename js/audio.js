@@ -968,6 +968,34 @@ export const AudioSys = (() => {
         noise(now, 0.32, 0.13, { pink: true, filterType: 'bandpass', f0: 1800, f1: 180, q: 1.5 });
         break;
 
+      case 8: // 轉輪加特林 — 高轉速金屬機砲擊發 + 清脆彈殼彈跳
+        tone(now, 'sawtooth', 260, 72, 0.048, 0.10, { dist: curveCrunch, filterType: 'bandpass', filterFreq: 1450, filterQ: 1.3 });
+        tone(now, 'square', 820, 220, 0.032, 0.055);
+        noise(now, 0.04, 0.085, { filterType: 'bandpass', f0: 2400, f1: 720, q: 1.0 });
+        break;
+
+      case 9: // 幽能斬艦刀 — 銳利幽能劍氣破空呼嘯 + 晶體共鳴金屬音
+        tone(now, 'sawtooth', 1480, 320, 0.14, 0.095, { dist: curveLead, filterType: 'bandpass', filterFreq: 2100, filterQ: 1.8 });
+        tone(now, 'triangle', 2650, 960, 0.12, 0.07);
+        noise(now, 0.13, 0.11, { filterType: 'highpass', f0: 3200, f1: 1100, q: 1.2 });
+        break;
+
+      case 10: // 天網蜂群飛彈 — 鎖定電子音 + 多枚微飛彈交錯點火呼嘯
+        tone(now, 'sine', 1680, 2340, 0.04, 0.065);
+        for (let i = 0; i < 3; i++) {
+          const d = i * 0.032;
+          tone(now, 'sawtooth', 420 + i * 95, 160, 0.10, 0.075, { delay: d, dist: curveBass });
+          noise(now, 0.11, 0.08, { delay: d, filterType: 'bandpass', f0: 1500 + i * 260, f1: 2900, q: 1.6 });
+        }
+        break;
+
+      case 11: // 次元重力砲 — 深層空間彎曲重低音 + 重力場脈衝塌縮
+        tone(now, 'sine', 124, 30, 0.28, 0.22);
+        tone(now, 'triangle', 540, 110, 0.22, 0.10, { dist: curveBass, filterType: 'lowpass', filterFreq: 1300 });
+        tone(now, 'sine', 1120, 280, 0.18, 0.07, { delay: 0.04 });
+        noise(now, 0.22, 0.11, { pink: true, filterType: 'bandpass', f0: 1400, f1: 220, q: 1.8 });
+        break;
+
       default:
         tone(now, 'triangle', 260, 56, 0.085, 0.09);
         break;
@@ -982,19 +1010,42 @@ export const AudioSys = (() => {
       if (type === 'shoot') {
         playWeaponSfx(now, p);
       } else if (type === 'sub1') {
-        // #1 微飛彈齊射 — 3 連發交錯火箭呼嘯 + 點火推力
-        for (let i = 0; i < 3; i++) {
-          const d = i * 0.038;
-          tone(now, 'sawtooth', 360 + i * 75, 130, 0.13, 0.09, { delay: d, dist: curveBass });
-          tone(now, 'sine', 165, 58, 0.085, 0.11, { delay: d });
-          noise(now, 0.14, 0.10, { delay: d, filterType: 'bandpass', f0: 1300 + i * 240, f1: 2600, q: 1.6 });
+        if (p === 'chainsaw') {
+          tone(now, 'sawtooth', 165, 58, 0.22, 0.16, { dist: curveCrunch, filterType: 'bandpass', filterFreq: 920, filterQ: 1.4 });
+          tone(now, 'square', 420, 140, 0.16, 0.09, { dist: curveMetal });
+          noise(now, 0.20, 0.14, { filterType: 'bandpass', f0: 2100, f1: 680, q: 1.2 });
+        } else if (p === 'arcChain') {
+          tone(now, 'sawtooth', 1850, 420, 0.12, 0.11, { dist: curveLead });
+          tone(now, 'square', 2400, 960, 0.09, 0.08, { delay: 0.03 });
+          noise(now, 0.12, 0.11, { filterType: 'highpass', f0: 3600, f1: 1400, q: 1.5 });
+        } else {
+          // #1 微飛彈齊射 — 3 連發交錯火箭呼嘯 + 點火推力
+          for (let i = 0; i < 3; i++) {
+            const d = i * 0.038;
+            tone(now, 'sawtooth', 360 + i * 75, 130, 0.13, 0.09, { delay: d, dist: curveBass });
+            tone(now, 'sine', 165, 58, 0.085, 0.11, { delay: d });
+            noise(now, 0.14, 0.10, { delay: d, filterType: 'bandpass', f0: 1300 + i * 240, f1: 2600, q: 1.6 });
+          }
         }
       } else if (type === 'sub2') {
-        // #2 電漿砲 — 高壓電弧點火 + 失真轟鳴雷射主束 + 重低音震盪
-        tone(now, 'sawtooth', 2400, 320, 0.14, 0.11, { dist: curveLead });
-        tone(now, 'sawtooth', 260, 54, 0.30, 0.15, { dist: curveCrunch, filterType: 'lowpass', filterFreq: 2200 });
-        tone(now, 'sine', 135, 32, 0.28, 0.22);
-        noise(now, 0.24, 0.14, { filterType: 'bandpass', f0: 2400, f1: 420, q: 1.1 });
+        if (p === 'singularityMine') {
+          tone(now, 'sine', 140, 28, 0.34, 0.24);
+          tone(now, 'sawtooth', 520, 82, 0.28, 0.12, { dist: curveLead, filterType: 'lowpass', filterFreq: 1400 });
+          noise(now, 0.26, 0.13, { pink: true, filterType: 'bandpass', f0: 1600, f1: 240, q: 1.6 });
+        } else if (p === 'orbitalBarrage') {
+          for (let i = 0; i < 3; i++) {
+            const d = i * 0.05;
+            tone(now, 'sine', 150, 34, 0.18, 0.20, { delay: d });
+            tone(now, 'sawtooth', 260, 58, 0.16, 0.12, { delay: d, dist: curveCrunch });
+            noise(now, 0.20, 0.14, { delay: d, pink: true, filterType: 'lowpass', f0: 1800, f1: 220 });
+          }
+        } else {
+          // #2 電漿砲 — 高壓電弧點火 + 失真轟鳴雷射主束 + 重低音震盪
+          tone(now, 'sawtooth', 2400, 320, 0.14, 0.11, { dist: curveLead });
+          tone(now, 'sawtooth', 260, 54, 0.30, 0.15, { dist: curveCrunch, filterType: 'lowpass', filterFreq: 2200 });
+          tone(now, 'sine', 135, 32, 0.28, 0.22);
+          noise(now, 0.24, 0.14, { filterType: 'bandpass', f0: 2400, f1: 420, q: 1.1 });
+        }
       } else if (type === 'ult') {
         // 大絕招：軌道煉獄殲滅砲 — 軌道鎖定尖嘯 + 毀滅性 Sub-bass drop + 煉獄轟鳴
         tone(now, 'sawtooth', 1200, 3100, 0.09, 0.10, { filterType: 'highpass', filterFreq: 700 });

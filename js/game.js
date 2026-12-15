@@ -14,6 +14,10 @@ import {
   ENEMY_CONFIGS,
   WEAPON_MAX_LV,
   WEAPON_AWAKENINGS,
+  DEFAULT_SUB1_ID,
+  DEFAULT_SUB2_ID,
+  SUB1_DEFS,
+  SUB2_DEFS,
   DRONE_DEFS,
   INFERNO_AFFIXES,
   BOUNTY_BONUS_PER_UNLOCK,
@@ -105,6 +109,15 @@ const normalizeSave = (rawObj) => {
   let equipped = validDroneIds.includes(rawDrones.equipped) ? rawDrones.equipped : null;
   if (equipped && levels[equipped] <= 0) equipped = null;
   merged.drones = { equipped, levels };
+
+  // Customizable Subweapon Loadouts migration (v6.2, backward-compatible with legacy saves)
+  const rawSub = (p.subWeapons && typeof p.subWeapons === 'object' && !Array.isArray(p.subWeapons)) ? p.subWeapons : {};
+  const validSub1 = new Set(SUB1_DEFS.map(s => s.id));
+  const validSub2 = new Set(SUB2_DEFS.map(s => s.id));
+  merged.subWeapons = {
+    sub1: (typeof rawSub.sub1 === 'string' && validSub1.has(rawSub.sub1)) ? rawSub.sub1 : DEFAULT_SUB1_ID,
+    sub2: (typeof rawSub.sub2 === 'string' && validSub2.has(rawSub.sub2)) ? rawSub.sub2 : DEFAULT_SUB2_ID
+  };
 
   // Weapon upgrades & A/B awakening branches migration
   const rawWUpg = (p.weaponUpg && typeof p.weaponUpg === 'object' && !Array.isArray(p.weaponUpg)) ? p.weaponUpg : {};
@@ -423,6 +436,30 @@ const triggerDroneOverload = () => {
   return true;
 };
 
+const getSub1Def = () => {
+  const id = (save.subWeapons && save.subWeapons.sub1) || DEFAULT_SUB1_ID;
+  return SUB1_DEFS.find(s => s.id === id) || SUB1_DEFS[0];
+};
+const getSub2Def = () => {
+  const id = (save.subWeapons && save.subWeapons.sub2) || DEFAULT_SUB2_ID;
+  return SUB2_DEFS.find(s => s.id === id) || SUB2_DEFS[0];
+};
+const syncSubBtnLabels = () => {
+  const s1 = getSub1Def(), s2 = getSub2Def();
+  const b1 = document.getElementById('btnSub1');
+  const b2 = document.getElementById('btnSub2');
+  if (b1) {
+    const lbl = b1.querySelector('.lbl');
+    if (lbl) lbl.innerHTML = s1.btnLabel;
+    b1.style.borderColor = s1.col;
+  }
+  if (b2) {
+    const lbl = b2.querySelector('.lbl');
+    if (lbl) lbl.innerHTML = s2.btnLabel;
+    b2.style.borderColor = s2.col;
+  }
+};
+
 const startGame = (mode, idx = 0) => {
   AudioSys.init();
   gameMode = mode;
@@ -438,7 +475,7 @@ const startGame = (mode, idx = 0) => {
     x: WORLD_W / 2, y: WORLD_H - 200, r: 18, vx: 0, vy: 0, ang: -Math.PI / 2,
     classId: cls.id, hp: maxHp, maxHp,
     shield: maxShield, maxShield, shieldDelay: 0, shieldRecharging: false,
-    wIdx: getUnlockedWeapons()[0] || 0, quickDrawTimer: 0,
+    wIdx: getUnlockedWeapons()[0] || 0, quickDrawTimer: 0, gatlingSpin: 0,
     fireCd: 0, bladeCd: 0, bladeSwing: 0,
     dashCd: 0, dashMax: 1.8 * cls.cdrMult, dashTime: 0, dashHitSet: new Set(), invuln: 0, grazeCd: 0,
     sub1Cd: 0, sub1Max: 4.0 * cls.cdrMult, sub2Cd: 0, sub2Max: 12.0 * cls.cdrMult, ultCd: 8.0 * cls.cdrMult, ultMax: 40.0 * cls.cdrMult,
@@ -474,6 +511,7 @@ const startGame = (mode, idx = 0) => {
     clsTag.style.borderColor = cls.col;
     clsTag.style.color = cls.col;
   }
+  syncSubBtnLabels();
   renderWeaponBar();
   updateHUD();
   spawnBarrel(); spawnBarrel();
@@ -484,7 +522,7 @@ const startGame = (mode, idx = 0) => {
     act = 4; updateActLabel();
     bossWarnTimer = 1.6;
     document.getElementById('bossWarnTitle').textContent = '⚠ BOSS WARNING ⚠';
-    document.getElementById('bossWarnSub').textContent = `${stageObj.boss} 正在降臨！（弱點：${stageObj.weakTxt}）`;
+    document.getElementById('bossWarnSub').textContent = `${stageObj.boss} 正在降臨！（火力破甲共振就緒）`;
     document.getElementById('bossWarning').classList.remove('hidden');
     AudioSys.sfx('siren');
   } else {
@@ -515,7 +553,7 @@ const spawnEnemy = (type, x, y, customBossStage = null) => {
   const sMult = gameMode === 'endless' ? (1 + endlessWave * 0.25 + runTime / 240) : (1 + stageObj.id * 0.16);
   const hpAffix = hasAffix('ironBoss') ? 1.45 : 1;
   const spdAffix = hasAffix('turbo') ? 1.3 : 1;
-  const elemState = { aura: null, auraT: 0, reactCd: 0 };
+  const elemState = { aura: null, auraT: 0, reactCd: 0, resonance: 0, resonanceMax: 55, vulnTimer: 0 };
 
   if (type === 'boss') {
     const bStage = customBossStage || stageObj;
@@ -528,7 +566,9 @@ const spawnEnemy = (type, x, y, customBossStage = null) => {
     enemies.push(bossEnt);
     document.getElementById('bossBarWrap').classList.remove('hidden');
     document.getElementById('shieldWrap').classList.remove('hidden');
-    document.getElementById('bossName').textContent = `☠️ ${bStage.boss}（弱點：${bStage.weakTxt}）`;
+    const resWrap = document.getElementById('resWrap');
+    if (resWrap) resWrap.classList.remove('hidden');
+    document.getElementById('bossName').textContent = `☠️ ${bStage.boss}`;
     AudioSys.setTrack(2);
     return;
   }
@@ -536,10 +576,13 @@ const spawnEnemy = (type, x, y, customBossStage = null) => {
     const hp = Math.round(1450 * sMult * dMult * hpAffix);
     enemies.push({
       type: 'miniboss', name: `${stageObj.name}・菁英門神`, x: WORLD_W / 2, y: 230, r: 36,
-      hp, maxHp: hp, spd: 112 * spdAffix, col: '#ff9100', atkCd: 1.45, slow: 0, stunMob: 0, flash: 0, ang: 0, ...elemState
+      hp, maxHp: hp, spd: 112 * spdAffix, col: '#ff9100', atkCd: 1.45, slow: 0, stunMob: 0, flash: 0, ang: 0,
+      ...elemState, resonanceMax: 75
     });
     document.getElementById('bossBarWrap').classList.remove('hidden');
     document.getElementById('shieldWrap').classList.add('hidden');
+    const resWrap = document.getElementById('resWrap');
+    if (resWrap) resWrap.classList.add('hidden');
     document.getElementById('bossName').textContent = `🔥 菁英門神（擊破進入魔王戰）`;
     document.getElementById('bossX').textContent = 'MINI';
     return;
@@ -628,7 +671,7 @@ const advanceAct = (nextAct) => {
     enemies = []; eBullets = []; activeEvent = null;
     bossWarnTimer = 2.0;
     document.getElementById('bossWarnTitle').textContent = '⚠ BOSS WARNING ⚠';
-    document.getElementById('bossWarnSub').textContent = `${stageObj.boss} 正在降臨！（弱點：${stageObj.weakTxt}）`;
+    document.getElementById('bossWarnSub').textContent = `${stageObj.boss} 正在降臨！（火力破甲共振就緒）`;
     document.getElementById('bossWarning').classList.remove('hidden');
     AudioSys.sfx('siren');
   }
@@ -661,6 +704,7 @@ const switchWeapon = (idx) => {
   if (!player || player.wIdx === idx) return;
   player.wIdx = idx;
   player.quickDrawTimer = 2.0;
+  player.gatlingSpin = 0;
   AudioSys.sfx('swap'); addStyle(5);
   const qdPct = Math.round((0.35 + getPlayerClass().quickDrawExtra) * 100);
   Vfx.addText(player.x, player.y - 34, `⚡快拔 +${qdPct}%!`, '#ffe600', 15);
@@ -686,11 +730,18 @@ const firePrimary = () => {
   const bloodBonus = runRunes.bloodRage ? (1 - hpRatio) * 0.6 : 0;
   const rofBonus = 1 + getStyle().rof + bloodBonus + (player.inAltar ? 0.5 : 0);
   let cdMult = (runRunes.rof ? 0.75 : 1) * (player.berserk > 0 ? 0.58 : 1) * (player.frenzyTime > 0 ? 0.52 : 1) * (ov ? 0.72 : 1) / rofBonus;
+  if (w.spinup) {
+    const spinStep = awk === 'twinRotary' ? 0.16 : 0.12;
+    player.gatlingSpin = Math.min(1.0, (player.gatlingSpin || 0) + spinStep);
+    const spinBoost = awk === 'twinRotary' ? 1.45 : 1.20;
+    cdMult /= (1 + player.gatlingSpin * spinBoost);
+  }
   if (awk === 'homingNeedles') cdMult *= 0.85;
   else if (awk === 'railSniper') cdMult *= 1.15;
   else if (awk === 'megaOrb') cdMult *= 1.35;
   else if (awk === 'binaryCollapse') cdMult *= 0.78;
-  player.fireCd = Math.max(0.05, w.cd * cdMult);
+  else if (awk === 'chronoPulse') cdMult *= 0.78;
+  player.fireCd = Math.max(0.04, w.cd * cdMult);
   player.muzzle = 0.06;
 
   const qdBonus = 0.35 + cls.quickDrawExtra;
@@ -702,14 +753,22 @@ const firePrimary = () => {
   let range = w.range * cls.rangeMult;
   let spread = (ov && count > 1 ? Math.max(0.18, w.spread * 1.2) : w.spread);
   let col = ov ? '#ffe600' : w.col;
-  let r = w.bfg ? (ov ? 20 : 15) : (w.pierce ? (ov ? 9 : 6) : 5);
+  let r = w.bfg ? (ov ? 20 : 15) : w.bladeWave ? (ov ? 22 : 18) : w.gravityCannon ? (ov ? 15 : 12) : (w.pierce ? (ov ? 9 : 6) : 5);
   let pierce = (w.pierce || (ov && (w.id === 1 || w.id === 2 || w.id === 4)) ? 8 : 0);
   let blast = w.blast || (ov && w.id === 0 ? 55 : 0);
   let slow = w.slow || 0;
   let pool = Boolean(w.pool);
   let bfg = Boolean(w.bfg);
   let kb = w.kb || 0;
-  let homing = false;
+  let homing = Boolean(w.swarm);
+  let swarm = Boolean(w.swarm);
+  let bladeWave = Boolean(w.bladeWave);
+  let sliceBullets = Boolean(w.sliceBullets);
+  let sliceRadius = w.bladeWave ? 38 : 0;
+  let gravityCannon = Boolean(w.gravityCannon);
+  let collapseR = w.gravityCannon ? 148 : 0;
+  let collapseDmgMult = w.gravityCannon ? 1.1 : 0;
+  let collapseCryo = false;
   let shieldMult = 1.0;
   let ignoreBlock = false;
   let extraCrit = 0;
@@ -724,7 +783,7 @@ const firePrimary = () => {
   let poolDmgMult = 0.55;
   let parallelOffsets = null;
 
-  // Apply 8 Weapons x A / B Awakening Branches
+  // Apply 12 Weapons x A / B Awakening Branches
   if (awk === 'dragonsBreath') {
     count = ov ? 10 : 8; spread = 0.48; firePool = true; col = '#ff7043';
   } else if (awk === 'heavySlug') {
@@ -758,11 +817,27 @@ const firePrimary = () => {
     gravityWell = true; r = ov ? 22 : 17;
   } else if (awk === 'binaryCollapse') {
     count = 2; spd *= 1.75; dmg *= 0.75; blast = 125; r = 11; spread = 0; col = '#f0abfc';
+  } else if (awk === 'incendiaryBelt') {
+    dmg *= 1.28; shieldMult = 1.35; firePool = (player.gatlingSpin || 0) >= 0.45; col = '#ff5722';
+  } else if (awk === 'twinRotary') {
+    count = 2; parallelOffsets = [-9, 9]; dmg *= 0.72; spread = 0.06; col = '#ffd000';
+  } else if (awk === 'phantomCrescent') {
+    count = 3; spread = 0.36; dmg *= 0.76; sliceRadius = 46; col = '#67e8f9';
+  } else if (awk === 'voidCleaver') {
+    count = 1; dmg *= 1.85; range *= 1.45; r = 26; sliceRadius = 56; shieldMult = 2.0; ignoreBlock = true; col = '#e879f9';
+  } else if (awk === 'hiveBarrage') {
+    count = 7; spread = 0.96; dmg *= 0.85; col = '#fde047';
+  } else if (awk === 'empTorpedo') {
+    count = 3; dmg *= 1.9; blast = 96; shieldMult = 2.2; chainArc = 2; r = 8; col = '#38bdf8';
+  } else if (awk === 'eventHorizon') {
+    collapseR = 210; dmg *= 1.55; collapseDmgMult = 1.45; collapseCryo = true; r = 15; col = '#c084fc';
+  } else if (awk === 'chronoPulse') {
+    blast = 92; collapseR = 160; collapseDmgMult = 1.35; shieldMult = 2.0; col = '#7ce8ff';
   }
 
   AudioSys.sfx('shoot', w.id);
-  Vfx.addShake(w.id === 0 || w.id === 4 || w.id === 5 || w.id === 7 ? 3.5 : 1.2);
-  const shellCol = (w.id === 0 || w.id === 5) ? '#facc15' : (ov ? '#ffe600' : w.col);
+  Vfx.addShake(w.id === 0 || w.id === 4 || w.id === 5 || w.id === 7 || w.id === 11 ? 3.5 : 1.2);
+  const shellCol = (w.id === 0 || w.id === 5 || w.id === 8) ? '#facc15' : (ov ? '#ffe600' : w.col);
   Vfx.addShell(player.x, player.y, player.ang, shellCol, w.id === 0 ? 2 : 1);
 
   const perpX = -Math.sin(player.ang), perpY = Math.cos(player.ang);
@@ -797,12 +872,23 @@ const firePrimary = () => {
     });
   }
 
+  // Pre-sort alive enemies by distance for multi-target Swarm missiles
+  let swarmTargets = null;
+  if (swarm && enemies.length > 0) {
+    swarmTargets = enemies
+      .filter(en => !en.dying)
+      .sort((a, b) => Math.hypot(a.x - player.x, a.y - player.y) - Math.hypot(b.x - player.x, b.y - player.y));
+  }
+
   for (let i = 0; i < count; i++) {
     if (bullets.length >= 150) break;
     let ang = player.ang + (Math.random() - 0.5) * spread;
-    if (awk === 'burstVolley' && count > 1) ang = player.ang + ((i - (count - 1) / 2) * 0.11);
+    if ((awk === 'burstVolley' || awk === 'phantomCrescent' || swarm) && count > 1) {
+      ang = player.ang + ((i - (count - 1) / 2) * (swarm ? 0.22 : 0.16));
+    }
     if (awk === 'binaryCollapse') ang = player.ang + (i === 0 ? -0.14 : 0.14);
     const lat = parallelOffsets ? (parallelOffsets[i] || 0) : 0;
+    const targetRef = (swarmTargets && swarmTargets.length > 0) ? swarmTargets[i % swarmTargets.length] : null;
     bullets.push({
       x: player.x + Math.cos(player.ang) * 24 + perpX * lat,
       y: player.y + Math.sin(player.ang) * 24 + perpY * lat,
@@ -810,7 +896,9 @@ const firePrimary = () => {
       dmg, col, wId: w.id, elem: w.elem, src: 'pri', ov, r, awk,
       life: range / Math.max(1, spd),
       pierce, bounces: runRunes.ricochet ? 2 : 0,
-      blast, slow, pool, bfg, kb, homing,
+      blast, slow, pool, bfg, kb, homing, swarm, targetRef,
+      bladeWave, sliceBullets, sliceRadius,
+      gravityCannon, collapseR, collapseDmgMult, collapseCryo, collapseSpawned: false,
       shieldMult, ignoreBlock, extraCrit, firePool, shatter, cluster, chainArc, gravityWell, sniperBlast,
       poolR, poolLife, poolDmgMult,
       hitSet: new Set()
@@ -827,7 +915,7 @@ const doDash = () => {
   player.dashCd = player.dashMax;
   player.dashHitSet = new Set();
   AudioSys.sfx('dash');
-  if (runRunes.dashMine) mines.push({ x: player.x, y: player.y, t: 0.75, r: 120, dmg: 135 * getDmgMult() });
+  if (runRunes.dashMine) mines.push({ x: player.x, y: player.y, t: 0.75, maxT: 0.75, r: 120, dmg: 135 * getDmgMult(), kind: 'dash' });
 
   // Ghost Sniper: leave a 2.0s holographic decoy at origin that attracts enemies
   if (cls.id === 'sniper') {
@@ -851,6 +939,93 @@ const doDash = () => {
 };
 
 const fireSub1Volley = () => {
+  const sub1 = getSub1Def();
+  if (sub1.id === 'chainsaw') {
+    // 鏈鋸衝擊波: forward wide fan high-damage cone + bullet slicing + direct lifesteal
+    const dmg = 118 * getDmgMult();
+    const coneR = 220;
+    const halfAng = 0.82;
+    Vfx.addShockwave(player.x + Math.cos(player.ang) * 40, player.y + Math.sin(player.ang) * 40, coneR * 0.72, '#ff1744', { lineWidth: 6.5, life: 0.30 });
+    Vfx.addBurst(player.x + Math.cos(player.ang) * 36, player.y + Math.sin(player.ang) * 36, '#ff1744', 14, 230);
+    // Emit 3 visual chainsaw crescent waves
+    for (const off of [-0.36, 0, 0.36]) {
+      const a = player.ang + off;
+      if (slashWaves.length >= MAX_SLASH_WAVES) slashWaves.shift();
+      slashWaves.push({
+        x: player.x + Math.cos(a) * 28, y: player.y + Math.sin(a) * 28,
+        vx: Math.cos(a) * 560, vy: Math.sin(a) * 560,
+        ang: a, r: 52, dmg: dmg * 0.45, life: 0.24, maxLife: 0.24, hitSet: new Set()
+      });
+    }
+    // Slice enemy bullets inside cone
+    for (let bi = eBullets.length - 1; bi >= 0; bi--) {
+      const eb = eBullets[bi];
+      const dist = Math.hypot(eb.x - player.x, eb.y - player.y);
+      if (dist <= coneR) {
+        let diff = Math.abs(Math.atan2(eb.y - player.y, eb.x - player.x) - player.ang);
+        if (diff > Math.PI) diff = Math.PI * 2 - diff;
+        if (diff <= halfAng) {
+          Vfx.addBurst(eb.x, eb.y, '#ff6d00', 3, 120);
+          eBullets.splice(bi, 1);
+        }
+      }
+    }
+    let hits = 0;
+    for (const e of [...enemies]) {
+      if (e.dying) continue;
+      const dist = Math.hypot(e.x - player.x, e.y - player.y);
+      if (dist <= coneR + e.r) {
+        let diff = Math.abs(Math.atan2(e.y - player.y, e.x - player.x) - player.ang);
+        if (diff > Math.PI) diff = Math.PI * 2 - diff;
+        if (diff <= halfAng || dist < 90) {
+          hits++;
+          damageEnemy(e, dmg, -1, 'sub1', 1.9, e.x, e.y, 'fire', 0.15, true);
+          Vfx.addBurst(e.x, e.y, '#ff1744', 7, 190);
+        }
+      }
+    }
+    if (hits > 0 && player.hp > 0) {
+      const healPct = Math.min(0.15, hits * 0.05);
+      const before = player.hp;
+      player.hp = Math.min(player.maxHp, player.hp + Math.round(player.maxHp * healPct));
+      if (player.hp > before) {
+        Vfx.addText(player.x, player.y - 34, `+${Math.round(player.hp - before)} 🪚吸血!`, '#ff6b6b', 14);
+      }
+    }
+    return;
+  }
+
+  if (sub1.id === 'arcChain') {
+    // 閃電弧光鎖鏈: jumps across up to 6 targets, paralyzes non-bosses, kills drop HP orbs (src: 'sub1')
+    const dmg = 92 * getDmgMult();
+    const visited = new Set();
+    let ox = player.x, oy = player.y;
+    let jumps = 0;
+    for (let k = 0; k < 6; k++) {
+      let best = null, bestD = 360;
+      for (const e of enemies) {
+        if (e.dying || visited.has(e)) continue;
+        const d = Math.hypot(e.x - ox, e.y - oy);
+        if (d < bestD) { bestD = d; best = e; }
+      }
+      if (!best) break;
+      visited.add(best);
+      jumps++;
+      Vfx.addBeam(ox, oy - 10, best.x, best.y - 10, '#00e5ff', 9, 0.24);
+      Vfx.addBurst(best.x, best.y, '#00e5ff', 8, 180);
+      if (best.type !== 'boss') best.stunMob = Math.max(best.stunMob || 0, 1.2);
+      damageEnemy(best, dmg * Math.pow(0.92, k), -1, 'sub1', 1.8, best.x, best.y, 'volt');
+      ox = best.x; oy = best.y;
+    }
+    if (jumps === 0) {
+      const tx = player.x + Math.cos(player.ang) * 280;
+      const ty = player.y + Math.sin(player.ang) * 280;
+      Vfx.addBeam(player.x, player.y - 10, tx, ty - 10, '#00e5ff', 9, 0.22);
+    }
+    return;
+  }
+
+  // Default: 追蹤微飛彈 (original)
   const count = 5, dmg = 44 * getDmgMult();
   Vfx.addBurst(player.x, player.y, '#ff9100', 12, 200);
   for (const e of [...enemies]) {
@@ -868,46 +1043,85 @@ const fireSub1Volley = () => {
 
 const doSub1 = () => {
   if (player.sub1Cd > 0) return;
+  const sub1 = getSub1Def();
   player.sub1Max = 4.0 * getCdrMult(); player.sub1Cd = player.sub1Max;
-  AudioSys.sfx('sub1'); Vfx.addShake(5.0); addStyle(8);
+  AudioSys.sfx('sub1', sub1.id); Vfx.addShake(5.0); addStyle(8);
   fireSub1Volley();
 };
 
 const doSub2 = () => {
   if (player.sub2Cd > 0) return;
+  const sub2 = getSub2Def();
   player.sub2Max = 12.0 * getCdrMult(); player.sub2Cd = player.sub2Max;
-  AudioSys.sfx('sub2'); Vfx.addShake(10); addStyle(14);
+  AudioSys.sfx('sub2', sub2.id); Vfx.addShake(10); addStyle(14);
   Vfx.triggerChromatic(0.12, 0.95);
-  const dmg = 165 * getDmgMult();
-  const tx = player.x + Math.cos(player.ang) * 780, ty = player.y + Math.sin(player.ang) * 780;
-  Vfx.addBeam(player.x, player.y, tx, ty, '#c47aff', 22, 0.28);
-  Vfx.addShockwave(player.x, player.y, 82, '#00e5ff', { lineWidth: 4, life: 0.24, innerRing: false });
-  let detX = player.x + Math.cos(player.ang) * 380, detY = player.y + Math.sin(player.ang) * 380;
-  for (const e of [...enemies]) {
-    if (pointToSegDist(e.x, e.y, player.x, player.y, tx, ty) < e.r + 24) {
-      detX = e.x; detY = e.y; e.slow = 1.4;
-      damageEnemy(e, dmg, -1, 'sub2', 3.4, null, null, 'volt');
+
+  if (sub2.id === 'singularityMine') {
+    // 奇點黑洞雷: deploy black-hole gravity mine that pulls mobs for 1.2s then detonates
+    const mx = Math.max(90, Math.min(WORLD_W - 90, player.x + Math.cos(player.ang) * 230));
+    const my = Math.max(90, Math.min(WORLD_H - 90, player.y + Math.sin(player.ang) * 230));
+    mines.push({
+      kind: 'singularity', x: mx, y: my, t: 1.2, maxT: 1.2,
+      pullR: 290, r: 185, dmg: 235 * getDmgMult(), shieldMult: 3.2
+    });
+    Vfx.addBeam(player.x, player.y - 10, mx, my - 10, '#a855f7', 8, 0.22);
+    Vfx.addShockwave(mx, my, 120, '#a855f7', { lineWidth: 5, life: 0.32 });
+    Vfx.addText(mx, my - 28, '🌌 奇點黑洞展開!', '#e0aaff', 14);
+  } else if (sub2.id === 'orbitalBarrage') {
+    // 軌道高爆霰彈幕: wide fan armor-shredding bombardment
+    const dmg = 82 * getDmgMult();
+    const shells = 9;
+    Vfx.addShockwave(player.x, player.y, 110, '#ff5722', { lineWidth: 5, life: 0.28 });
+    for (let i = 0; i < shells; i++) {
+      if (bullets.length >= 150) break;
+      const a = player.ang + ((i - (shells - 1) / 2) * 0.14);
+      bullets.push({
+        x: player.x + Math.cos(a) * 24, y: player.y + Math.sin(a) * 24,
+        vx: Math.cos(a) * 760, vy: Math.sin(a) * 760,
+        dmg, col: '#ff5722', wId: -1, elem: 'fire', src: 'sub2', r: 8, life: 0.95,
+        blast: 96, shieldMult: 2.8, pierce: 0, bounces: 0, hitSet: new Set()
+      });
     }
-  }
-  const bossForSub2 = enemies.find(e => e.type === 'boss' && !e.dying);
-  if (bossForSub2) {
-    for (const c of [...getBossConstructs(bossForSub2)]) {
-      if (pointToSegDist(c.x, c.y, player.x, player.y, tx, ty) < c.r + 24) {
-        detX = c.x; detY = c.y;
-        damageBossConstruct(bossForSub2, c, dmg, bossConstructHooks);
+    for (const off of [-0.32, 0, 0.32]) {
+      const bx = Math.max(80, Math.min(WORLD_W - 80, player.x + Math.cos(player.ang + off) * 270));
+      const by = Math.max(80, Math.min(WORLD_H - 80, player.y + Math.sin(player.ang + off) * 270));
+      Vfx.addShockwave(bx, by, 130, '#ff6d00', { lineWidth: 5, life: 0.30 });
+      explodeAt(bx, by, 115, dmg * 0.85, -1, 'sub2', 2.8, 'fire');
+    }
+  } else {
+    // Default: 貫穿電漿砲 (original)
+    const dmg = 165 * getDmgMult();
+    const tx = player.x + Math.cos(player.ang) * 780, ty = player.y + Math.sin(player.ang) * 780;
+    Vfx.addBeam(player.x, player.y, tx, ty, '#c47aff', 22, 0.28);
+    Vfx.addShockwave(player.x, player.y, 82, '#00e5ff', { lineWidth: 4, life: 0.24, innerRing: false });
+    let detX = player.x + Math.cos(player.ang) * 380, detY = player.y + Math.sin(player.ang) * 380;
+    for (const e of [...enemies]) {
+      if (pointToSegDist(e.x, e.y, player.x, player.y, tx, ty) < e.r + 24) {
+        detX = e.x; detY = e.y; e.slow = 1.4;
+        damageEnemy(e, dmg, -1, 'sub2', 3.4, null, null, 'volt');
       }
     }
-  }
-  for (let si = supplyCrates.length - 1; si >= 0; si--) {
-    const sc = supplyCrates[si];
-    if (pointToSegDist(sc.x, sc.y, player.x, player.y, tx, ty) < sc.r + 24) {
-      sc.hp -= dmg; sc.flash = 0.08;
-      if (sc.hp <= 0) destroySupplyCrate(si);
+    const bossForSub2 = enemies.find(e => e.type === 'boss' && !e.dying);
+    if (bossForSub2) {
+      for (const c of [...getBossConstructs(bossForSub2)]) {
+        if (pointToSegDist(c.x, c.y, player.x, player.y, tx, ty) < c.r + 24) {
+          detX = c.x; detY = c.y;
+          damageBossConstruct(bossForSub2, c, dmg, bossConstructHooks);
+        }
+      }
     }
+    for (let si = supplyCrates.length - 1; si >= 0; si--) {
+      const sc = supplyCrates[si];
+      if (pointToSegDist(sc.x, sc.y, player.x, player.y, tx, ty) < sc.r + 24) {
+        sc.hp -= dmg; sc.flash = 0.08;
+        if (sc.hp <= 0) destroySupplyCrate(si);
+      }
+    }
+    Vfx.addShockwave(detX, detY, 175, '#c47aff', { lineWidth: 6.5, life: 0.36 });
+    Vfx.addExplosionGlow(detX, detY, '#c47aff', 180, 0.32);
+    explodeAt(detX, detY, 138, dmg * 0.65, -1, 'sub2', 2.6, 'volt');
   }
-  Vfx.addShockwave(detX, detY, 175, '#c47aff', { lineWidth: 6.5, life: 0.36 });
-  Vfx.addExplosionGlow(detX, detY, '#c47aff', 180, 0.32);
-  explodeAt(detX, detY, 138, dmg * 0.65, -1, 'sub2', 2.6, 'volt');
+
   if (runRunes.dualSub) fireSub1Volley();
   triggerDroneOverload();
 };
@@ -978,10 +1192,55 @@ const applyElementAndReact = (e, elem, baseDmg) => {
     }
     if (reacted) {
       recordBountyProgress('elemMaster', 1, 'add', false);
+      addResonance(e, 30);
       return;
     }
   }
   e.aura = effElem; e.auraT = 5.0;
+};
+
+const triggerArmorBreakResonance = (e) => {
+  if (!e || e.hp <= 0 || e.dying || e._killLocked || e._killed) return;
+  e.resonance = 0;
+  e.vulnTimer = 4.0;
+  AudioSys.sfx('combo');
+  Vfx.addShake(10);
+  addStyle(22);
+  Vfx.addShockwave(e.x, e.y, 175, '#ff9100', { lineWidth: 6.5, life: 0.36 });
+  Vfx.addShockwave(e.x, e.y, 125, '#00e5ff', { lineWidth: 4, life: 0.30, innerRing: false });
+  Vfx.addExplosionGlow(e.x, e.y, '#ff9100', 170, 0.32);
+  Vfx.addBurst(e.x, e.y, '#ffe600', 20, 280);
+  Vfx.addText(e.x, e.y - 46, '💥 破甲共振！易傷 +25% (4s)', '#ffab40', 16);
+
+  if (e.type === 'boss' && !e.isStunned && e.shield > 0) {
+    const shShred = Math.round(e.maxShield * 0.18);
+    e.shield = Math.max(0, e.shield - shShred);
+    if (e.shield <= 0) triggerBossShieldBreak(e);
+  }
+
+  const trueDmg = e.type === 'boss'
+    ? Math.max(120, Math.round(e.maxHp * 0.04))
+    : Math.max(60, Math.round(e.maxHp * 0.35));
+  damageEnemy(e, trueDmg, -1, 'resonance', 1.0, e.x, e.y, null, 0, true);
+
+  const aoeDmg = Math.max(70, Math.round(trueDmg * 0.55));
+  for (const ne of [...enemies]) {
+    if (ne === e || ne.dying || ne._killed) continue;
+    if (Math.hypot(ne.x - e.x, ne.y - e.y) < 175 + ne.r) {
+      ne.vulnTimer = Math.max(ne.vulnTimer || 0, 4.0);
+      damageEnemy(ne, aoeDmg, -1, 'resonance', 1.0, ne.x, ne.y, null, 0, true);
+    }
+  }
+};
+
+const addResonance = (e, amount) => {
+  if (!e || e.hp <= 0 || e.dying || e._killLocked || e._killed || !Number.isFinite(amount) || amount <= 0) return;
+  const maxRes = e.resonanceMax || (e.type === 'boss' ? 100 : e.type === 'miniboss' ? 75 : 55);
+  e.resonanceMax = maxRes;
+  e.resonance = (e.resonance || 0) + amount;
+  if (e.resonance >= maxRes) {
+    triggerArmorBreakResonance(e);
+  }
 };
 
 const safePushPlayer = (bx, by, distAmt) => {
@@ -1069,7 +1328,9 @@ const damageEnemy = (e, dmg, wId, src, shieldMult = 1.0, hitX = null, hitY = nul
   if (e.type === 'boss' && (bossKillLocked || bossKillSeq)) return;
   if (e.type === 'boss' && e.phaseInvulnTimer > 0) { Vfx.addText(e.x, e.y - 42, '霸體無敵！', '#ff9100', 14); return; }
 
-  if (e.type === 'shield' && src === 'pri' && hitX !== null && !ignoreBlock) {
+  const isTrueDmg = src === 'resonance';
+
+  if (!isTrueDmg && e.type === 'shield' && src === 'pri' && hitX !== null && !ignoreBlock) {
     const angToHit = Math.atan2(hitY - e.y, hitX - e.x);
     let diff = Math.abs(angToHit - e.ang);
     if (diff > Math.PI) diff = Math.PI * 2 - diff;
@@ -1079,18 +1340,21 @@ const damageEnemy = (e, dmg, wId, src, shieldMult = 1.0, hitX = null, hitY = nul
   }
 
   const cls = getPlayerClass();
-  if (cls.longRangeMaxBonus > 0 && player && (src === 'pri' || src === 'sub1' || src === 'sub2')) {
+  if (!isTrueDmg && cls.longRangeMaxBonus > 0 && player && (src === 'pri' || src === 'sub1' || src === 'sub2')) {
     const distToEnemy = Math.hypot(e.x - player.x, e.y - player.y);
     const lrFrac = Math.max(0, Math.min(1, (distToEnemy - 120) / 400));
     if (lrFrac > 0) dmg *= (1 + lrFrac * cls.longRangeMaxBonus);
   }
 
-  let weak = false, crit = false;
-  if (e.type === 'boss' && wId >= 0 && (wId === e.weak || (e.weak >= 0 && WEAPONS[wId].elem === WEAPONS[e.weak].elem))) {
-    dmg *= 2.0; shieldMult *= 2.2; weak = true; addStyle(3);
+  // Armor-Break Resonance vulnerability (+25% damage taken for 4s)
+  const isVuln = !isTrueDmg && (e.vulnTimer || 0) > 0;
+  if (isVuln) dmg *= 1.25;
+
+  let crit = false;
+  if (!isTrueDmg) {
+    const bloodCrit = runRunes.bloodRage ? (1 - player.hp / Math.max(1, player.maxHp)) * 0.6 : 0;
+    if (Math.random() < 0.08 + save.upg.crit * 0.05 + getBountyBonus().crit + cls.critBonus + bloodCrit + (extraCrit || 0)) { dmg *= 1.75; crit = true; }
   }
-  const bloodCrit = runRunes.bloodRage ? (1 - player.hp / Math.max(1, player.maxHp)) * 0.6 : 0;
-  if (Math.random() < 0.08 + save.upg.crit * 0.05 + getBountyBonus().crit + cls.critBonus + bloodCrit + (extraCrit || 0)) { dmg *= 1.75; crit = true; }
 
   if (e.type === 'boss' && src === 'ult') {
     dmg *= 0.45;
@@ -1101,20 +1365,20 @@ const damageEnemy = (e, dmg, wId, src, shieldMult = 1.0, hitX = null, hitY = nul
     if (dmg <= 1) return;
   }
 
+  // Universal 100% weapon damage to all 12 bosses (no weakness penalty!)
   if (e.type === 'boss') {
-    if (!e.isStunned && e.shield > 0) {
+    if (!isTrueDmg && !e.isStunned && e.shield > 0) {
       const hasMirage = e.bossId === 9 && Array.isArray(e.constructs) && e.constructs.some(c => c.kind === 'mirage');
       const mirageFocusMult = hasMirage ? 1.85 : 1.0;
-      const shDmg = dmg * shieldMult * getShredMult() * mirageFocusMult * (src === 'pri' && !weak ? 0.55 : 1.25);
+      const shDmg = dmg * shieldMult * getShredMult() * mirageFocusMult * (src === 'pri' ? 0.90 : 1.25);
       e.shield = Math.max(0, e.shield - shDmg);
       if (hasMirage && Math.random() < 0.25) {
         Vfx.addText(e.x, e.y - 46, '💠 看破真身！快速削盾!', '#22d3ee', 14);
       }
-      if (src === 'pri' && !weak) dmg *= 0.6;
       if (e.shield <= 0) {
         triggerBossShieldBreak(e);
       }
-    } else if (e.isStunned) {
+    } else if (!isTrueDmg && e.isStunned) {
       dmg *= 1.8;
     }
     const nextHp = e.hp - dmg, t66 = e.maxHp * 0.667, t33 = e.maxHp * 0.333;
@@ -1137,12 +1401,26 @@ const damageEnemy = (e, dmg, wId, src, shieldMult = 1.0, hitX = null, hitY = nul
   e.hp -= dmg; e.flash = 0.07;
   if (src === 'pri' && player.ultCd > 0) player.ultCd = Math.max(0, player.ultCd - 0.15);
 
-  if (weak) Vfx.addText(e.x, e.y - 30, `弱點 2x! ${Math.round(dmg)}`, '#00e5ff', 15);
+  if (isTrueDmg) Vfx.addText(e.x, e.y - 32, `💥 真傷 ${Math.round(dmg)}`, '#ffab40', 16);
   else if (e.type === 'boss' && e.isStunned) Vfx.addText(e.x, e.y - 30, `破防 1.8x! ${Math.round(dmg)}`, '#ffe600', 15);
+  else if (isVuln) Vfx.addText(e.x, e.y - 28, `易傷! ${Math.round(dmg)}`, '#fb923c', 14);
   else if (crit) Vfx.addText(e.x, e.y - 24, `暴擊! ${Math.round(dmg)}`, '#ffe600', 13);
   else if (e.type === 'boss' || e.type === 'miniboss') Vfx.addText(e.x + (Math.random() - 0.5) * 18, e.y - 22, `${Math.round(dmg)}`, '#fff', 12);
 
-  if (elem && src !== 'combo' && e.hp > 0 && !e.dying && !e._killLocked) applyElementAndReact(e, elem, dmg);
+  // Accumulate Armor-Break Resonance on sustained hits (elemental combos add extra +30)
+  if (!isTrueDmg && e.hp > 0 && !e.dying && !e._killLocked) {
+    let resGain = 6;
+    if (src === 'pri') {
+      const wRef = wId >= 0 ? WEAPONS[wId] : null;
+      resGain = wRef ? Math.min(18, Math.max(5, Math.round(wRef.cd * 26))) : 8;
+    } else if (src === 'sub1') resGain = 11;
+    else if (src === 'sub2') resGain = 20;
+    else if (src === 'ult') resGain = 14;
+    else if (src === 'blade' || src === 'dash') resGain = 10;
+    addResonance(e, resGain);
+  }
+
+  if (elem && src !== 'combo' && !isTrueDmg && e.hp > 0 && !e.dying && !e._killLocked) applyElementAndReact(e, elem, dmg);
   if (e.hp <= 0 && !e._killed) {
     if (e.type === 'boss') startBossKillSequence(e, src);
     else killEnemy(e, src);
@@ -1792,12 +2070,51 @@ const update = (rawDt) => {
   while (angDiff < -Math.PI) angDiff += Math.PI * 2;
   player.ang += angDiff * (1 - Math.exp(-22 * rawDt));
 
-  if (!bossKillSeq && (firing || mouse.down || keys.Space || (autoFire && target)) && player.fireCd <= 0) firePrimary();
+  const curWeaponObj = WEAPONS[player.wIdx] || WEAPONS[0];
+  const wantFire = !bossKillSeq && (firing || mouse.down || keys.Space || (autoFire && target));
+  if (wantFire && player.fireCd <= 0) firePrimary();
+  if (!curWeaponObj.spinup) {
+    player.gatlingSpin = 0;
+  } else if (!wantFire) {
+    player.gatlingSpin = Math.max(0, (player.gatlingSpin || 0) - simDt * 0.85);
+  }
 
-  // Mines
+  // Mines (Dash Mine, Sub2 Singularity Black-Hole Mine, Weapon 11 Spatial Collapse)
   for (let i = mines.length - 1; i >= 0; i--) {
-    mines[i].t -= simDt;
-    if (mines[i].t <= 0) { AudioSys.sfx('boom'); explodeAt(mines[i].x, mines[i].y, mines[i].r, mines[i].dmg, -1, 'mine', 2.0, 'fire'); mines.splice(i, 1); }
+    const m = mines[i];
+    m.t -= simDt;
+    if (m.kind === 'singularity' && m.t > 0) {
+      const pullR = m.pullR || 280;
+      for (const e of enemies) {
+        if (e.dying || e.type === 'boss') continue;
+        const dx = m.x - e.x, dy = m.y - e.y;
+        const d = Math.hypot(dx, dy);
+        if (d < pullR && d > 16) {
+          const pullStep = Math.min(d - 14, (e.type === 'miniboss' ? 120 : 280) * simDt);
+          moveWithWallSlide(e, (dx / d) * pullStep, (dy / d) * pullStep);
+          e.slow = Math.max(e.slow || 0, 0.35);
+        }
+      }
+    }
+    if (m.t <= 0) {
+      AudioSys.sfx('boom');
+      if (m.kind === 'singularity') {
+        Vfx.addShockwave(m.x, m.y, m.r * 1.15, '#a855f7', { lineWidth: 7, life: 0.38 });
+        Vfx.addExplosionGlow(m.x, m.y, '#c084fc', m.r * 1.35, 0.32);
+        explodeAt(m.x, m.y, m.r, m.dmg, -1, 'sub2', m.shieldMult || 3.2, 'void');
+      } else if (m.kind === 'collapse') {
+        Vfx.addShockwave(m.x, m.y, m.r * 1.1, '#a855f7', { lineWidth: 6, life: 0.34 });
+        Vfx.addShockwave(m.x, m.y, m.r * 0.72, '#38bdf8', { lineWidth: 4, life: 0.28, innerRing: false });
+        Vfx.addExplosionGlow(m.x, m.y, '#a855f7', m.r * 1.25, 0.3);
+        explodeAt(m.x, m.y, m.r, m.dmg, m.wId ?? 11, 'pri', m.shieldMult || 1.6, m.leaveCryo ? 'ice' : 'void');
+        if (m.leaveCryo) {
+          pushZone({ x: m.x, y: m.y, r: Math.round(m.r * 0.85), dmg: m.dmg * 0.25, life: 3.0, tick: 0, hostile: false, elem: 'ice' });
+        }
+      } else {
+        explodeAt(m.x, m.y, m.r, m.dmg, -1, 'mine', 2.0, 'fire');
+      }
+      mines.splice(i, 1);
+    }
   }
 
   // Active Event
@@ -1834,21 +2151,71 @@ const update = (rawDt) => {
     }
   };
 
+  const spawnSpatialCollapse = (b, cx, cy) => {
+    if (!b.gravityCannon || b.collapseSpawned) return;
+    b.collapseSpawned = true;
+    mines.push({
+      kind: 'collapse', x: cx, y: cy, t: 0.65, maxT: 0.65,
+      r: b.collapseR || 125, dmg: b.dmg * (b.collapseDmgMult || 1.15),
+      shieldMult: Math.max(1.6, b.shieldMult || 1.6),
+      wId: b.wId, leaveCryo: Boolean(b.collapseCryo)
+    });
+    Vfx.addShockwave(cx, cy, (b.collapseR || 125) * 0.6, '#a855f7', { lineWidth: 3.5, life: 0.26 });
+  };
+
   for (let i = bullets.length - 1; i >= 0; i--) {
     const b = bullets[i]; b.life -= simDt;
     if (b.homing && enemies.length) {
-      let best = null, bestD = 760;
-      for (const e of enemies) {
-        if (e.dying) continue;
-        const d = Math.hypot(e.x - b.x, e.y - b.y);
-        if (d < bestD) { bestD = d; best = e; }
+      let best = null;
+      if (b.targetRef && !b.targetRef.dying && !b.targetRef._killed && enemies.includes(b.targetRef)) {
+        best = b.targetRef;
+      } else {
+        let bestD = 760;
+        for (const e of enemies) {
+          if (e.dying) continue;
+          const d = Math.hypot(e.x - b.x, e.y - b.y);
+          if (d < bestD) { bestD = d; best = e; }
+        }
       }
       if (best) {
         const ta = Math.atan2(best.y - b.y, best.x - b.x), spd = Math.hypot(b.vx, b.vy);
-        b.vx = b.vx * 0.84 + Math.cos(ta) * spd * 0.16; b.vy = b.vy * 0.84 + Math.sin(ta) * spd * 0.16;
+        const turnRate = b.swarm ? 0.22 : 0.16;
+        b.vx = b.vx * (1 - turnRate) + Math.cos(ta) * spd * turnRate;
+        b.vy = b.vy * (1 - turnRate) + Math.sin(ta) * spd * turnRate;
       }
     }
     b.x += b.vx * simDt; b.y += b.vy * simDt;
+
+    // Weapon 9 (幽能斬艦刀): crescent wave slices enemy bullets along its path
+    if (b.sliceBullets && eBullets.length) {
+      const sliceR = b.sliceRadius || (b.r + 18);
+      for (let bi = eBullets.length - 1; bi >= 0; bi--) {
+        const eb = eBullets[bi];
+        if (Math.hypot(eb.x - b.x, eb.y - b.y) < sliceR + eb.r) {
+          Vfx.addBurst(eb.x, eb.y, '#00e5ff', 3, 130);
+          eBullets.splice(bi, 1);
+          addStyle(1);
+        }
+      }
+    }
+
+    // Weapon 11 (次元重力砲): slow & gently pull nearby non-boss enemies while traveling
+    if (b.gravityCannon && enemies.length) {
+      const pullR = b.collapseR ? Math.min(180, b.collapseR + 20) : 130;
+      for (const e of enemies) {
+        if (e.dying) continue;
+        const dx = b.x - e.x, dy = b.y - e.y;
+        const d = Math.hypot(dx, dy);
+        if (d < pullR) {
+          e.slow = Math.max(e.slow || 0, 1.2);
+          if (e.type !== 'boss' && e.type !== 'miniboss' && d > 18) {
+            const pullStep = 145 * simDt;
+            moveWithWallSlide(e, (dx / d) * pullStep, (dy / d) * pullStep);
+          }
+        }
+      }
+    }
+
     if (b.bfg) {
       const bfgR = b.gravityWell ? 240 : (b.ov ? 210 : 140);
       const tickChance = b.gravityWell ? 0.36 : 0.25;
@@ -1867,6 +2234,7 @@ const update = (rawDt) => {
     let hitWall = false;
     for (const p of pillars) if (b.x > p.x && b.x < p.x + p.w && b.y > p.y && b.y < p.y + p.h) hitWall = true;
     if (hitWall || b.life <= 0) {
+      if (b.gravityCannon) spawnSpatialCollapse(b, b.x, b.y);
       if (b.blast) {
         explodeAt(b.x, b.y, b.blast, b.dmg * 0.8, b.wId, b.src, b.shieldMult || (b.src === 'sub1' ? 1.8 : 1.1), b.elem);
         if (b.awk === 'corrosiveNova') Vfx.addShockwave(b.x, b.y, b.blast, '#a3e635', { lineWidth: 5, life: 0.28 });
@@ -1938,6 +2306,7 @@ const update = (rawDt) => {
         const bShieldMult = b.shieldMult || (b.src === 'sub1' ? 1.8 : 1.0);
         damageEnemy(e, b.dmg, b.wId, b.src, bShieldMult, b.x, b.y, b.elem, b.extraCrit || 0, Boolean(b.ignoreBlock));
         Vfx.addBurst(b.x, b.y, b.col, 3, 120);
+        if (b.gravityCannon) spawnSpatialCollapse(b, e.x, e.y);
         if (b.blast) {
           explodeAt(b.x, b.y, b.blast, b.dmg * 0.65, b.wId, b.src, bShieldMult, b.elem);
           if (b.awk === 'corrosiveNova') Vfx.addShockwave(b.x, b.y, b.blast, '#a3e635', { lineWidth: 5, life: 0.28 });
@@ -2053,8 +2422,13 @@ const update = (rawDt) => {
         if (Math.hypot(player.x - z.x, player.y - z.y) < z.r && player.invuln <= 0) hitPlayer(12);
       } else {
         const zElem = z.elem || 'toxic';
-        const zWId = zElem === 'fire' ? 0 : 3;
-        for (const e of [...enemies]) if (!e.dying && Math.hypot(e.x - z.x, e.y - z.y) < z.r + e.r) damageEnemy(e, z.dmg, zWId, 'pri', 1.0, null, null, zElem);
+        const zWId = zElem === 'fire' ? 0 : zElem === 'ice' ? 11 : 3;
+        for (const e of [...enemies]) {
+          if (!e.dying && Math.hypot(e.x - z.x, e.y - z.y) < z.r + e.r) {
+            if (zElem === 'ice') e.slow = Math.max(e.slow || 0, 1.8);
+            damageEnemy(e, z.dmg, zWId, 'pri', 1.0, null, null, zElem);
+          }
+        }
       }
     }
     if (z.life <= 0) zones.splice(i, 1);
@@ -2100,6 +2474,7 @@ const update = (rawDt) => {
     if (e.dying) continue;
     if (e.flash > 0) e.flash -= simDt;
     if (e.slow > 0) e.slow -= simDt;
+    if (e.vulnTimer > 0) e.vulnTimer = Math.max(0, e.vulnTimer - simDt);
     if (e.stunMob > 0) { e.stunMob -= simDt; continue; }
     if (e.reactCd > 0) e.reactCd -= simDt;
     if (e.auraT > 0) { e.auraT -= simDt; if (e.auraT <= 0) e.aura = null; }
@@ -2311,6 +2686,16 @@ const updateHUD = () => {
     const shEl = document.getElementById('shieldFill');
     if (boss.isStunned) { shEl.style.width = (boss.stunTimer / 4 * 100) + '%'; shEl.classList.add('broken'); }
     else { shEl.style.width = (boss.shield / Math.max(1, boss.maxShield) * 100) + '%'; shEl.classList.remove('broken'); }
+    const resEl = document.getElementById('resFill');
+    if (resEl) {
+      if ((boss.vulnTimer || 0) > 0) {
+        resEl.style.width = Math.max(0, Math.min(100, (boss.vulnTimer / 4) * 100)) + '%';
+        resEl.classList.add('vuln');
+      } else {
+        resEl.style.width = Math.max(0, Math.min(100, ((boss.resonance || 0) / Math.max(1, boss.resonanceMax || 100)) * 100)) + '%';
+        resEl.classList.remove('vuln');
+      }
+    }
   } else {
     const mb = enemies.find(e => e.type === 'miniboss');
     if (mb) {
@@ -2440,7 +2825,21 @@ const drawEnemy = (e) => {
     if (e.type !== 'miniboss' && e.hp < e.maxHp) {
       ctx.fillStyle = 'rgba(0,0,0,0.65)'; ctx.fillRect(e.x - 15, e.y - e.r - 18, 30, 4);
       ctx.fillStyle = '#ff3d00'; ctx.fillRect(e.x - 15, e.y - e.r - 18, 30 * Math.max(0, e.hp / Math.max(1, e.maxHp)), 4);
+      if ((e.resonance || 0) > 0 || (e.vulnTimer || 0) > 0) {
+        const pct = (e.vulnTimer || 0) > 0 ? Math.min(1, e.vulnTimer / 4) : Math.min(1, (e.resonance || 0) / Math.max(1, e.resonanceMax || 55));
+        ctx.fillStyle = 'rgba(0,0,0,0.65)'; ctx.fillRect(e.x - 15, e.y - e.r - 13, 30, 2.5);
+        ctx.fillStyle = (e.vulnTimer || 0) > 0 ? '#ffab40' : '#f59e0b';
+        ctx.fillRect(e.x - 15, e.y - e.r - 13, 30 * pct, 2.5);
+      }
     }
+  }
+  if ((e.vulnTimer || 0) > 0) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,171,64,0.85)';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath(); safeArc(ctx, e.x, e.y - 10, e.r + 10 + Math.sin(runTime * 14) * 2); ctx.stroke();
+    ctx.restore();
   }
   if (e.aura && ELEM_META[e.aura]) {
     const em = ELEM_META[e.aura];
@@ -2465,7 +2864,10 @@ const render = () => {
 
   Vfx.renderDecals(ctx);
   for (const z of zones) {
-    ctx.fillStyle = z.hostile ? 'rgba(255,60,0,0.28)' : z.elem === 'fire' ? 'rgba(255,95,20,0.32)' : 'rgba(118,255,3,0.26)';
+    ctx.fillStyle = z.hostile ? 'rgba(255,60,0,0.28)'
+      : z.elem === 'fire' ? 'rgba(255,95,20,0.32)'
+      : z.elem === 'ice' ? 'rgba(56,189,248,0.26)'
+      : 'rgba(118,255,3,0.26)';
     ctx.beginPath(); safeArc(ctx, z.x, z.y, z.r); ctx.fill();
   }
   Vfx.renderPortals(ctx);
@@ -2489,7 +2891,27 @@ const render = () => {
     }
   }
 
-  for (const m of mines) { ctx.fillStyle = '#ff3d00'; ctx.beginPath(); safeArc(ctx, m.x, m.y, 9); ctx.fill(); ctx.strokeStyle = '#ffe600'; ctx.lineWidth = 2; ctx.beginPath(); safeArc(ctx, m.x, m.y, m.r * Math.max(0.05, 1 - m.t)); ctx.stroke(); }
+  for (const m of mines) {
+    const frac = Math.max(0.05, Math.min(1, 1 - m.t / Math.max(0.1, m.maxT || 1)));
+    if (m.kind === 'singularity') {
+      ctx.fillStyle = 'rgba(168,85,247,0.14)';
+      ctx.beginPath(); safeArc(ctx, m.x, m.y, (m.pullR || 260) * (1 - frac * 0.35)); ctx.fill();
+      ctx.strokeStyle = '#c084fc'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); safeArc(ctx, m.x, m.y, m.r * (1.05 - frac * 0.65)); ctx.stroke();
+      ctx.fillStyle = '#140624'; ctx.beginPath(); safeArc(ctx, m.x, m.y, 16 + Math.sin(runTime * 22) * 3); ctx.fill();
+      ctx.strokeStyle = '#e879f9'; ctx.lineWidth = 3;
+      ctx.beginPath(); safeArc(ctx, m.x, m.y, 20 + Math.sin(runTime * 18) * 2); ctx.stroke();
+    } else if (m.kind === 'collapse') {
+      ctx.fillStyle = 'rgba(139,92,246,0.18)';
+      ctx.beginPath(); safeArc(ctx, m.x, m.y, m.r * (1 - frac * 0.55)); ctx.fill();
+      ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 3;
+      ctx.beginPath(); safeArc(ctx, m.x, m.y, m.r * (1 - frac * 0.72)); ctx.stroke();
+      ctx.fillStyle = '#e879f9'; ctx.beginPath(); safeArc(ctx, m.x, m.y, 10 + frac * 6); ctx.fill();
+    } else {
+      ctx.fillStyle = '#ff3d00'; ctx.beginPath(); safeArc(ctx, m.x, m.y, 9); ctx.fill();
+      ctx.strokeStyle = '#ffe600'; ctx.lineWidth = 2; ctx.beginPath(); safeArc(ctx, m.x, m.y, m.r * frac); ctx.stroke();
+    }
+  }
   for (const p of pickups) {
     if (p.type === 'ultOrb' || p.type === 'frenzy') {
       const col = p.type === 'ultOrb' ? '#e040fb' : '#ff6d00';
@@ -2529,7 +2951,35 @@ const render = () => {
   Vfx.renderBeams(ctx);
   for (const sw of slashWaves) drawSlashWave(ctx, sw);
 
-  for (const b of bullets) { ctx.fillStyle = b.col; ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r); ctx.fill(); }
+  for (const b of bullets) {
+    if (b.bladeWave) {
+      const ang = Math.atan2(b.vy, b.vx);
+      const rad = Math.max(22, b.r * 2.1);
+      ctx.save();
+      ctx.translate(b.x, b.y - 10);
+      ctx.rotate(ang);
+      ctx.strokeStyle = b.col;
+      ctx.lineWidth = 7;
+      ctx.lineCap = 'round';
+      ctx.beginPath(); safeArc(ctx, -rad * 0.28, 0, rad, -0.95, 0.95); ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); safeArc(ctx, -rad * 0.24, 0, rad * 0.95, -0.78, 0.78); ctx.stroke();
+      ctx.restore();
+    } else if (b.gravityCannon) {
+      const pulse = Math.sin(runTime * 18) * 2.5;
+      ctx.strokeStyle = 'rgba(168,85,247,0.75)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r + 12 + pulse); ctx.stroke();
+      ctx.fillStyle = '#1e1038';
+      ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r); ctx.fill();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r * 0.72); ctx.stroke();
+    } else {
+      ctx.fillStyle = b.col; ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r); ctx.fill();
+    }
+  }
   for (const b of eBullets) {
     if (b.shape === 'bat') {
       ctx.save();
@@ -2727,11 +3177,14 @@ const renderPauseBuild = () => {
       const info = WEAPON_AWAKENINGS[item.id][b];
       return `${ELEM_META[item.elem].ico}${item.short}[${b}:${info.name}]`;
     });
+    const sub1 = getSub1Def();
+    const sub2 = getSub2Def();
     wEl.innerHTML = `
       <div><b>${ELEM_META[w.elem].ico} ${w.name}</b>（Lv.${lv}/${WEAPON_MAX_LV} ｜ 基礎傷害 +${lv * 10}%）</div>
       ${awkInfo
         ? `<div style="color:#ffe082;margin-top:3px">★ 覺醒分支 ${br}：<b>${awkInfo.name}</b> — ${awkInfo.desc}</div>`
         : `<div style="color:var(--muted);margin-top:3px">尚未達滿級（滿級 Lv.5 解鎖 A / B 雙分支覺醒改造）</div>`}
+      <div style="font-size:11px;color:#7dd3fc;margin-top:4px">副武裝配：<b>#1 ${sub1.ico}${sub1.name}</b> ｜ <b>#2 ${sub2.ico}${sub2.name}</b></div>
       ${unlockedAwk.length > 0 ? `<div style="font-size:11px;color:#c4b5fd;margin-top:4px">已覺醒軍武：${unlockedAwk.join(' ｜ ')}</div>` : ''}
     `;
   }
@@ -2855,7 +3308,7 @@ const renderHub = () => {
           <div class="s-num">STAGE ${String(s.id + 1).padStart(2, '0')}</div>
           <div class="s-name">${s.name}</div>
           <div class="s-boss">BOSS：${s.boss}</div>
-          <div class="s-weak">弱點：${s.weakTxt} ｜ 獎勵：${rewardLabel}</div>
+          <div class="s-weak">💥 破甲共振 ｜ 獎勵：${rewardLabel}</div>
         </div>`;
     }).join('');
     return `
@@ -2884,6 +3337,51 @@ const renderArmory = () => {
     if (lv >= a.max || save.coins < cost) { toast('魂幣不足！'); return; }
     save.coins -= cost; save.upg[a.k] = lv + 1; saveNow(); AudioSys.sfx('coin'); renderArmory(); renderHub();
   });
+
+  // 0. Customizable Subweapon Loadout (#1 Short CD 3-choose-1 & #2 Medium CD 3-choose-1)
+  const swGrid = document.getElementById('subWeaponGrid');
+  if (swGrid) {
+    const curS1 = getSub1Def().id;
+    const curS2 = getSub2Def().id;
+    const renderSubCol = (slotKey, title, defs, curId) => `
+      <div class="subw-col" data-sub-slot="${slotKey}">
+        <div class="subw-col-head">${title}</div>
+        <div class="subw-grid">
+          ${defs.map(d => {
+            const sel = d.id === curId;
+            return `<div class="subw-card ${sel ? 'sel' : ''}" data-sub-slot="${slotKey}" data-sub-id="${d.id}" style="--sub-col:${d.col}">
+              <div class="subw-top">
+                <span class="subw-name">${d.ico} ${d.name}</span>
+                <span class="subw-tag">${d.tag}</span>
+              </div>
+              <div class="subw-desc">${d.desc}</div>
+              <div class="subw-foot">${sel ? '✅ 已裝配' : '點擊裝配'}</div>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>`;
+    swGrid.innerHTML =
+      renderSubCol('sub1', '⚡ #1 短冷卻副武（4s CD ｜ 3 選 1）', SUB1_DEFS, curS1) +
+      renderSubCol('sub2', '💥 #2 中冷卻副武（12s CD ｜ 3 選 1 ｜ 觸發無人機超載）', SUB2_DEFS, curS2);
+
+    swGrid.querySelectorAll('.subw-card').forEach(card => card.onclick = () => {
+      const slot = card.dataset.subSlot;
+      const id = card.dataset.subId;
+      if (slot === 'sub1' && SUB1_DEFS.some(x => x.id === id)) {
+        save.subWeapons.sub1 = id;
+      } else if (slot === 'sub2' && SUB2_DEFS.some(x => x.id === id)) {
+        save.subWeapons.sub2 = id;
+      } else {
+        return;
+      }
+      saveNow();
+      syncSubBtnLabels();
+      AudioSys.sfx('swap');
+      renderArmory();
+      const chosen = (slot === 'sub1' ? SUB1_DEFS : SUB2_DEFS).find(x => x.id === id);
+      toast(`已裝配 ${slot === 'sub1' ? '#1' : '#2'} 副武器：${chosen.ico} ${chosen.name}！`);
+    });
+  }
 
   // 1. Tactical Drones Section (3-choose-1 active)
   const dGrid = document.getElementById('droneGrid');
@@ -2929,7 +3427,7 @@ const renderArmory = () => {
     });
   }
 
-  // 2. Main Weapon Upgrades & A / B Awakening Branches
+  // 2. Main Weapon Upgrades & A / B Awakening Branches (12 Weapons)
   const wGrid = document.getElementById('weaponUpgGrid');
   if (wGrid) {
     const unlocked = getUnlockedWeapons();
@@ -2998,10 +3496,10 @@ const renderWeaponBar = () => {
   const unlocked = getUnlockedWeapons();
   const bar = document.getElementById('weaponBar');
   bar.innerHTML = WEAPONS.map(w => {
-    const isUnl = unlocked.includes(w.id), isWeak = stageObj && stageObj.weak === w.id;
+    const isUnl = unlocked.includes(w.id);
     const br = getWeaponBranch(w.id);
-    return `<div class="w-slot ${player && player.wIdx === w.id ? 'act' : ''} ${isWeak ? 'weak-glow' : ''} ${isUnl ? '' : 'locked'}" data-w="${w.id}">
-      ${isWeak ? '<span class="w-weak">剋!</span>' : ''}${br ? `<span class="w-branch-tag">${br}</span>` : ''}<div>${ELEM_META[w.elem].ico}${w.short}</div></div>`;
+    return `<div class="w-slot ${player && player.wIdx === w.id ? 'act' : ''} ${isUnl ? '' : 'locked'}" data-w="${w.id}">
+      ${br ? `<span class="w-branch-tag">${br}</span>` : ''}<div>${ELEM_META[w.elem].ico}${w.short}</div></div>`;
   }).join('');
   bar.querySelectorAll('.w-slot').forEach(el => el.onclick = () => switchWeapon(+el.dataset.w));
 };
@@ -3019,7 +3517,7 @@ document.getElementById('btnCloseArmory').onclick = () => document.getElementByI
 document.getElementById('btnOpenBounty').onclick = () => { renderBountyGallery(); document.getElementById('bountyOverlay').classList.remove('hidden'); };
 document.getElementById('btnCloseBounty').onclick = () => document.getElementById('bountyOverlay').classList.add('hidden');
 document.getElementById('btnGiveCoins').onclick = () => { save.coins += 5000; saveNow(); AudioSys.sfx('coin'); renderArmory(); renderHub(); toast('已領取 +5000 試玩魂幣！'); };
-document.getElementById('btnUnlockAll').onclick = () => { save.allUnlock = !save.allUnlock; saveNow(); renderArmory(); toast(save.allUnlock ? '已解鎖全部 8 把元素武器！' : '已恢復正常進度'); };
+document.getElementById('btnUnlockAll').onclick = () => { save.allUnlock = !save.allUnlock; saveNow(); renderArmory(); toast(save.allUnlock ? '已解鎖全部 12 把元素武器！' : '已恢復正常進度'); };
 document.getElementById('btnResRetry').onclick = () => startGame(gameMode, selStage);
 document.getElementById('btnResHub').onclick = () => { state = 'hub'; document.getElementById('resultOverlay').classList.add('hidden'); document.getElementById('hud').classList.add('hidden'); document.getElementById('hubOverlay').classList.remove('hidden'); renderHub(); };
 
@@ -3135,7 +3633,13 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyE') doSub2();
   if (e.code === 'KeyR') doUlt();
   if (e.code === 'KeyF') cycleWeapon();
-  if (e.code.startsWith('Digit')) { const idx = +e.code.slice(5) - 1; if (getUnlockedWeapons().includes(idx)) switchWeapon(idx); }
+  if (e.code.startsWith('Digit')) {
+    const d = +e.code.slice(5);
+    const idx = d === 0 ? 9 : d - 1;
+    if (getUnlockedWeapons().includes(idx)) switchWeapon(idx);
+  }
+  if (e.code === 'Minus' && getUnlockedWeapons().includes(10)) switchWeapon(10);
+  if (e.code === 'Equal' && getUnlockedWeapons().includes(11)) switchWeapon(11);
 });
 window.addEventListener('keyup', (e) => keys[e.code] = false);
 canvas.addEventListener('mousemove', (e) => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.active = true; });
@@ -3336,14 +3840,200 @@ window.__HB_TEST__ = {
     player.wIdx = wId;
     player.ovTime = 0;
     player.fireCd = 0;
+    player.gatlingSpin = 0;
     firePrimary();
     return bullets.map(b => ({
       wId: b.wId, awk: b.awk, dmg: b.dmg, r: b.r, pierce: b.pierce, blast: b.blast,
-      homing: b.homing, firePool: b.firePool, shatter: b.shatter, cluster: b.cluster,
+      homing: b.homing, swarm: b.swarm, bladeWave: b.bladeWave, sliceBullets: b.sliceBullets,
+      gravityCannon: b.gravityCannon, collapseR: b.collapseR, collapseCryo: b.collapseCryo,
+      firePool: b.firePool, shatter: b.shatter, cluster: b.cluster,
       chainArc: b.chainArc, gravityWell: b.gravityWell, sniperBlast: b.sniperBlast,
       pool: b.pool, poolR: b.poolR, ignoreBlock: b.ignoreBlock, shieldMult: b.shieldMult,
-      extraCrit: b.extraCrit, slow: b.slow
+      extraCrit: b.extraCrit, slow: b.slow, fireCd: player.fireCd, gatlingSpin: player.gatlingSpin
     }));
+  },
+  simulateNewWeaponsTest: () => {
+    if (!player) return null;
+    state = 'play'; spawnTimer = 99; actKills = 0;
+    document.getElementById('runeOverlay')?.classList.add('hidden');
+    enemies = []; eBullets = []; bullets = []; mines = [];
+    player.x = WORLD_W / 2; player.y = WORLD_H - 220;
+    player.ang = 0; player.ovTime = 0;
+
+    // 1. Weapon 8 (轉輪加特林): spin-up increases RoF (decreases fireCd)
+    player.wIdx = 8; player.gatlingSpin = 0; player.fireCd = 0;
+    firePrimary();
+    const firstCd = player.fireCd;
+    for (let k = 0; k < 12; k++) { player.fireCd = 0; firePrimary(); }
+    const spunCd = player.fireCd;
+    const spunVal = player.gatlingSpin;
+
+    // 2. Weapon 9 (幽能斬艦刀): crescent wave slices enemy bullets
+    bullets = [];
+    eBullets = [{ x: player.x + 65, y: player.y, vx: -40, vy: 0, r: 6, dmg: 10, col: '#ff5252', life: 3 }];
+    player.wIdx = 9; player.fireCd = 0;
+    firePrimary();
+    const bladeCount = bullets.filter(b => b.bladeWave && b.sliceBullets).length;
+    for (let i = 0; i < 4; i++) update(0.03);
+    const eBulletsAfterBlade = eBullets.length;
+
+    // 3. Weapon 10 (天網蜂群飛彈): multi-target homing missiles
+    bullets = []; enemies = [];
+    spawnEnemy('shield', player.x + 260, player.y - 60);
+    spawnEnemy('shield', player.x + 260, player.y + 60);
+    player.wIdx = 10; player.fireCd = 0;
+    firePrimary();
+    const swarmBullets = bullets.filter(b => b.swarm && b.homing);
+    const uniqueTargets = new Set(swarmBullets.map(b => b.targetRef).filter(Boolean)).size;
+
+    // 4. Weapon 11 (次元重力砲): hits enemy -> spawns spatial collapse mine -> detonates
+    bullets = []; mines = []; enemies = [];
+    spawnEnemy('shield', player.x + 110, player.y);
+    const gDummy = enemies[0];
+    gDummy.hp = 4000; gDummy.maxHp = 4000;
+    player.wIdx = 11; player.fireCd = 0;
+    firePrimary();
+    let collapseCreated = false;
+    for (let i = 0; i < 12; i++) {
+      update(0.04);
+      if (mines.some(m => m.kind === 'collapse')) collapseCreated = true;
+    }
+    const hpBeforeCollapse = gDummy.hp;
+    for (let i = 0; i < 20; i++) update(0.05);
+    const hpAfterCollapse = gDummy.hp;
+
+    return {
+      firstCd, spunCd, spunVal,
+      bladeCount, eBulletsAfterBlade,
+      swarmCount: swarmBullets.length, uniqueTargets,
+      collapseCreated, collapseDamaged: hpAfterCollapse < hpBeforeCollapse
+    };
+  },
+  simulateResonanceTest: () => {
+    if (!player) return null;
+    state = 'play'; spawnTimer = 99; actKills = 0;
+    document.getElementById('runeOverlay')?.classList.add('hidden');
+    enemies = []; bullets = []; eBullets = []; mines = [];
+    player.x = WORLD_W / 2; player.y = WORLD_H - 220;
+    player.invuln = 5;
+    spawnEnemy('shield', player.x + 140, player.y);
+    spawnEnemy('shield', player.x + 190, player.y + 30);
+    const primary = enemies[0];
+    const neighbor = enemies[1];
+    primary.hp = 5000; primary.maxHp = 5000;
+    neighbor.hp = 5000; neighbor.maxHp = 5000;
+    primary.resonance = 0; primary.resonanceMax = 100; primary.vulnTimer = 0;
+    neighbor.vulnTimer = 0;
+
+    // Fill resonance to 100 via addResonance -> verify AoE true damage + 4s vulnTimer
+    const pHp0 = primary.hp, nHp0 = neighbor.hp;
+    addResonance(primary, 100);
+    const pHpAfterRes = primary.hp;
+    const nHpAfterRes = neighbor.hp;
+    const vulnPrimary = primary.vulnTimer;
+    const vulnNeighbor = neighbor.vulnTimer;
+
+    // Verify +25% vulnerability amplifies next hit compared to non-vulnerable enemy at identical distance
+    spawnEnemy('shield', player.x - 140, player.y);
+    const control = enemies[2];
+    control.hp = 5000; control.maxHp = 5000; control.vulnTimer = 0; control.resonance = 0;
+    // Use deterministic crit suppression via temporary override? Compare average or direct ratio using high base dmg
+    const origRand = Math.random;
+    Math.random = () => 0.99; // disable random crit for exact ratio verification
+    try {
+      const pBefore = primary.hp, cBefore = control.hp;
+      damageEnemy(primary, 100, 0, 'pri', 1.0, null, null, null, 0, true);
+      damageEnemy(control, 100, 0, 'pri', 1.0, null, null, null, 0, true);
+      const vulnHitDmg = pBefore - primary.hp;
+      const normalHitDmg = cBefore - control.hp;
+
+      // Verify Boss takes equal 100% base damage from different weapons (wId 0 vs wId 8 vs wId 11)
+      enemies = [];
+      spawnEnemy('boss', player.x + 160, player.y);
+      const b = enemies.find(e => e.type === 'boss');
+      b.phaseInvulnTimer = 0; b.shield = b.maxShield; b.isStunned = false; b.vulnTimer = 0; b.resonance = 0;
+      const b0 = b.hp;
+      damageEnemy(b, 100, 0, 'pri', 1.0, null, null, null, 0, true);
+      const dW0 = b0 - b.hp;
+      const b1 = b.hp;
+      damageEnemy(b, 100, 8, 'pri', 1.0, null, null, null, 0, true);
+      const dW8 = b1 - b.hp;
+      const b2 = b.hp;
+      damageEnemy(b, 100, 11, 'pri', 1.0, null, null, null, 0, true);
+      const dW11 = b2 - b.hp;
+      return {
+        trueDmgDealt: pHp0 - pHpAfterRes,
+        aoeTrueDmgDealt: nHp0 - nHpAfterRes,
+        vulnPrimary, vulnNeighbor,
+        vulnHitDmg, normalHitDmg,
+        vulnRatio: Number((vulnHitDmg / Math.max(1, normalHitDmg)).toFixed(2)),
+        bossDmgW0: Math.round(dW0), bossDmgW8: Math.round(dW8), bossDmgW11: Math.round(dW11)
+      };
+    } finally {
+      Math.random = origRand;
+    }
+  },
+  simulateSubWeaponTest: (slot, subId) => {
+    if (!player) return null;
+    state = 'play'; spawnTimer = 99; actKills = 0;
+    document.getElementById('runeOverlay')?.classList.add('hidden');
+    enemies = []; bullets = []; eBullets = []; mines = []; slashWaves = [];
+    player.x = WORLD_W / 2; player.y = WORLD_H - 220;
+    player.ang = 0; player.invuln = 5;
+    player.hp = Math.max(20, Math.round(player.maxHp * 0.6));
+    if (slot === 'sub1') save.subWeapons.sub1 = subId;
+    else if (slot === 'sub2') save.subWeapons.sub2 = subId;
+    saveNow();
+    syncSubBtnLabels();
+
+    // Ensure drone is active for sub2 overload check
+    save.drones.levels.vulcan = Math.max(1, save.drones.levels.vulcan || 0);
+    save.drones.equipped = 'vulcan';
+    initDroneForRun();
+
+    spawnEnemy('shield', player.x + 120, player.y);
+    spawnEnemy('shield', player.x + 180, player.y + 25);
+    const e0 = enemies[0], e1 = enemies[1];
+    e0.hp = 3000; e0.maxHp = 3000;
+    e1.hp = 3000; e1.maxHp = 3000;
+    eBullets = [{ x: player.x + 80, y: player.y, vx: -30, vy: 0, r: 6, dmg: 10, col: '#ff5252', life: 3 }];
+
+    const hpBefore = player.hp;
+    const e0HpBefore = e0.hp;
+    const e1HpBefore = e1.hp;
+    const btnText = document.getElementById(slot === 'sub1' ? 'btnSub1' : 'btnSub2')?.innerText || '';
+
+    if (slot === 'sub1') {
+      player.sub1Cd = 0;
+      doSub1();
+    } else {
+      player.sub2Cd = 0;
+      doSub2();
+    }
+    const minesAfter = mines.length;
+    const bulletsAfter = bullets.length;
+    const wavesAfter = slashWaves.length;
+    const e0Stunned = (e0.stunMob || 0) > 0;
+    const ovTimer = droneState ? droneState.overloadTimer : 0;
+
+    // Advance simulation so homing/singularity/barrage resolve cleanly (autoFire suppressed during isolated ticks)
+    const prevAuto = autoFire;
+    autoFire = false;
+    try {
+      for (let i = 0; i < 30; i++) update(0.05);
+    } finally {
+      autoFire = prevAuto;
+    }
+
+    return {
+      slot, subId, btnText,
+      hpDelta: player.hp - hpBefore,
+      e0Dmg: Math.round(e0HpBefore - e0.hp),
+      e1Dmg: Math.round(e1HpBefore - e1.hp),
+      e0Stunned,
+      eBulletsRemaining: eBullets.length,
+      minesAfter, bulletsAfter, wavesAfter, ovTimer
+    };
   },
   simulateBlackHolePullIntoCover: () => {
     if (!player || !pillars.length) return null;

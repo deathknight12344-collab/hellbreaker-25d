@@ -796,12 +796,13 @@ export const Vfx = (() => {
       }
     }
 
-    // 2. Lava / Toxic Zones & Altar Circle & Portals & Active Events
+    // 2. Lava / Toxic / Cryo Zones & Altar Circle & Portals & Active Events
     if (zones) {
       const zPulse = 0.42 + Math.sin(runTime * 6.5) * 0.08;
       for (const z of zones) {
         if (inView(z.x, z.y, z.r)) {
-          drawGlowSprite(ctx, z.x, z.y, z.r * 1.48, z.hostile ? '#ff4d1a' : '#76ff03', zPulse);
+          const zCol = z.hostile ? '#ff4d1a' : z.elem === 'fire' ? '#ff6d00' : z.elem === 'ice' ? '#38bdf8' : '#76ff03';
+          drawGlowSprite(ctx, z.x, z.y, z.r * 1.48, zCol, zPulse);
         }
       }
     }
@@ -819,8 +820,11 @@ export const Vfx = (() => {
     }
     if (mines) {
       for (const m of mines) {
-        if (inView(m.x, m.y, 50)) {
-          drawGlowSprite(ctx, m.x, m.y, 34 + (1 - m.t) * 28, '#ff3d00', 0.55);
+        if (inView(m.x, m.y, 80)) {
+          const prog = Math.max(0, Math.min(1, 1 - m.t / Math.max(0.1, m.maxT || 1)));
+          const mCol = (m.kind === 'singularity' || m.kind === 'collapse') ? '#a855f7' : '#ff3d00';
+          const mRad = (m.kind === 'singularity' || m.kind === 'collapse') ? (48 + prog * 46) : (34 + prog * 28);
+          drawGlowSprite(ctx, m.x, m.y, mRad, mCol, 0.58);
         }
       }
     }
