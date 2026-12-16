@@ -226,10 +226,31 @@ export const Vfx = (() => {
   const MAX_FLASH_GLOWS = 24;
   const MAX_BEAMS = 24;
   const MAX_PORTALS = 20;
+  const MAX_HIT_INDICATORS = 6;
+  const MAX_CONE_ARCS = 12;
   const AMBIENT_COUNT = 30;
 
   let particles = [];
-  let texts = [];
+  // Pre-allocated floating text object pool (zero GC during combat)
+  const textPool = Array.from({ length: MAX_TEXTS }, () => ({
+    active: false, x: 0, y: 0, txt: '', col: '#fff', sz: 14, vy: -48,
+    life: 0, maxLife: 0.78, style: 'normal', seq: 0
+  }));
+  let textSeq = 0;
+
+  // Pre-allocated directional hit indicator pool (driven by rawDt)
+  const hitIndicatorPool = Array.from({ length: MAX_HIT_INDICATORS }, () => ({
+    active: false, ang: 0, life: 0, maxLife: 0.78, intensity: 1.0, seq: 0
+  }));
+  let hitIndSeq = 0;
+
+  // Pre-allocated melee / cryo cone sweep pool
+  const coneArcPool = Array.from({ length: MAX_CONE_ARCS }, () => ({
+    active: false, x: 0, y: 0, ang: 0, r: 120, arc: 1.9, col: '#ff5722',
+    coreCol: '#ffd000', dir: 1, life: 0, maxLife: 0.22, seq: 0
+  }));
+  let coneSeq = 0;
+
   let decals = [];
   let beams = [];
   let portals = [];
@@ -246,10 +267,16 @@ export const Vfx = (() => {
   let chromaMax = 0.12;
   let chromaIntensity = 1.0;
   let screenFlash = null; // { col, timer, maxDur, alpha }
+  const cornerGlow = { active: false, col: '#ff4500', timer: 0, maxDur: 0.38, alpha: 0.52 };
 
   const reset = () => {
     particles = [];
-    texts = [];
+    for (let i = 0; i < MAX_TEXTS; i++) textPool[i].active = false;
+    for (let i = 0; i < MAX_HIT_INDICATORS; i++) hitIndicatorPool[i].active = false;
+    for (let i = 0; i < MAX_CONE_ARCS; i++) coneArcPool[i].active = false;
+    textSeq = 0;
+    hitIndSeq = 0;
+    coneSeq = 0;
     decals = [];
     beams = [];
     portals = [];
@@ -264,6 +291,8 @@ export const Vfx = (() => {
     chromaMax = 0.12;
     chromaIntensity = 1.0;
     screenFlash = null;
+    cornerGlow.active = false;
+    cornerGlow.timer = 0;
   };
 
   const addShake = (amount) => {
@@ -299,10 +328,88 @@ export const Vfx = (() => {
     }
   };
 
-  const addText = (x, y, txt, col = '#fff', sz = 14) => {
+  const triggerCornerGlow = (col = '#ff4500', duration = 0.38, alpha = 0.55) => {
+    const dur = Math.max(0.08, duration);
+    cornerGlow.active = true;
+    cornerGlow.col = col;
+    cornerGlow.timer = dur;
+    cornerGlow.maxDur = dur;
+    cornerGlow.alpha = Math.max(0.1, Math.min(0.95, alpha));
+  };
+
+  const addHitIndicator = (ang, intensity = 1.0) => {
+    if (!Number.isFinite(ang)) return;
+    let slot = null;
+    for (let i = 0; i < MAX_HIT_INDICATORS; i++) {
+      if (!hitIndicatorPool[i].active) { slot = hitIndicatorPool[i]; break; }
+      if (!slot || hitIndicatorPool[i].seq < slot.seq) slot = hitIndicatorPool[i];
+    }
+    slot.active = true;
+    slot.ang = ang;
+    slot.life = 0.78;
+    slot.maxLife = 0.78;
+    slot.intensity = Math.max(0.5, Math.min(1.5, intensity));
+    slot.seq = ++hitIndSeq;
+  };
+
+  const addConeArc = (x, y, ang, r, arc = 1.92, col = '#ff5722', life = 0.20, opts = {}) => {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    if (texts.length >= MAX_TEXTS) texts.shift();
-    texts.push({ x, y, txt, col, sz, vy: -48, life: 0.78 });
+    let slot = null;
+    for (let i = 0; i < MAX_CONE_ARCS; i++) {
+      if (!coneArcPool[i].active) { slot = coneArcPool[i]; break; }
+      if (!slot || coneArcPool[i].seq < slot.seq) slot = coneArcPool[i];
+    }
+    slot.active = true;
+    slot.x = x;
+    slot.y = y;
+    slot.ang = ang;
+    slot.r = Math.max(24, r);
+    slot.arc = Math.max(0.3, arc);
+    slot.col = col;
+    slot.coreCol = opts.coreCol || '#fff59d';
+    slot.dir = opts.dir || 1;
+    slot.life = Math.max(0.08, life);
+    slot.maxLife = slot.life;
+    slot.seq = ++coneSeq;
+  };
+
+  const addText = (x, y, txt, col = '#fff', sz = 14, style = 'normal') => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    let slot = null;
+    for (let i = 0; i < MAX_TEXTS; i++) {
+      if (!textPool[i].active) { slot = textPool[i]; break; }
+      if (!slot || textPool[i].seq < slot.seq) slot = textPool[i];
+    }
+    const dur = style === 'crit' ? 0.88 : style === 'heal' ? 0.84 : 0.76;
+    slot.active = true;
+    slot.x = x;
+    slot.y = y;
+    slot.txt = String(txt);
+    slot.col = col;
+    slot.sz = sz;
+    slot.vy = style === 'crit' ? -58 : style === 'heal' ? -52 : -46;
+    slot.life = dur;
+    slot.maxLife = dur;
+    slot.style = style;
+    slot.seq = ++textSeq;
+  };
+
+  const addDamageText = (x, y, amount, style = 'normal') => {
+    const v = Math.max(1, Math.round(amount));
+    const jx = x + (Math.random() - 0.5) * 18;
+    if (style === 'crit') {
+      addText(jx, y - 28, `★ ${v}!`, '#ffd000', 19, 'crit');
+    } else if (style === 'burn') {
+      addText(jx, y - 22, `🔥 ${v}`, '#ff5722', 13, 'burn');
+    } else if (style === 'shock') {
+      addText(jx, y - 24, `⚡ ${v}`, '#38bdf8', 14, 'shock');
+    } else if (style === 'freeze') {
+      addText(jx, y - 24, `❄️ ${v}`, '#7ce8ff', 14, 'freeze');
+    } else if (style === 'heal') {
+      addText(jx, y - 28, `+${v} HP`, '#22ff66', 15, 'heal');
+    } else {
+      addText(jx, y - 20, `${v}`, '#ffffff', 12, 'normal');
+    }
   };
 
   const addDecal = (x, y, col, r, kind = 'blood') => {
@@ -524,6 +631,19 @@ export const Vfx = (() => {
       screenFlash.timer -= rawDt;
       if (screenFlash.timer <= 0) screenFlash = null;
     }
+    if (cornerGlow.active) {
+      cornerGlow.timer -= rawDt;
+      if (cornerGlow.timer <= 0) {
+        cornerGlow.active = false;
+        cornerGlow.timer = 0;
+      }
+    }
+    for (let i = 0; i < MAX_HIT_INDICATORS; i++) {
+      const hi = hitIndicatorPool[i];
+      if (!hi.active) continue;
+      hi.life -= rawDt;
+      if (hi.life <= 0) hi.active = false;
+    }
     for (let i = shockwaves.length - 1; i >= 0; i--) {
       if (shockwaves[i].useRawDt) {
         shockwaves[i].life -= rawDt;
@@ -558,10 +678,19 @@ export const Vfx = (() => {
       p.vy *= drag;
       if ((p.life -= simDt) <= 0) particles.splice(i, 1);
     }
-    for (let i = texts.length - 1; i >= 0; i--) {
-      const t = texts[i];
+    for (let i = 0; i < MAX_TEXTS; i++) {
+      const t = textPool[i];
+      if (!t.active) continue;
       t.y += t.vy * simDt;
-      if ((t.life -= simDt) <= 0) texts.splice(i, 1);
+      t.vy *= Math.max(0.82, 1 - simDt * 1.4);
+      t.life -= simDt;
+      if (t.life <= 0) t.active = false;
+    }
+    for (let i = 0; i < MAX_CONE_ARCS; i++) {
+      const ca = coneArcPool[i];
+      if (!ca.active) continue;
+      ca.life -= simDt;
+      if (ca.life <= 0) ca.active = false;
     }
     // Bouncing miniature shell casings
     for (let i = shells.length - 1; i >= 0; i--) {
@@ -725,7 +854,11 @@ export const Vfx = (() => {
   };
 
   const renderShockwaves = (ctx) => {
-    if (!shockwaves.length) return;
+    let hasCone = false;
+    for (let i = 0; i < MAX_CONE_ARCS; i++) {
+      if (coneArcPool[i].active) { hasCone = true; break; }
+    }
+    if (!shockwaves.length && !hasCone) return;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const sw of shockwaves) {
@@ -750,6 +883,40 @@ export const Vfx = (() => {
         ctx.stroke();
       }
     }
+    // Sweeping melee / cryo cone arcs (zero shadowBlur)
+    for (let i = 0; i < MAX_CONE_ARCS; i++) {
+      const ca = coneArcPool[i];
+      if (!ca.active) continue;
+      const prog = 1 - Math.max(0, ca.life / Math.max(0.01, ca.maxLife));
+      const alpha = Math.max(0, (1 - prog) * 0.86);
+      const half = ca.arc * 0.5;
+      const startA = ca.ang - half;
+      const endA = ca.ang + half;
+      const curR = ca.r * (0.76 + 0.28 * prog);
+
+      ctx.globalAlpha = alpha * 0.24;
+      ctx.fillStyle = ca.col;
+      ctx.beginPath();
+      ctx.moveTo(ca.x, ca.y - 8);
+      safeArc(ctx, ca.x, ca.y - 8, curR, startA, endA);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = ca.col;
+      ctx.lineWidth = Math.max(2, 12 * (1 - prog * 0.55));
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      safeArc(ctx, ca.x, ca.y - 8, curR, startA, endA);
+      ctx.stroke();
+
+      ctx.globalAlpha = alpha * 0.9;
+      ctx.strokeStyle = ca.coreCol;
+      ctx.lineWidth = Math.max(1.5, 4.5 * (1 - prog * 0.6));
+      ctx.beginPath();
+      safeArc(ctx, ca.x, ca.y - 8, curR * 0.92, startA + 0.08, endA - 0.08);
+      ctx.stroke();
+    }
     ctx.restore();
   };
 
@@ -763,11 +930,28 @@ export const Vfx = (() => {
     }
     ctx.globalAlpha = 1;
     ctx.textAlign = 'center';
-    for (const t of texts) {
-      ctx.font = `900 ${t.sz}px system-ui`;
+    ctx.lineJoin = 'round';
+    for (let i = 0; i < MAX_TEXTS; i++) {
+      const t = textPool[i];
+      if (!t.active) continue;
+      const elapsed = t.maxLife - t.life;
+      const fade = Math.max(0, Math.min(1, t.life / Math.min(0.28, t.maxLife)));
+      let scale = 1.0;
+      if (t.style === 'crit' && elapsed < 0.14) {
+        scale = 1.38 - (elapsed / 0.14) * 0.38;
+      } else if (t.style === 'heal' && elapsed < 0.12) {
+        scale = 1.22 - (elapsed / 0.12) * 0.22;
+      }
+      const effSz = Math.round(t.sz * scale);
+      ctx.globalAlpha = fade;
+      ctx.font = `900 ${effSz}px system-ui`;
+      ctx.strokeStyle = 'rgba(8,6,14,0.88)';
+      ctx.lineWidth = t.style === 'crit' ? 3.5 : 2.6;
+      ctx.strokeText(t.txt, t.x, t.y - 16);
       ctx.fillStyle = t.col;
       ctx.fillText(t.txt, t.x, t.y - 16);
     }
+    ctx.globalAlpha = 1;
   };
 
   /* ==================== DYNAMIC ADDITIVE LIGHTING LAYER (lighter) ==================== */
@@ -1070,7 +1254,7 @@ export const Vfx = (() => {
     ctx.restore();
   };
 
-  /* ==================== SCREEN-SPACE CHROMATIC FLASH & WHITE FLASH ==================== */
+  /* ==================== SCREEN-SPACE CHROMATIC FLASH, LAVA CORNER GLOW & WHITE FLASH ==================== */
   const renderScreenFx = (ctx, W, H) => {
     // 1. 0.12s Lightweight Chromatic Aberration Flash (Zero getImageData, Mobile 60 FPS)
     if (chromaTimer > 0) {
@@ -1104,7 +1288,21 @@ export const Vfx = (() => {
       ctx.restore();
     }
 
-    // 2. Crisp Impact / Boss Finisher White Flash
+    // 2. 4-Corner Lava Lifesteal / Heal Micro-Glow (Zero shadowBlur, cached radial glow sprite)
+    if (cornerGlow.active && cornerGlow.timer > 0) {
+      const frac = Math.max(0, cornerGlow.timer / Math.max(0.01, cornerGlow.maxDur));
+      const a = cornerGlow.alpha * frac;
+      const rad = Math.max(130, Math.min(W, H) * 0.34);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      drawGlowSprite(ctx, 0, 0, rad, cornerGlow.col, a);
+      drawGlowSprite(ctx, W, 0, rad, cornerGlow.col, a);
+      drawGlowSprite(ctx, 0, H, rad, cornerGlow.col, a);
+      drawGlowSprite(ctx, W, H, rad, cornerGlow.col, a);
+      ctx.restore();
+    }
+
+    // 3. Crisp Impact / Boss Finisher White Flash
     if (screenFlash && screenFlash.timer > 0) {
       const frac = Math.max(0, screenFlash.timer / Math.max(0.01, screenFlash.maxDur));
       ctx.save();
@@ -1115,28 +1313,95 @@ export const Vfx = (() => {
     }
   };
 
-  const getStats = () => ({
-    particles: particles.length,
-    texts: texts.length,
-    decals: decals.length,
-    shockwaves: shockwaves.length,
-    shells: shells.length,
-    debris: debris.length,
-    flashGlows: flashGlows.length,
-    beams: beams.length,
-    portals: portals.length,
-    caps: {
-      particles: MAX_PARTICLES,
-      texts: MAX_TEXTS,
-      decals: MAX_DECALS,
-      shockwaves: MAX_SHOCKWAVES,
-      shells: MAX_SHELLS,
-      debris: MAX_DEBRIS,
-      flashGlows: MAX_FLASH_GLOWS,
-      beams: MAX_BEAMS,
-      portals: MAX_PORTALS
+  /* ==================== DIRECTIONAL HIT INDICATOR ARCS (OFF-SCREEN ATTACK WARNING) ==================== */
+  const renderHitIndicators = (ctx, cx, cy, radius = 72) => {
+    let any = false;
+    for (let i = 0; i < MAX_HIT_INDICATORS; i++) {
+      if (hitIndicatorPool[i].active) { any = true; break; }
     }
-  });
+    if (!any) return;
+    ctx.save();
+    for (let i = 0; i < MAX_HIT_INDICATORS; i++) {
+      const hi = hitIndicatorPool[i];
+      if (!hi.active) continue;
+      const frac = Math.max(0, Math.min(1, hi.life / Math.max(0.01, hi.maxLife)));
+      const alpha = Math.min(0.95, frac * 1.15 * hi.intensity);
+      const span = 0.42;
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = '#ff1744';
+      ctx.lineWidth = 7.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      safeArc(ctx, cx, cy, radius, hi.ang - span, hi.ang + span);
+      ctx.stroke();
+
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.strokeStyle = '#ff8a80';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      safeArc(ctx, cx, cy, radius + 3, hi.ang - span * 0.72, hi.ang + span * 0.72);
+      ctx.stroke();
+
+      // Outward chevron arrow pointing to attacker
+      const tipR = radius + 14;
+      const baseR = radius + 5;
+      ctx.fillStyle = '#ff1744';
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(hi.ang) * tipR, cy + Math.sin(hi.ang) * tipR);
+      ctx.lineTo(cx + Math.cos(hi.ang - 0.12) * baseR, cy + Math.sin(hi.ang - 0.12) * baseR);
+      ctx.lineTo(cx + Math.cos(hi.ang + 0.12) * baseR, cy + Math.sin(hi.ang + 0.12) * baseR);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+
+  const getStats = () => {
+    let activeTexts = 0;
+    let activeHitIndicators = 0;
+    let activeConeArcs = 0;
+    const activeTextStyles = [];
+    for (let i = 0; i < MAX_TEXTS; i++) {
+      if (textPool[i].active) {
+        activeTexts++;
+        activeTextStyles.push(textPool[i].style);
+      }
+    }
+    for (let i = 0; i < MAX_HIT_INDICATORS; i++) {
+      if (hitIndicatorPool[i].active) activeHitIndicators++;
+    }
+    for (let i = 0; i < MAX_CONE_ARCS; i++) {
+      if (coneArcPool[i].active) activeConeArcs++;
+    }
+    return {
+      particles: particles.length,
+      texts: activeTexts,
+      textPoolSize: textPool.length,
+      activeTextStyles,
+      hitIndicators: activeHitIndicators,
+      coneArcs: activeConeArcs,
+      cornerGlowActive: cornerGlow.active,
+      decals: decals.length,
+      shockwaves: shockwaves.length,
+      shells: shells.length,
+      debris: debris.length,
+      flashGlows: flashGlows.length,
+      beams: beams.length,
+      portals: portals.length,
+      caps: {
+        particles: MAX_PARTICLES,
+        texts: MAX_TEXTS,
+        decals: MAX_DECALS,
+        shockwaves: MAX_SHOCKWAVES,
+        shells: MAX_SHELLS,
+        debris: MAX_DEBRIS,
+        flashGlows: MAX_FLASH_GLOWS,
+        beams: MAX_BEAMS,
+        portals: MAX_PORTALS
+      }
+    };
+  };
 
   return {
     reset,
@@ -1147,7 +1412,11 @@ export const Vfx = (() => {
     getShakeOffset,
     triggerChromatic,
     triggerScreenFlash,
+    triggerCornerGlow,
+    addHitIndicator,
+    addConeArc,
     addText,
+    addDamageText,
     addDecal,
     addBurst,
     addShell,
@@ -1170,7 +1439,8 @@ export const Vfx = (() => {
     renderParticlesAndTexts,
     renderDynamicLighting,
     renderEnvironmentLayer,
-    renderScreenFx
+    renderScreenFx,
+    renderHitIndicators
   };
 })();
 
@@ -1336,20 +1606,27 @@ export const drawPlayerMech = (ctx, p, opts) => {
     ctx.fillRect(p.x - 6, p.y - 28, 4.5, 2.8);
     ctx.fillRect(p.x + 1.5, p.y - 28, 4.5, 2.8);
 
-    // Heavy Green Plasma Sniper Cannon (高能綠光電漿狙擊砲)
+    // Heavy Green Plasma Sniper Cannon (高能綠光電漿狙擊砲 — 俐落後座力回彈＋蓄力核心發亮)
     ctx.save();
     ctx.translate(p.x, p.y - 10);
     ctx.rotate(p.ang);
-    ctx.strokeStyle = 'rgba(34,255,102,0.42)';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.moveTo(32, 0); ctx.lineTo(74, 0); ctx.stroke();
-    ctx.fillStyle = '#2d3530'; ctx.fillRect(3, -5, 31, 10);
-    ctx.fillStyle = '#121814'; ctx.fillRect(10, -3.5, 20, 7);
-    ctx.fillStyle = '#22ff66'; ctx.fillRect(12, -2.5, 16, 5);
-    ctx.fillStyle = '#dcfce7'; ctx.fillRect(15, -1, 11, 2);
+    const kick = Math.min(10, (p.recoil || 0) * 7.5);
+    const chg = Math.max(0, Math.min(1, p.ovTime > 0 ? 1 : (p.charge || 0)));
+    ctx.strokeStyle = chg >= 0.9 ? 'rgba(134,239,172,0.85)' : 'rgba(34,255,102,0.42)';
+    ctx.lineWidth = chg >= 0.9 ? 2.2 : 1.4;
+    ctx.beginPath(); ctx.moveTo(32 - kick, 0); ctx.lineTo(78, 0); ctx.stroke();
+    ctx.fillStyle = '#2d3530'; ctx.fillRect(3 - kick, -5, 31, 10);
+    ctx.fillStyle = '#121814'; ctx.fillRect(10 - kick, -3.5, 20, 7);
+    ctx.fillStyle = chg >= 0.9 ? '#86efac' : '#22ff66'; ctx.fillRect(12 - kick, -2.5, 16, 5);
+    ctx.fillStyle = '#dcfce7'; ctx.fillRect(15 - kick, -1, 11, 2);
+    if (chg > 0.15) {
+      ctx.strokeStyle = chg >= 0.95 ? '#ffffff' : '#22ff66';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); safeArc(ctx, 35 - kick, 0, Math.max(3, 12 - chg * 7)); ctx.stroke();
+    }
     if (p.muzzle > 0) {
       ctx.fillStyle = '#86efac';
-      ctx.beginPath(); safeArc(ctx, 37, 0, 10); ctx.fill();
+      ctx.beginPath(); safeArc(ctx, 37 - kick * 0.5, 0, 10 + kick * 0.4); ctx.fill();
     }
     ctx.restore();
     return;
@@ -1411,17 +1688,23 @@ export const drawPlayerMech = (ctx, p, opts) => {
     ctx.fillRect(p.x - 6, p.y - 29, 4.5, 3);
     ctx.fillRect(p.x + 1.5, p.y - 29, 4.5, 3);
 
-    // Double-Headed Flame Skull Battleaxe (雙面烈焰骷髏巨斧)
+    // Double-Headed Flame Skull Battleaxe (三段連斬節奏: 左揮 -> 右揮 -> 重劈)
     ctx.save();
     ctx.translate(p.x, p.y - 10);
-    const whirlRot = p.whirlwindTimer > 0 ? runTime * 22 : 0;
-    const swingOff = p.bladeSwing > 0 ? Math.sin((1 - p.bladeSwing / 0.18) * Math.PI) * 1.65 - 0.7 : -0.35;
+    const whirlRot = p.whirlwindTimer > 0 ? runTime * 24 : 0;
+    const swingDir = p.lastSwingDir || 1;
+    const swingProg = p.bladeSwing > 0 ? Math.max(0, Math.min(1, 1 - p.bladeSwing / 0.18)) : 0;
+    const swingOff = p.bladeSwing > 0
+      ? (p.lastComboStep === 2
+        ? Math.sin(swingProg * Math.PI) * 2.1 - 0.95
+        : (swingProg * 2.2 - 1.1) * swingDir)
+      : -0.35;
     ctx.rotate(p.ang + swingOff + whirlRot);
     // Shaft
     ctx.fillStyle = '#4a3a35';
     ctx.fillRect(4, -2.5, 36, 5);
     // Double flame axe blades
-    ctx.fillStyle = '#ff4500';
+    ctx.fillStyle = p.lastComboStep === 2 && p.bladeSwing > 0 ? '#ff6d00' : '#ff4500';
     ctx.beginPath();
     ctx.moveTo(26, -3); ctx.quadraticCurveTo(38, -22, 48, -14); ctx.quadraticCurveTo(44, -4, 38, -2); ctx.closePath();
     ctx.moveTo(26, 3); ctx.quadraticCurveTo(38, 22, 48, 14); ctx.quadraticCurveTo(44, 4, 38, 2); ctx.closePath();
@@ -1495,13 +1778,16 @@ export const drawPlayerMech = (ctx, p, opts) => {
   }
   ctx.restore();
 
-  // Left-hand Gold-Blue Energy Tower Shield
-  const hasShield = p.shield > 0;
+  // Left-hand Gold-Blue Energy Tower Shield + Hex Grid Ripple on Frontal Block
+  const hasShield = p.shield > 0 || (p.bladeSwing <= 0);
+  const ripple = Math.max(0, Math.min(1, (p.shieldRipple || 0) / 0.35));
   ctx.save();
   ctx.translate(12, -14);
   ctx.rotate(-0.3);
   ctx.scale(1.38, 1.38);
-  ctx.fillStyle = hasShield ? 'rgba(56,189,248,0.44)' : 'rgba(56,189,248,0.16)';
+  ctx.fillStyle = ripple > 0
+    ? `rgba(125,211,252,${(0.45 + ripple * 0.45).toFixed(3)})`
+    : (hasShield ? 'rgba(56,189,248,0.44)' : 'rgba(56,189,248,0.16)');
   ctx.beginPath();
   for (let i = 0; i < 6; i++) {
     const a = (Math.PI / 3) * i;
@@ -1510,8 +1796,15 @@ export const drawPlayerMech = (ctx, p, opts) => {
     else ctx.lineTo(rx, ry);
   }
   ctx.closePath(); ctx.fill();
-  ctx.strokeStyle = hasShield ? '#7dd3fc' : '#0284c7'; ctx.lineWidth = 2.4; ctx.stroke();
+  ctx.strokeStyle = ripple > 0 ? '#ffffff' : (hasShield ? '#7dd3fc' : '#0284c7');
+  ctx.lineWidth = ripple > 0 ? 3.2 : 2.4;
+  ctx.stroke();
   drawHexRing(ctx, 5.5, hasShield ? '#facc15' : 'rgba(250,204,21,0.45)', 1.6);
+  if (ripple > 0) {
+    const ripProg = 1 - ripple;
+    drawHexRing(ctx, 8 + ripProg * 14, `rgba(125,211,252,${ripple.toFixed(3)})`, 2.2);
+    drawHexRing(ctx, 5 + ripProg * 9, `rgba(250,204,21,${(ripple * 0.9).toFixed(3)})`, 1.6);
+  }
   ctx.fillStyle = '#ffffff';
   ctx.beginPath(); safeArc(ctx, 0, 0, 2.5); ctx.fill();
   ctx.restore();
@@ -1519,21 +1812,24 @@ export const drawPlayerMech = (ctx, p, opts) => {
   ctx.restore();
 };
 
-/* ==================== FIRST-PERSON GAUNTLET & WEAPON PALETTE OVERLAY (v6.4) ==================== */
+/* ==================== FIRST-PERSON GAUNTLET & WEAPON PALETTE OVERLAY (v6.5) ==================== */
 export const drawFirstPersonWeaponOverlay = (ctx, W, H, p, runTime) => {
   if (!p) return;
   const classId = p.classId === 'sniper' ? 'ghost' : (p.classId === 'vanguard' ? 'tactician' : p.classId);
   const bob = Math.sin(runTime * 7.5) * 3.5;
-  const recoil = p.muzzle > 0 ? 10 : (p.bladeSwing > 0 ? Math.sin((1 - p.bladeSwing / 0.18) * Math.PI) * 18 : 0);
+  const gunRecoil = Math.min(22, (p.recoil || 0) * 16);
+  const swingRecoil = p.bladeSwing > 0 ? Math.sin((1 - p.bladeSwing / 0.18) * Math.PI) * 20 : 0;
+  const recoil = classId === 'ghost' ? Math.max(gunRecoil, p.muzzle > 0 ? 10 : 0) : swingRecoil;
   const scale = Math.max(0.65, Math.min(1.0, W / 960));
 
   ctx.save();
   ctx.globalAlpha = 0.78;
 
   if (classId === 'ghost') {
-    // Bottom-center-right green plasma heavy sniper barrel silhouette
+    // Bottom-center-right green plasma heavy sniper barrel silhouette + sharp recoil kickback
     const bx = W * 0.56;
-    const by = H - 6 + bob + recoil * 0.65;
+    const by = H - 6 + bob + recoil * 0.9;
+    const chg = Math.max(0, Math.min(1, p.ovTime > 0 ? 1 : (p.charge || 0)));
     ctx.translate(bx, by);
     ctx.scale(scale, scale);
     // Dark armored gauntlet
@@ -1545,26 +1841,31 @@ export const drawFirstPersonWeaponOverlay = (ctx, W, H, p, runTime) => {
     ctx.fill(); ctx.stroke();
     // Green plasma barrel
     ctx.fillStyle = '#242e27';
-    ctx.strokeStyle = '#22ff66';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = chg >= 0.9 ? '#86efac' : '#22ff66';
+    ctx.lineWidth = chg >= 0.9 ? 2.8 : 2;
     ctx.beginPath();
     ctx.moveTo(-16, -24); ctx.lineTo(-10, -76); ctx.lineTo(14, -76); ctx.lineTo(20, -24);
     ctx.closePath(); ctx.fill(); ctx.stroke();
-    // Glowing green plasma chamber
-    ctx.fillStyle = '#22ff66';
+    // Glowing green plasma chamber (fills with charge)
+    ctx.fillStyle = '#102a17';
     ctx.fillRect(-6, -66, 16, 32);
+    const fillH = Math.max(8, 32 * Math.max(0.25, chg));
+    ctx.fillStyle = chg >= 0.95 ? '#bef264' : '#22ff66';
+    ctx.fillRect(-6, -34 - fillH, 16, fillH);
     ctx.fillStyle = '#dcfce7';
-    ctx.fillRect(-2, -62, 8, 24);
-    if (p.muzzle > 0) {
-      drawGlowSprite(ctx, 2, -82, 46, '#22ff66', 0.85);
+    ctx.fillRect(-2, -36 - fillH * 0.78, 8, fillH * 0.72);
+    if (p.muzzle > 0 || chg >= 0.95) {
+      drawGlowSprite(ctx, 2, -82, p.muzzle > 0 ? 52 : 34, '#22ff66', p.muzzle > 0 ? 0.88 : 0.52);
     }
   } else if (classId === 'berserker') {
-    // Bottom-center-right orange-red flame skull axe silhouette
+    // Bottom-center-right orange-red flame skull axe silhouette (3-step combo swing)
     const bx = W * 0.56;
-    const by = H - 4 + bob + recoil * 0.4;
+    const by = H - 4 + bob + recoil * 0.45;
+    const dir = p.lastSwingDir || 1;
+    const rotSwing = p.lastComboStep === 2 ? (-0.28 + recoil * 0.036) : (-0.18 + recoil * 0.028 * dir);
     ctx.translate(bx, by);
     ctx.scale(scale, scale);
-    ctx.rotate(-0.22 + recoil * 0.025);
+    ctx.rotate(rotSwing);
     // Shaft & dark-gold gauntlet
     ctx.fillStyle = '#26181a';
     ctx.strokeStyle = '#f59e0b';
@@ -1582,21 +1883,28 @@ export const drawFirstPersonWeaponOverlay = (ctx, W, H, p, runTime) => {
     ctx.fillStyle = '#fbbf24';
     ctx.beginPath(); safeArc(ctx, 0, -58, 9); ctx.fill();
     if (p.bladeSwing > 0) {
-      drawGlowSprite(ctx, 0, -60, 52, '#ff6d00', 0.72);
+      drawGlowSprite(ctx, 0, -60, p.lastComboStep === 2 ? 64 : 50, '#ff6d00', 0.78);
     }
   } else {
-    // Tactician: Left-bottom Gold-Blue Energy Shield + Right-bottom Thunder Warhammer
+    // Tactician: Left-bottom Gold-Blue Energy Shield (with Hex Grid Ripple on hit) + Right-bottom Thunder Warhammer
+    const ripple = Math.max(0, Math.min(1, (p.shieldRipple || 0) / 0.35));
     ctx.save();
     ctx.translate(W * 0.36, H - 4 + bob);
     ctx.scale(scale, scale);
-    ctx.fillStyle = 'rgba(56,189,248,0.28)';
-    ctx.strokeStyle = '#facc15';
-    ctx.lineWidth = 2.2;
+    ctx.fillStyle = ripple > 0 ? `rgba(125,211,252,${(0.32 + ripple * 0.42).toFixed(3)})` : 'rgba(56,189,248,0.28)';
+    ctx.strokeStyle = ripple > 0 ? '#ffffff' : '#facc15';
+    ctx.lineWidth = ripple > 0 ? 3.0 : 2.2;
     ctx.beginPath();
     ctx.moveTo(0, -68); ctx.lineTo(28, -48); ctx.lineTo(24, 6); ctx.lineTo(-24, 6); ctx.lineTo(-28, -48);
     ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1.8;
     ctx.beginPath(); ctx.moveTo(0, -56); ctx.lineTo(0, -4); ctx.moveTo(-16, -34); ctx.lineTo(16, -34); ctx.stroke();
+    if (ripple > 0) {
+      const rp = 1 - ripple;
+      ctx.translate(0, -30);
+      drawHexRing(ctx, 14 + rp * 24, `rgba(125,211,252,${ripple.toFixed(3)})`, 2.6);
+      drawHexRing(ctx, 9 + rp * 16, `rgba(250,204,21,${(ripple * 0.9).toFixed(3)})`, 2.0);
+    }
     ctx.restore();
 
     ctx.save();
@@ -1617,6 +1925,140 @@ export const drawFirstPersonWeaponOverlay = (ctx, W, H, p, runTime) => {
     ctx.restore();
   }
 
+  ctx.restore();
+};
+
+/* ==================== CLASS CROSSHAIR & CONVERGING CHARGE RETICLE (v6.5) ==================== */
+export const drawCrosshairReticle = (ctx, x, y, ang, p, runTime) => {
+  if (!p || !Number.isFinite(x) || !Number.isFinite(y)) return;
+  const cls = p.classId;
+  ctx.save();
+  ctx.translate(x, y);
+
+  if (cls === 'ghost') {
+    const chg = Math.max(0, Math.min(1, p.ovTime > 0 ? 1 : (p.charge || 0)));
+    const outerR = 26 - chg * 13; // Converges tightly as charge builds
+    const ready = chg >= 0.95;
+    ctx.strokeStyle = ready ? '#bef264' : '#22ff66';
+    ctx.lineWidth = ready ? 2.6 : 1.8;
+    ctx.globalAlpha = 0.55 + chg * 0.42;
+    ctx.beginPath(); safeArc(ctx, 0, 0, outerR); ctx.stroke();
+
+    // Energy ring fill arc
+    if (chg > 0.02) {
+      ctx.strokeStyle = ready ? '#ffffff' : '#4ade80';
+      ctx.lineWidth = ready ? 3.2 : 2.4;
+      ctx.beginPath();
+      safeArc(ctx, 0, 0, outerR + 4, -Math.PI / 2, -Math.PI / 2 + chg * Math.PI * 2);
+      ctx.stroke();
+    }
+    // 4 converging sniper ticks
+    const tIn = Math.max(4, outerR - 4);
+    const tOut = outerR + 7;
+    ctx.strokeStyle = ready ? '#ffffff' : '#86efac';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-tOut, 0); ctx.lineTo(-tIn, 0);
+    ctx.moveTo(tIn, 0); ctx.lineTo(tOut, 0);
+    ctx.moveTo(0, -tOut); ctx.lineTo(0, -tIn);
+    ctx.moveTo(0, tIn); ctx.lineTo(0, tOut);
+    ctx.stroke();
+    if (ready) {
+      ctx.globalCompositeOperation = 'lighter';
+      drawGlowSprite(ctx, 0, 0, 24 + Math.sin(runTime * 22) * 3, '#22ff66', 0.65);
+    }
+  } else if (cls === 'berserker') {
+    // 3-step combo pips + subtle forward aim chevron
+    ctx.rotate(ang);
+    ctx.strokeStyle = 'rgba(255,145,0,0.75)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(10, 0); ctx.lineTo(-6, -8); ctx.moveTo(10, 0); ctx.lineTo(-6, 8);
+    ctx.stroke();
+    ctx.rotate(-ang);
+    const step = p.comboStep || 0;
+    for (let i = 0; i < 3; i++) {
+      const px = (i - 1) * 9;
+      ctx.fillStyle = i < step ? '#ff5722' : (i === step ? '#ffd000' : 'rgba(255,255,255,0.28)');
+      ctx.beginPath(); safeArc(ctx, px, 16, i === 2 ? 3.4 : 2.6); ctx.fill();
+    }
+  } else {
+    // Tactician hex reticle (glows cyan when frontal shield guard is active)
+    const guardActive = (p.bladeSwing || 0) <= 0;
+    ctx.globalAlpha = guardActive ? 0.8 : 0.45;
+    drawHexRing(ctx, 13, guardActive ? '#38bdf8' : '#94a3b8', 1.8);
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath(); safeArc(ctx, 0, 0, 2.5); ctx.fill();
+  }
+  ctx.restore();
+};
+
+/* ==================== CONTINUOUS 1.5S ORBITAL PLASMA ANNIHILATION BEAM (v6.5) ==================== */
+export const drawOrbitalPlasmaBeam = (ctx, x, y, ang, beam, runTime) => {
+  if (!beam || beam.life <= 0) return;
+  const frac = Math.max(0, Math.min(1, beam.life / Math.max(0.1, beam.maxLife || 1.5)));
+  const fade = frac < 0.15 ? frac / 0.15 : 1.0;
+  const pulse = 1 + Math.sin(runTime * 55) * 0.12;
+  const len = beam.length || 1450;
+  const w = (beam.width || 68) * fade * pulse;
+  const ex = x + Math.cos(ang) * len;
+  const ey = y + Math.sin(ang) * len;
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.lineCap = 'round';
+
+  // Outer emerald plasma torrent
+  ctx.globalAlpha = 0.42 * fade;
+  ctx.strokeStyle = '#16a34a';
+  ctx.lineWidth = w * 1.45;
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ex, ey); ctx.stroke();
+
+  // Mid bright neon plasma column
+  ctx.globalAlpha = 0.85 * fade;
+  ctx.strokeStyle = '#22ff66';
+  ctx.lineWidth = w * 0.82;
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ex, ey); ctx.stroke();
+
+  // Incandescent white-lime core
+  ctx.globalAlpha = 0.96 * fade;
+  ctx.strokeStyle = '#ecfccb';
+  ctx.lineWidth = w * 0.34;
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ex, ey); ctx.stroke();
+
+  // Muzzle flare & traveling plasma nodes
+  drawGlowSprite(ctx, x, y, w * 1.35, '#22ff66', 0.88 * fade);
+  const offset = (runTime * 900) % 180;
+  for (let d = offset; d < Math.min(len, 950); d += 180) {
+    const nx = x + Math.cos(ang) * d;
+    const ny = y + Math.sin(ang) * d;
+    drawGlowSprite(ctx, nx, ny, w * 0.72, '#86efac', 0.55 * fade);
+  }
+  ctx.restore();
+};
+
+/* ==================== PARABOLIC PLASMA CLUSTER GRENADE RENDERER (v6.5) ==================== */
+export const drawGrenade = (ctx, g) => {
+  if (!g) return;
+  const r = g.sub ? 5.5 : 8.5;
+  const z = Math.max(0, g.z || 0);
+  ctx.save();
+  // Ground shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.42)';
+  ctx.beginPath();
+  ctx.ellipse(g.x, g.y + 4, r * 0.95, r * 0.48, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Landing ring for primary grenade
+  if (!g.sub && Number.isFinite(g.tx) && Number.isFinite(g.ty)) {
+    ctx.strokeStyle = 'rgba(34,255,102,0.42)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); safeArc(ctx, g.tx, g.ty, 36); ctx.stroke();
+  }
+  // Airborne glowing plasma orb
+  ctx.fillStyle = g.sub ? '#86efac' : '#22ff66';
+  ctx.beginPath(); safeArc(ctx, g.x, g.y - z - 6, r); ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); safeArc(ctx, g.x - 1.5, g.y - z - 7.5, r * 0.42); ctx.fill();
   ctx.restore();
 };
 

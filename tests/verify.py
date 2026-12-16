@@ -94,7 +94,7 @@ def run_static_checks() -> None:
     assert "bossKillLocked" in game_js and "stageSettled" in game_js, "Missing boss death single-lock flags"
     assert "MAX_BEAMS" in vfx_js and "MAX_PORTALS" in vfx_js and "MAX_FLASH_GLOWS" in vfx_js, "Missing VFX hard cap constants"
 
-    # v6.4 specific checks
+    # v6.4 & v6.5 specific checks
     for cls_id in ("'ghost'", "'berserker'", "'tactician'"):
         assert cls_id in config_js, f"Missing class {cls_id} in config.js"
     for portrait in ("./assets/portraits/ghost.jpg", "./assets/portraits/berserker.jpg", "./assets/portraits/tactician.jpg"):
@@ -104,8 +104,12 @@ def run_static_checks() -> None:
     for el_id in ("lobbyStep1", "lobbyStep2", "lobbyStep3", "lobbyStep4", "hudAvatar", "ultCutin", "lookZone", "portraitHintOverlay"):
         assert f'id="{el_id}"' in html, f"Missing #{el_id} in index.html"
     assert "drawFirstPersonWeaponOverlay" in vfx_js and "drawSentryTurret" in vfx_js and "drawSanctuaryField" in vfx_js
+    for sym in ("addHitIndicator", "triggerCornerGlow", "addDamageText", "drawCrosshairReticle", "drawOrbitalPlasmaBeam", "drawGrenade"):
+        assert sym in vfx_js, f"Missing v6.5 VFX symbol {sym} in vfx.js"
+    # Performance invariant: never use dynamic ctx.shadowBlur in combat loops
+    assert not re.search(r"\.shadowBlur\b", game_js) and not re.search(r"\.shadowBlur\b", vfx_js), "Forbidden .shadowBlur usage detected in combat loop (game.js / vfx.js)"
 
-    print("  ✓ All static GAME_RULES.md & v6.4 compliance checks passed.")
+    print("  ✓ All static GAME_RULES.md, v6.4 & v6.5 compliance checks passed.")
 
 
 class SubpathHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
@@ -254,7 +258,7 @@ def run_browser_e2e(base_url: str) -> None:
         assert "相容強化" in page.locator("#subWeaponPool .sub-card.compat").first.inner_text()
         assert page.locator("#ultPool .ult-card").count() == 2, "Expected 2 exclusive ultimates"
 
-        # Select 2 subweapons & 2nd ultimate & Nightmare difficulty
+        # Select 2 subweapons & ultimate & test difficulty toggle
         page.click('#subWeaponPool .sub-card[data-sub-id="cryo_wave"]')
         page.click('#subWeaponPool .sub-card[data-sub-id="plasma_grenade"]')
         page.click('#subWeaponPool .sub-card[data-sub-id="rail_dart"]')
@@ -274,7 +278,7 @@ def run_browser_e2e(base_url: str) -> None:
         page.wait_for_selector("#hubOverlay.hidden", state="attached")
         print("  ✓ Step 4 Deployment Summary & Confirm Deploy into combat verified.")
 
-        # 5. In-Combat HUD Avatar, Isolated Multi-Touch (#joyZone, #lookZone, #btnDash, #btnSub1, #btnSub2), & 0.4s Ult Cut-in
+        # 5. In-Combat HUD Avatar, Isolated Multi-Touch (#joyZone, #lookZone, #btnDash, #btnSub1, #btnSub2), Directional Hit Indicator & 0.4s Ult Cut-in
         avatar_bg = page.evaluate("() => getComputedStyle(document.getElementById('hudAvatar')).backgroundImage")
         assert "ghost.jpg" in avatar_bg, f"HUD avatar missing ghost portrait: {avatar_bg}"
 
@@ -323,7 +327,7 @@ def run_browser_e2e(base_url: str) -> None:
         assert mt_res["dashCd"] > 0 and mt_res["sub1Cd"] > 0 and mt_res["sub2Cd"] > 0, f"Skill button cooldowns did not trigger: {mt_res}"
         assert mt_res["invuln"] >= 0.24, f"Dash invuln frames missing: {mt_res}"
 
-        # Test HUD Avatar hit flash + low HP crack + ult-ready glow + 0.4s Ult Cut-in
+        # Test HUD Avatar hit flash + directional hit indicator from off-screen attacker + ult-ready glow + 0.4s Ult Cut-in
         page.evaluate("() => window.__HB_TEST__.setUltReady()")
         assert page.locator("#hudAvatar.ult-ready").count() == 1, "HUD avatar should glow when Ult is ready"
         assert page.locator("#btnUlt.ready").count() == 1, "#btnUlt should have .ready class when Ult is ready"
@@ -333,15 +337,27 @@ def run_browser_e2e(base_url: str) -> None:
         page.evaluate("() => window.__HB_TEST__.tickSim(12, 0.05)")
         page.wait_for_selector("#ultCutin.hidden", state="attached")
 
-        page.evaluate("() => window.__HB_TEST__.hitPlayerTest(90)")
+        hit_offscreen = page.evaluate("() => window.__HB_TEST__.hitPlayerTest(40, 20, 20)")
         assert page.locator("#hudAvatar.hit").count() == 1, "HUD avatar should flash/shake on hit"
-        print("  ✓ Multi-touch isolation (#joyZone/#lookZone/#btnDash/#btnSub1/#btnSub2), HUD Avatar states & 0.4s Ult Cut-in verified.")
+        assert hit_offscreen["hitIndicators"] >= 1, f"Directional hit indicator did not trigger: {hit_offscreen}"
+        print("  ✓ Multi-touch isolation, HUD Avatar states, directional hit indicator & 0.4s Ult Cut-in verified.")
 
-        # 6. Verify all 6 subweapons & class synergy hooks
+        # 6. Verify Ghost Primary Physics, Subweapons (plasma_grenade parabolic 3-cluster + rail_dart) & Both Ultimates
+        ghost_pri = page.evaluate("() => window.__HB_TEST__.testClassPrimaryPhysics()")
+        assert ghost_pri["recoilAfterShot"] > 0.5, f"Ghost barrel recoil missing: {ghost_pri}"
+        assert ghost_pri["piercedHits"] >= 2, f"Ghost regular shot should pierce up to 2 enemies: {ghost_pri}"
+        assert ghost_pri["sawHitstop"] >= 0.03, f"Ghost charged railgun should trigger 35ms hitstop: {ghost_pri}"
+        assert ghost_pri["vfxTexts"] > 0, f"Ghost semantic damage texts not rendered: {ghost_pri}"
+
         sub_pg = page.evaluate("() => window.__HB_TEST__.spawnDummyAndTestSub('plasma_grenade')")
-        assert sub_pg["dmgDealt"] > 0 and sub_pg["plasmaVuln"] > 0, f"Ghost plasma_grenade synergy failed: {sub_pg}"
+        assert sub_pg["grenadeSpawned"] >= 1 and sub_pg["dmgDealt"] > 0 and sub_pg["plasmaVuln"] > 0, f"Ghost plasma_grenade synergy failed: {sub_pg}"
         sub_rd = page.evaluate("() => window.__HB_TEST__.spawnDummyAndTestSub('rail_dart')")
         assert sub_rd["dmgDealt"] > 0, f"rail_dart failed: {sub_rd}"
+
+        ghost_ults = page.evaluate("() => window.__HB_TEST__.testAllUltimates()")
+        assert ghost_ults["orbital_plasma"]["orbitalActive"] and ghost_ults["orbital_plasma"]["dmgDealt"] > 0, f"Ghost orbital_plasma failed: {ghost_ults}"
+        assert ghost_ults["phantom_overdrive"]["ovTime"] > 6.5, f"Ghost phantom_overdrive failed: {ghost_ults}"
+        print("  ✓ Ghost Sniper primary physics (pierce/recoil/charge 35ms hitstop), subweapons & both ultimates verified.")
 
         # Pause -> Save & Return to Hub -> Verify Step 1 "繼續進度" is enabled and restores run!
         page.click("#btnPause")
@@ -353,7 +369,7 @@ def run_browser_e2e(base_url: str) -> None:
         page.wait_for_selector("#hud:not(.hidden)")
         print("  ✓ Single-run auto-save & Step 1 Continue Run restoration verified.")
 
-        # 7. Verify Berserker & Tactician classes (subweapon synergies & ultimates)
+        # 7. Verify Berserker & Tactician classes (primary physics, subweapon synergies & all ultimates)
         for cls_id, ult_id in [("berserker", "bloodrage_avatar"), ("tactician", "swarm_protocol")]:
             page.click("#btnPause")
             page.wait_for_selector("#pauseOverlay:not(.hidden)")
@@ -371,28 +387,45 @@ def run_browser_e2e(base_url: str) -> None:
             page.click("#btnConfirmDeploy")
             page.wait_for_selector("#hud:not(.hidden)")
 
+            pri_res = page.evaluate("() => window.__HB_TEST__.testClassPrimaryPhysics()")
+            ults_res = page.evaluate("() => window.__HB_TEST__.testAllUltimates()")
+
             if cls_id == "berserker":
+                assert pri_res["steps"] == [0, 1, 2], f"Berserker 3-step combo failed: {pri_res}"
+                assert pri_res["wavesAfter1"] >= 1, f"Berserker mid-range flame wave missing: {pri_res}"
+                assert pri_res["knockbackOnHeavy"] > 20, f"Berserker 3rd-hit heavy knockback missing: {pri_res}"
+                assert pri_res["normalKillHeal"] == 8 and pri_res["burnKillHeal"] == 16, f"Berserker 8/16 HP kill lifesteal failed: {pri_res}"
+                assert pri_res["cornerGlowActive"], f"Berserker lava 4-corner glow missing: {pri_res}"
+                assert pri_res["vfxTexts"] > 0, f"Berserker floating damage/heal texts missing: {pri_res}"
+
                 sub_hm = page.evaluate("() => window.__HB_TEST__.spawnDummyAndTestSub('homing_missiles')")
                 assert sub_hm["dmgDealt"] > 0 and sub_hm["burnTimer"] > 0, f"Berserker homing_missiles burn synergy failed: {sub_hm}"
                 sub_lm = page.evaluate("() => window.__HB_TEST__.spawnDummyAndTestSub('lava_mine')")
-                assert sub_lm["zoneCount"] >= 1 and sub_lm["zoneR"] >= 130, f"Berserker lava_mine +25% radius failed: {sub_lm}"
-                page.evaluate("() => window.__HB_TEST__.setUltReady()")
-                page.click("#btnUlt")
+                assert sub_lm["zoneCount"] >= 1 and sub_lm["zoneR"] >= 130 and sub_lm["slowed"], f"Berserker lava_mine +25% radius & slow failed: {sub_lm}"
+
+                assert ults_res["flame_whirlwind"]["whirlwindTimer"] > 0 and ults_res["flame_whirlwind"]["dmgDealt"] > 0 and ults_res["flame_whirlwind"]["playerHpGained"] >= 4, f"Berserker flame_whirlwind failed: {ults_res}"
+                assert ults_res["bloodrage_avatar"]["bloodrageTimer"] > 6.5, f"Berserker bloodrage_avatar failed: {ults_res}"
+
                 # Bloodrage 1 HP death lock test
                 hit_res = page.evaluate("() => window.__HB_TEST__.hitPlayerTest(9999)")
                 assert hit_res["hp"] == 1, f"Berserker bloodrage_avatar should lock HP at 1: {hit_res}"
             else:
-                assert page.evaluate("() => window.__HB_TEST__.getState().tacticianDroneCount") == 2, "Tactician should start with 2 drones"
+                assert pri_res["droneCount"] == 2 and pri_res["droneBulletsFired"] >= 1, f"Tactician dual shoulder drones failed: {pri_res}"
+                assert pri_res["hammerStun"] >= 1.1 and pri_res["chainHitSecond"], f"Tactician hammer 1.2s stun + chain shock failed: {pri_res}"
+                assert pri_res["frontDmgTaken"] < pri_res["rearDmgTaken"] and pri_res["rippleOnFront"] > 0, f"Tactician 30% frontal shield reduction + hex ripple failed: {pri_res}"
+                assert pri_res["bashStun"] >= 1.0 and pri_res["bashKnockback"] > 30, f"Tactician Shield Bash dash stun/knockback failed: {pri_res}"
+                assert pri_res["vfxTexts"] > 0, f"Tactician floating damage texts missing: {pri_res}"
+
                 sub_st = page.evaluate("() => window.__HB_TEST__.spawnDummyAndTestSub('sentry_turret')")
                 assert sub_st["turretCount"] >= 1 and sub_st["turretLife"] == 13.0, f"Tactician sentry_turret +3s failed: {sub_st}"
                 sub_cw = page.evaluate("() => window.__HB_TEST__.spawnDummyAndTestSub('cryo_wave')")
-                assert sub_cw["slowed"] and sub_cw["shieldGained"] > 0, f"Tactician cryo_wave shield recovery failed: {sub_cw}"
-                page.evaluate("() => window.__HB_TEST__.setUltReady()")
-                page.click("#btnUlt")
-                assert page.evaluate("() => window.__HB_TEST__.getState().tacticianDroneCount") == 6, "Swarm Protocol should summon 6 drones total"
-        print("  ✓ All 3 classes, 6 subweapons + class synergy bonuses, and exclusive ultimates verified.")
+                assert sub_cw["slowed"] and sub_cw["frozenTimer"] > 1.0 and sub_cw["knockbackDist"] > 40 and sub_cw["shieldGained"] > 0, f"Tactician cryo_wave freeze/knockback/shield failed: {sub_cw}"
 
-        # 8. Verify Boss Rush & Boss Death Single-Lock + VFX Hard Caps
+                assert ults_res["swarm_protocol"]["droneCount"] == 6 and ults_res["swarm_protocol"]["swarmTimer"] > 8.0, f"Tactician swarm_protocol 6 drones failed: {ults_res}"
+                assert ults_res["sanctuary_field"]["sanctuaryFollows"] and ults_res["sanctuary_field"]["sanctuarySlowed"] and ults_res["sanctuary_field"]["dmgDealt"] > 0 and ults_res["sanctuary_field"]["playerHpGained"] > 0 and ults_res["sanctuary_field"]["playerShieldGained"] > 0, f"Tactician sanctuary_field failed: {ults_res}"
+        print("  ✓ All 3 classes primary physics, 6 subweapons + class synergies, and all 6 exclusive ultimates verified.")
+
+        # 8. Verify Boss Rush & Boss Death Single-Lock + VFX Pooled Hard Caps
         page.click("#btnPause")
         page.wait_for_selector("#pauseOverlay:not(.hidden)")
         page.click("#btnPauseHub")
@@ -408,7 +441,8 @@ def run_browser_e2e(base_url: str) -> None:
         vfx_stats = page.evaluate("() => window.__HB_TEST__.stressVfx()")
         for key, cap in vfx_stats["caps"].items():
             assert vfx_stats[key] <= cap, f"VFX cap exceeded for {key}: {vfx_stats[key]} > {cap}"
-        print("  ✓ Boss Rush single-lock settlement & VFX hard caps verified.")
+        assert vfx_stats["textPoolSize"] == 24 and vfx_stats["hitIndicators"] <= 6, f"VFX object pool sizing failed: {vfx_stats}"
+        print("  ✓ Boss Rush single-lock settlement & VFX object-pool hard caps verified.")
 
         # 9. Verify Legacy Save Migration ('sniper' -> 'ghost', 'vanguard' -> 'tactician')
         mig_sniper = page.evaluate("() => window.__HB_TEST__.normalizeSave({ playerClass: 'sniper', coins: -50 })")

@@ -1,4 +1,4 @@
-/* ==================== 1. DATA, CLASSES, SUBWEAPONS & 12 BESPOKE STAGES/BOSSES (v6.4) ==================== */
+/* ==================== 1. DATA, CLASSES, SUBWEAPONS & 12 BESPOKE STAGES/BOSSES (v6.5) ==================== */
 export const WORLD_W = 1680;
 export const WORLD_H = 1160;
 export const SAVE_KEY = 'hb_v47_save';
@@ -12,7 +12,7 @@ export const ELEM_META = {
   void:  { ico: '🌌', col: '#e040fb', name: '虛空' }
 };
 
-// 3 Playable Mech Classes (v6.4 — Locked Portraits, Fixed Signature Primary & 2-Choose-1 Ultimates)
+// 3 Playable Mech Classes (v6.5 — Locked Portraits, Signature Primary Physics & 2-Choose-1 Ultimates)
 export const DEFAULT_CLASS_ID = 'ghost';
 
 export const PLAYER_CLASSES = [
@@ -47,31 +47,33 @@ export const PLAYER_CLASSES = [
       col: '#22ff66',
       cd: 0.34,
       dmg: 46,
-      spd: 1280,
-      range: 940,
-      pierce: 6,
+      spd: 1320,
+      range: 960,
+      pierce: 2,
       chargeEvery: 3,
-      desc: '高速貫穿綠光電漿彈，每第 3 發釋放蓄力重砲（2.2x 傷害＋破甲震爆）！'
+      chargeTime: 0.85,
+      chargedHitstop: 0.035,
+      desc: '高速翠綠電漿束（最多穿透 2 名敵人），長按或間隔蓄滿釋放破甲綠光磁軌重砲（電漿擴散波＋35ms頓幀）！'
     },
     ultimates: [
       {
         id: 'orbital_plasma',
         ico: '☢️',
         name: '軌道電漿殲滅砲',
-        tag: '全場貫穿瞬殺',
+        tag: '1.5s全場破甲光柱',
         col: '#22ff66',
-        desc: '直線貫穿全場的巨型綠光電漿洪流，高額破甲瞬殺精英與魔王。'
+        desc: '向前方轟出持續 1.5 秒的超寬綠光毀滅光柱，每秒多段高傷穿透全場並強制破甲。'
       },
       {
         id: 'phantom_overdrive',
         ico: '👻',
         name: '幽影超載模式',
-        tag: '8秒免蓄力彈射',
+        tag: '8s射速+60%連發重砲',
         col: '#4ade80',
-        desc: '8 秒內主武免蓄力高速連發、移速提升，暴擊觸發綠光電漿彈射。'
+        desc: '持續 8 秒，主武射速 +60%、免蓄力直接連發重砲級彈幕、移速 +25%，暴擊自動彈射 1 名鄰近敵人。'
       }
     ],
-    tags: ['綠光電漿重砲', '蓄力貫穿', '暴擊 +18%', '誘餌致盲'],
+    tags: ['翠綠穿透電漿', '蓄力磁軌重砲', '暴擊 +18%', '誘餌致盲'],
     desc: '遠程高爆發狙擊機甲，每 4 秒施加「獵殺標記」必暴擊，衝刺遺留全像誘餌自爆致盲敵軍。'
   },
   {
@@ -103,32 +105,34 @@ export const PLAYER_CLASSES = [
       col: '#ff5722',
       cd: 0.36,
       dmg: 54,
-      spd: 720,
-      range: 380,
-      cleaveR: 138,
-      lifestealKill: 0.05,
-      desc: '近身大範圍烈焰橫掃＋中距離火焰斬擊波（可劈碎敵彈），擊殺回血 5% 續航！'
+      spd: 760,
+      range: 420,
+      cleaveR: 165,
+      cleaveArcDeg: 110,
+      killHeal: 8,
+      burnKillHeal: 16,
+      desc: '前方 110° 三段連斬（左揮→右揮→重劈擊退）＋中距月牙火浪，擊殺回 8 HP（燃燒目標加倍回 16 HP）！'
     },
     ultimates: [
       {
         id: 'flame_whirlwind',
         ico: '🌪️',
         name: '末日烈焰旋風',
-        tag: '360°霸體吸血',
+        tag: '2s霸體50%減傷吸血',
         col: '#ff5722',
-        desc: '360° 範圍高速斬擊引爆熔岩衝擊波，期間霸體並大量吸血。'
+        desc: '原地高速旋轉巨斧 2 秒（期間霸體＋50%減傷），四周甩出 360° 烈焰衝擊波，每次命中回復 4 HP。'
       },
       {
         id: 'bloodrage_avatar',
         ico: '🩸',
         name: '血怒化身',
-        tag: '8秒鎖血狂暴',
+        tag: '8s翻倍火浪＋鎖血1HP',
         col: '#ff1744',
-        desc: '8 秒內火浪寬度與攻速翻倍、移速暴衝，期間致命傷鎖血 1 HP。'
+        desc: '持續 8 秒，巨斧火浪寬度與攻速翻倍、移速 +30%，致命傷觸發不屈鎖血（最低保留 1 HP）。'
       }
     ],
-    tags: ['烈焰骷髏巨斧', '劈碎敵彈', '擊殺回血', '烈焰撞擊'],
-    desc: '近戰重裝狂戰機甲，斧擊劈碎敵彈並累積近戰狂怒攻速移速，衝刺化為烈焰衝撞。'
+    tags: ['110°三段連斬', '中距月牙火浪', '擊殺回血8/16', '烈焰撞擊'],
+    desc: '近戰重裝狂戰機甲，貼身 110° 寬幅連斬搭配中距火浪劈碎敵彈，擊殺吸血越戰越勇。'
   },
   {
     id: 'tactician',
@@ -161,29 +165,31 @@ export const PLAYER_CLASSES = [
       dmg: 42,
       spd: 860,
       range: 460,
-      stunDur: 0.75,
-      desc: '戰錘近距雷擊暈眩＋電弧震波，雙浮游無人機自動鎖定補槍，舉盾衝撞減傷反擊！'
+      stunDur: 1.2,
+      frontalBlockMult: 0.70,
+      droneInterval: 0.45,
+      desc: '雙肩無人機每 0.45s 索敵補槍、正面未揮錘減傷 30%，雷錘 1.2s 暈眩連鎖感電＋光盾衝撞！'
     },
     ultimates: [
       {
         id: 'swarm_protocol',
         ico: '🛸',
         name: '蜂群母艦協議',
-        tag: '6機集火＋零CD衝撞',
+        tag: '10s六機齊射＋零CD衝撞',
         col: '#38bdf8',
-        desc: '10 秒內額外召喚 4 架光翼無人機（共 6 架）自動集火，舉盾衝撞無冷卻。'
+        desc: '持續 10 秒，額外召喚 4 架光翼無人機（共 6 架同時齊射），期間光盾衝撞冷卻歸零可連衝。'
       },
       {
         id: 'sanctuary_field',
         ico: '⚜️',
         name: '聖域審判領域',
-        tag: '金藍光陣落雷回盾',
+        tag: '8s跟隨光陣落雷回血盾',
         col: '#facc15',
-        desc: '展開大範圍金藍光陣，陣內敵人緩速並持續落雷，自身每秒回血回盾。'
+        desc: '展開跟隨移動的金藍光陣 8 秒，陣內敵人緩速 45% 並每 0.6s 落雷劈擊，自身每秒回復 5% 血量與護盾。'
       }
     ],
-    tags: ['金藍光盾戰錘', '雙浮游無人機', '減傷 20%', '自動再生護盾'],
-    desc: '全能陣地戰術機甲，常駐雙光翼無人機與自動再生光能大盾，舉盾衝撞減傷反擊敵軍。'
+    tags: ['正面30%光盾減傷', '雙肩無人機0.45s', '雷錘1.2s暈眩', '光盾衝撞'],
+    desc: '全能陣地戰術機甲，雙肩浮游無人機自動索敵補槍，六角光盾正面減傷並強化衝刺為光盾衝撞。'
   }
 ];
 
@@ -200,8 +206,8 @@ export const SUBWEAPONS = [
     cd: 5.5,
     compatClass: 'ghost',
     compatName: '幽靈狙擊者',
-    compatBonus: '附加易傷標記，主武對其傷害 +15%',
-    desc: '拋物線投擲電漿手雷，落地引發範圍分裂爆炸。'
+    compatBonus: '命中掛上 4 秒電漿易傷，狙擊者主武傷害 +15%',
+    desc: '拋物線投擲電漿手雷，落地分裂 3 顆子雷引發二次爆炸。'
   },
   {
     id: 'rail_dart',
@@ -214,8 +220,8 @@ export const SUBWEAPONS = [
     cd: 4.5,
     compatClass: 'ghost',
     compatName: '幽靈狙擊者',
-    compatBonus: '暴擊率 +20%、冷卻縮短 1 秒',
-    desc: '極速直線無視護甲穿刺彈，貫穿整條戰線敵軍。'
+    compatBonus: '暴擊率額外 +20%、基礎冷卻縮短 1 秒',
+    desc: '無下墜瞬發極速穿刺針，無視護甲貫穿直線敵軍。'
   },
   {
     id: 'homing_missiles',
@@ -228,8 +234,8 @@ export const SUBWEAPONS = [
     cd: 5.0,
     compatClass: 'berserker',
     compatName: '煉獄狂戰士',
-    compatBonus: '附加灼燒，近戰斧擊引爆額外爆燃傷害',
-    desc: '自動鎖定前方 3 名目標齊射高爆微型追蹤飛彈。'
+    compatBonus: '附加 3 秒灼燒，巨斧砍中觸發爆燃範圍傷害',
+    desc: '發射 3 枚自動轉彎追蹤飛彈鎖定前方目標。'
   },
   {
     id: 'lava_mine',
@@ -242,8 +248,8 @@ export const SUBWEAPONS = [
     cd: 7.0,
     compatClass: 'berserker',
     compatName: '煉獄狂戰士',
-    compatBonus: '火牆範圍 +25%，站立其中每秒微幅回血',
-    desc: '於前方鋪設持續燃燒的高溫熔岩火牆封鎖敵陣。'
+    compatBonus: '火區半徑 +25%，狂戰士站內每秒回復 3 HP',
+    desc: '生成持續 5 秒熔岩火區，持續傷害並減速敵人。'
   },
   {
     id: 'sentry_turret',
@@ -256,8 +262,8 @@ export const SUBWEAPONS = [
     cd: 11.0,
     compatClass: 'tactician',
     compatName: '聖盾戰術官',
-    compatBonus: '持續時間 +3 秒，優先集火無人機目標',
-    desc: '落地架設 10 秒自動掃射機槍砲台支援火力。'
+    compatBonus: '存在時間延至 13 秒，優先集火無人機鎖定目標',
+    desc: '於前方架設自動旋轉掃射機槍砲台（持續 10 秒）。'
   },
   {
     id: 'cryo_wave',
@@ -270,8 +276,8 @@ export const SUBWEAPONS = [
     cd: 6.5,
     compatClass: 'tactician',
     compatName: '聖盾戰術官',
-    compatBonus: '凍結時間 +0.8 秒，同時回復 15% 護盾',
-    desc: '近身扇形釋放極凍衝擊波，凍結並擊退貼臉怪。'
+    compatBonus: '凍結時間延至 2.3 秒，立即回復 15% 護盾值',
+    desc: '向正前方扇形噴發低溫衝擊，凍結 1.5 秒並大幅擊退。'
   }
 ];
 

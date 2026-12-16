@@ -1,4 +1,4 @@
-/* ==================== HELLBREAKER 2.5D v6.4 MAIN GAME ENGINE ==================== */
+/* ==================== HELLBREAKER 2.5D v6.5 MAIN GAME ENGINE ==================== */
 import {
   WORLD_W,
   WORLD_H,
@@ -36,6 +36,9 @@ import {
   drawHologramDecoy,
   drawSlashWave,
   drawFirstPersonWeaponOverlay,
+  drawCrosshairReticle,
+  drawOrbitalPlasmaBeam,
+  drawGrenade,
   drawSentryTurret,
   drawSanctuaryField
 } from './vfx.js';
@@ -225,7 +228,7 @@ resize();
 let gameMode = 'campaign'; // 'campaign' | 'endless'
 let stageObj = STAGES[0], act = 1, actKills = 0, actQuota = 45, stageCoins = 0, kills = 0, runTime = 0;
 let endlessWave = 0, endlessBossTimer = 60, endlessBossKills = 0, pendingEndlessBoss = null;
-let hitStop = 0, bossWarnTimer = 0, eventBannerTimer = 0, activeEvent = null, bossKillSeq = null;
+let hitStop = 0, hitStopCd = 0, bossWarnTimer = 0, eventBannerTimer = 0, activeEvent = null, bossKillSeq = null;
 let bossKillLocked = false, stageSettled = false;
 let styleTier = 0, styleMeter = 0, barrelTimer = 5, supplyCrateTimer = 9, altarTimer = 16, spawnTimer = 0;
 let autoSaveTimer = 0;
@@ -234,7 +237,7 @@ let ultCutinTimer = 0;
 let cam = { x: 0, y: 0 };
 let player, enemies = [], bullets = [], eBullets = [], pickups = [];
 let zones = [], pillars = [], barrels = [], supplyCrates = [], mines = [], altar = null;
-let turrets = [], sanctuaryFields = [], tacticianDrones = [];
+let turrets = [], sanctuaryFields = [], tacticianDrones = [], grenades = [];
 let tacticianFocusTarget = null;
 let hologram = null;
 let huntTimer = 0, orbitalStrikes = [], orbitalCd = 0;
@@ -247,6 +250,14 @@ const MAX_EBULLETS = 180;
 const MAX_ZONES = 24;
 const MAX_PICKUPS = 90;
 const MAX_SLASH_WAVES = 20;
+const MAX_GRENADES = 24;
+
+// Non-blocking hitstop helper strictly capped <= 40ms and driven by rawDt
+const triggerHitStop = (sec = 0.03, force = false) => {
+  if (!force && hitStopCd > 0) return;
+  hitStop = Math.max(hitStop, Math.max(0.02, Math.min(0.04, sec)));
+  hitStopCd = 0.14;
+};
 
 const pushZone = (z) => {
   if (zones.length >= MAX_ZONES) {
@@ -539,6 +550,11 @@ const startGame = (mode, idx = 0, restoredRun = null) => {
   const maxHp = restoredRun ? Math.max(40, restoredRun.maxHp || Math.round(baseMaxHp * cls.hpMult)) : Math.max(40, Math.round(baseMaxHp * cls.hpMult));
   const maxShield = cls.shieldRatio > 0 ? Math.round(maxHp * cls.shieldRatio) : 0;
 
+  const sub1Def = getSubweaponById(subLoadout[0]);
+  const sub2Def = getSubweaponById(subLoadout[1]);
+  const sub1BaseCd = Math.max(1.5, sub1Def.cd - (sub1Def.id === 'rail_dart' && isSubCompatible(sub1Def.id, cls.id) ? 1.0 : 0));
+  const sub2BaseCd = Math.max(1.5, sub2Def.cd - (sub2Def.id === 'rail_dart' && isSubCompatible(sub2Def.id, cls.id) ? 1.0 : 0));
+
   player = {
     x: WORLD_W / 2, y: WORLD_H - 200, r: 18, vx: 0, vy: 0, ang: -Math.PI / 2,
     classId: cls.id,
@@ -548,13 +564,16 @@ const startGame = (mode, idx = 0, restoredRun = null) => {
     maxHp,
     shield: restoredRun ? Math.min(maxShield, restoredRun.shield || 0) : maxShield,
     maxShield,
-    shieldDelay: 0, shieldRecharging: false,
+    shieldDelay: 0, shieldRecharging: false, shieldRipple: 0,
     killStacks: 0, stackTimer: 0, meteors: 0,
     shotCounter: 0,
+    recoil: 0, charge: 0, chargeHoldTime: 0, wasManualHolding: false,
+    comboStep: 0, lastComboStep: 0, lastSwingDir: 1, comboResetTimer: 0,
+    orbitalBeam: null,
     fireCd: 0, bladeCd: 0, bladeSwing: 0,
     dashCd: 0, dashMax: 2.5 * getCdrMult(), dashTime: 0, dashHitSet: new Set(), invuln: 0, grazeCd: 0,
-    sub1Cd: 0, sub1Max: getSubweaponById(subLoadout[0]).cd * getCdrMult(),
-    sub2Cd: 0, sub2Max: getSubweaponById(subLoadout[1]).cd * getCdrMult(),
+    sub1Cd: 0, sub1Max: sub1BaseCd * getCdrMult(),
+    sub2Cd: 0, sub2Max: sub2BaseCd * getCdrMult(),
     ultCd: 10.0 * getCdrMult(), ultMax: 38.0 * getCdrMult(),
     ovTime: 0, whirlwindTimer: 0, whirlwindTick: 0, bloodrageTimer: 0, swarmTimer: 0,
     berserk: 0, frenzyTime: 0, muzzle: 0, webSlow: 0, afterimages: [], inAltar: false
@@ -568,6 +587,7 @@ const startGame = (mode, idx = 0, restoredRun = null) => {
   enemies = []; bullets = []; eBullets = []; pickups = [];
   zones = []; barrels = []; supplyCrates = []; mines = []; altar = null;
   turrets = []; sanctuaryFields = []; tacticianDrones = []; tacticianFocusTarget = null;
+  grenades = [];
   hologram = null; slashWaves = [];
   huntTimer = cls.huntMarkInterval || 0; orbitalStrikes = []; orbitalCd = 0;
   syncTacticianDrones();
@@ -586,7 +606,7 @@ const startGame = (mode, idx = 0, restoredRun = null) => {
   endlessBossKills = restoredRun ? (restoredRun.endlessBossKills || 0) : 0;
   pendingEndlessBoss = null;
 
-  hitStop = 0; bossWarnTimer = 0; activeEvent = null; eventBannerTimer = 0; bossKillSeq = null;
+  hitStop = 0; hitStopCd = 0; bossWarnTimer = 0; activeEvent = null; eventBannerTimer = 0; bossKillSeq = null;
   bossKillLocked = false; stageSettled = false; lastBountySaveKills = 0;
   avatarHitTimer = 0; ultCutinTimer = 0; autoSaveTimer = 2.0;
   styleTier = 0; styleMeter = 0; barrelTimer = 4; supplyCrateTimer = 14; altarTimer = 14; spawnTimer = 0;
@@ -800,8 +820,26 @@ const findNearestEnemy = (maxD = 820) => {
   return best;
 };
 
-// Fixed Signature Primary Weapon per Class (主武器全程不下場)
-const firePrimary = () => {
+// Tactician Winged Drone independent target acquisition (prefers low-HP or nearest enemy in view)
+const findDroneTarget = (d, maxD = 640) => {
+  let lowBest = null, lowScore = Infinity;
+  let nearBest = null, nearD = maxD;
+  for (const e of enemies) {
+    if (e.dying || e._killed) continue;
+    const dist = Math.hypot(e.x - d.x, e.y - d.y);
+    if (dist > maxD) continue;
+    if (dist < nearD) { nearD = dist; nearBest = e; }
+    const hpFrac = e.hp / Math.max(1, e.maxHp);
+    if (hpFrac <= 0.38) {
+      const score = hpFrac * 420 + dist * 0.5;
+      if (score < lowScore) { lowScore = score; lowBest = e; }
+    }
+  }
+  return lowBest || nearBest;
+};
+
+// Fixed Signature Primary Weapon per Class (v6.5 — Distinct 2.5D Physics & Tactile Feedback)
+const firePrimary = (forceCharged = false) => {
   if (!player || bullets.length >= MAX_BULLETS) return;
   const cls = getPlayerClass();
   const pri = cls.primary;
@@ -815,108 +853,169 @@ const firePrimary = () => {
   let cdMult = (runRunes.rof ? 0.75 : 1) / (1 + rampBonus)
     * (player.berserk > 0 ? 0.58 : 1)
     * (player.frenzyTime > 0 ? 0.52 : 1)
-    * (ovGhost ? 0.58 : 1)
-    * (bloodrage ? 0.50 : 1)
+    * (ovGhost ? (1 / 1.6) : 1) // Phantom Overdrive: fire rate +60%
+    * (bloodrage ? 0.50 : 1)     // Bloodrage Avatar: attack speed 2x
     / rofBonus;
   player.fireCd = Math.max(0.06, pri.cd * cdMult);
-  player.muzzle = 0.07;
+  player.muzzle = 0.08;
 
   const baseDmg = pri.dmg * getDmgMult();
 
-  // 1. GHOST SNIPER: High-Energy Green Plasma Sniper Cannon (貫穿電漿彈 + 蓄力重砲)
+  // ① GHOST SNIPER: High-Energy Green Plasma Sniper Cannon (貫穿最多2敵 + 蓄力磁軌重砲 + 35ms頓幀)
   if (cls.id === 'ghost') {
     player.shotCounter = (player.shotCounter || 0) + 1;
-    const isCharged = ovGhost || (player.shotCounter % (pri.chargeEvery || 3) === 0);
-    const dmg = baseDmg * (isCharged ? 2.15 : 1.0);
-    const col = isCharged ? '#86efac' : '#22ff66';
-    const r = isCharged ? 10 : 6.5;
-    AudioSys.sfx('shoot', isCharged ? 4 : 6);
-    Vfx.addShake(isCharged ? 4.2 : 1.6);
-    Vfx.addShell(player.x, player.y, player.ang, '#22ff66', 1);
+    const isCharged = Boolean(forceCharged || ovGhost || (player.charge || 0) >= 0.99);
     if (isCharged) {
-      const bx = player.x + Math.cos(player.ang) * 26;
-      const by = player.y + Math.sin(player.ang) * 26;
-      Vfx.addBeam(bx, by, bx + Math.cos(player.ang) * 320, by + Math.sin(player.ang) * 320, '#22ff66', 10, 0.14);
+      if (!ovGhost) player.charge = 0;
+    } else {
+      // Auto-fire / tap shots accumulate energy ring toward next charged railgun
+      player.charge = Math.min(1, (player.charge || 0) + (1 / Math.max(2, pri.chargeEvery || 3)));
     }
+    player.recoil = isCharged ? 1.55 : 0.92;
+    const dmg = baseDmg * (isCharged ? 2.25 : 1.0);
+    const col = isCharged ? '#bef264' : '#22ff66';
+    const r = isCharged ? 11 : 6.5;
+    AudioSys.sfx('shoot', isCharged ? 4 : 6);
+    Vfx.addShake(isCharged ? 6.4 : 1.9);
+    Vfx.addShell(player.x, player.y, player.ang, '#22ff66', 1);
+
+    const bx = player.x + Math.cos(player.ang) * 28;
+    const by = player.y + Math.sin(player.ang) * 28;
+    if (isCharged) {
+      Vfx.addBeam(bx, by - 8, bx + Math.cos(player.ang) * 480, by - 8 + Math.sin(player.ang) * 480, '#22ff66', 14, 0.18);
+      Vfx.addShockwave(bx, by, 54, '#86efac', { lineWidth: 3.5, life: 0.18 });
+    } else {
+      Vfx.addBeam(bx, by - 8, bx + Math.cos(player.ang) * 180, by - 8 + Math.sin(player.ang) * 180, '#22ff66', 4.5, 0.08);
+    }
+
     bullets.push({
-      x: player.x + Math.cos(player.ang) * 24,
-      y: player.y + Math.sin(player.ang) * 24,
-      vx: Math.cos(player.ang) * pri.spd,
-      vy: Math.sin(player.ang) * pri.spd,
+      x: bx,
+      y: by,
+      vx: Math.cos(player.ang) * (isCharged ? pri.spd * 1.18 : pri.spd),
+      vy: Math.sin(player.ang) * (isCharged ? pri.spd * 1.18 : pri.spd),
       dmg, col, wId: 4, elem: 'toxic', src: 'pri', ov: ovGhost, r,
       life: pri.range / pri.spd,
-      pierce: isCharged ? 10 : pri.pierce,
-      bounces: (runRunes.ricochet ? 2 : 0) + (ovGhost ? 2 : 0),
-      blast: isCharged ? 82 : 0,
-      shieldMult: isCharged ? 2.0 : 1.35,
-      extraCrit: isCharged ? 0.20 : 0,
+      pierce: isCharged ? 8 : (pri.pierce ?? 2), // Regular: pierces up to 2 enemies
+      bounces: (runRunes.ricochet ? 2 : 0) + (ovGhost ? 1 : 0),
+      blast: isCharged ? 105 : 0,
+      isChargedRail: isCharged,
+      chargedHitstop: isCharged ? (pri.chargedHitstop || 0.035) : 0,
+      chargedWaveDone: false,
+      ignoreBlock: isCharged,
+      shieldMult: isCharged ? 2.4 : 1.35,
+      extraCrit: isCharged ? 0.22 : 0,
       plasmaCritBounce: ovGhost,
       hitSet: new Set()
     });
     return;
   }
 
-  // 2. INFERNO BERSERKER: Double-Headed Flame Skull Battleaxe (近身橫掃 + 中距離火焰斬擊波 + 擊殺回血)
+  // ② INFERNO BERSERKER: Double-Headed Flame Skull Battleaxe (110°三段連斬＋中距月牙火浪雙判定)
   if (cls.id === 'berserker') {
-    player.bladeSwing = 0.18;
+    const step = player.comboStep || 0; // 0: 左揮 -> 1: 右揮 -> 2: 重劈擊退
+    player.lastComboStep = step;
+    player.lastSwingDir = step === 1 ? -1 : 1;
+    player.comboStep = (step + 1) % 3;
+    player.comboResetTimer = 1.45;
+    player.bladeSwing = step === 2 ? 0.22 : 0.18;
+    const isHeavy = step === 2;
+
     AudioSys.sfx('shoot', 9);
-    Vfx.addShake(bloodrage ? 3.8 : 2.4);
-    const cleaveR = (pri.cleaveR || 138) * (bloodrage ? 1.25 : 1.0);
-    const halfArc = bloodrage ? 1.65 : 1.25;
-    // Close-range melee cleave
+    Vfx.addShake(isHeavy ? (bloodrage ? 7.0 : 5.8) : (bloodrage ? 3.8 : 2.6));
+
+    // Layer 1: Generous 110° close-range melee cleave (relaxed depth + point-blank safety)
+    const cleaveR = (pri.cleaveR || 165) * (isHeavy ? 1.18 : 1.0) * (bloodrage ? 1.25 : 1.0);
+    const halfArc = ((pri.cleaveArcDeg || 110) * Math.PI / 180) * 0.5 * (bloodrage ? 1.22 : 1.0);
+    const comboMult = isHeavy ? 1.48 : (step === 1 ? 1.15 : 1.05);
+
+    Vfx.addConeArc(
+      player.x, player.y, player.ang, cleaveR, halfArc * 2,
+      isHeavy ? '#ff2a00' : '#ff6d00', isHeavy ? 0.24 : 0.18,
+      { coreCol: isHeavy ? '#ffffff' : '#fff59d', dir: player.lastSwingDir }
+    );
+    if (isHeavy) {
+      Vfx.addShockwave(player.x + Math.cos(player.ang) * 44, player.y + Math.sin(player.ang) * 44, cleaveR * 0.72, '#ff5722', { lineWidth: 5.5, life: 0.24 });
+    }
+
+    let meleeHitAny = false;
     for (const e of [...enemies]) {
       if (e.dying) continue;
       const dist = Math.hypot(e.x - player.x, e.y - player.y);
       if (dist <= cleaveR + e.r) {
         let diff = Math.abs(Math.atan2(e.y - player.y, e.x - player.x) - player.ang);
         if (diff > Math.PI) diff = Math.PI * 2 - diff;
-        if (diff <= halfArc || dist < 68) {
-          damageEnemy(e, baseDmg * 1.15, 9, 'pri', 1.5, e.x, e.y, 'fire');
-          // Synergy with compatible homing_missiles: melee axe detonates burn!
-          if ((e.burnTimer || 0) > 0) {
+        if (diff <= halfArc || dist < 76) {
+          meleeHitAny = true;
+          damageEnemy(e, baseDmg * comboMult, 9, 'pri', isHeavy ? 1.9 : 1.5, e.x, e.y, 'fire');
+          // Heavy 3rd hit knockback
+          if (isHeavy && !e._killed && e.type !== 'boss') {
+            const ka = Math.atan2(e.y - player.y, e.x - player.x);
+            moveWithWallSlide(e, Math.cos(ka) * 88, Math.sin(ka) * 88);
+          }
+          // Compatible homing_missiles synergy: axe strike on burning enemy triggers "爆燃" AoE!
+          if (!e._killed && (e.burnTimer || 0) > 0) {
             e.burnTimer = 0;
-            Vfx.addShockwave(e.x, e.y, 96, '#ff6d00', { lineWidth: 5, life: 0.26 });
-            Vfx.addText(e.x, e.y - 34, '💥 爆燃引爆!', '#ffab40', 15);
-            explodeAt(e.x, e.y, 96, baseDmg * 0.85, -1, 'sub1', 1.6, 'fire');
+            Vfx.addShockwave(e.x, e.y, 108, '#ff6d00', { lineWidth: 5.5, life: 0.28 });
+            Vfx.addText(e.x, e.y - 36, '💥 爆燃引爆!', '#ffab40', 16, 'burn');
+            explodeAt(e.x, e.y, 108, baseDmg * 0.95, -1, 'sub1', 1.7, 'fire');
           }
         }
       }
     }
-    // Mid-range flame slash wave (slices enemy bullets!)
+    if (isHeavy && meleeHitAny) triggerHitStop(0.030);
+
+    // Layer 2: Mid-range ground-skimming crescent flame wave (slices enemy bullets; 2x width in Bloodrage)
     if (slashWaves.length >= MAX_SLASH_WAVES) slashWaves.shift();
+    const baseWaveR = isHeavy ? 104 : 86;
     slashWaves.push({
-      x: player.x + Math.cos(player.ang) * 26,
-      y: player.y + Math.sin(player.ang) * 26,
+      x: player.x + Math.cos(player.ang) * 28,
+      y: player.y + Math.sin(player.ang) * 28,
       vx: Math.cos(player.ang) * pri.spd,
       vy: Math.sin(player.ang) * pri.spd,
       ang: player.ang,
-      r: bloodrage ? 136 : 86,
-      arc: bloodrage ? Math.PI * 210 / 180 : Math.PI * 155 / 180,
+      r: bloodrage ? baseWaveR * 2.0 : baseWaveR,
+      arc: bloodrage ? Math.PI * 210 / 180 : Math.PI * 150 / 180,
+      isHeavy,
+      isBloodrage: bloodrage,
       convert: false,
       detonateBurn: true,
-      dmg: baseDmg * 0.88,
-      life: 0.34,
-      maxLife: 0.34,
+      dmg: baseDmg * (isHeavy ? 1.05 : 0.88),
+      life: 0.50,
+      maxLife: 0.50,
       hitSet: new Set()
     });
     return;
   }
 
-  // 3. AEGIS TACTICIAN: Thunder Warhammer + Energy Shield + Twin Drones (近距雷擊暈眩 + 電弧震波)
-  player.bladeSwing = 0.18;
+  // ③ AEGIS TACTICIAN: Thunder Warhammer (近距範圍電弧＋1.2s暈眩＋連鎖感電)
+  player.bladeSwing = 0.20;
   AudioSys.sfx('shoot', 1);
-  Vfx.addShake(2.2);
-  const hammerR = 132;
+  Vfx.addShake(2.8);
+  const hammerR = 148;
+  const stunDur = pri.stunDur || 1.2;
+  Vfx.addConeArc(player.x, player.y, player.ang, hammerR, 2.2, '#38bdf8', 0.20, { coreCol: '#facc15', dir: 1 });
   for (const e of [...enemies]) {
     if (e.dying) continue;
     const dist = Math.hypot(e.x - player.x, e.y - player.y);
     if (dist <= hammerR + e.r) {
       let diff = Math.abs(Math.atan2(e.y - player.y, e.x - player.x) - player.ang);
       if (diff > Math.PI) diff = Math.PI * 2 - diff;
-      if (diff <= 1.15 || dist < 64) {
-        if (e.type !== 'boss') e.stunMob = Math.max(e.stunMob || 0, pri.stunDur || 0.75);
-        damageEnemy(e, baseDmg * 1.1, 1, 'pri', 1.45, e.x, e.y, 'volt');
-        Vfx.addBeam(player.x, player.y - 10, e.x, e.y - 10, '#38bdf8', 7, 0.14);
+      if (diff <= 1.15 || dist < 72) {
+        if (e.type !== 'boss') e.stunMob = Math.max(e.stunMob || 0, stunDur);
+        damageEnemy(e, baseDmg * 1.15, 1, 'pri', 1.55, e.x, e.y, 'volt');
+        Vfx.addBeam(player.x, player.y - 10, e.x, e.y - 10, '#38bdf8', 8, 0.16);
+        // Chain shock to up to 2 nearby enemies
+        let prev = e;
+        const chained = new Set([e]);
+        for (let ci = 0; ci < 2; ci++) {
+          const nxt = enemies.find(ne => !ne.dying && !ne._killed && !chained.has(ne) && Math.hypot(ne.x - prev.x, ne.y - prev.y) < 210);
+          if (!nxt) break;
+          chained.add(nxt);
+          if (nxt.type !== 'boss') nxt.stunMob = Math.max(nxt.stunMob || 0, stunDur * 0.65);
+          Vfx.addBeam(prev.x, prev.y - 10, nxt.x, nxt.y - 10, '#7dd3fc', 5.5, 0.16);
+          damageEnemy(nxt, baseDmg * 0.62, 1, 'combo', 1.2, nxt.x, nxt.y, 'volt');
+          prev = nxt;
+        }
       }
     }
   }
@@ -929,12 +1028,12 @@ const firePrimary = () => {
     dmg: baseDmg * 0.92, col: '#38bdf8', wId: 1, elem: 'volt', src: 'pri', ov: false, r: 8,
     life: pri.range / pri.spd,
     pierce: 2, bounces: runRunes.ricochet ? 2 : 0,
-    blast: 48, chainArc: 2, shieldMult: 1.4,
+    blast: 48, chainArc: 2, stunDur, shieldMult: 1.45,
     hitSet: new Set()
   });
 };
 
-// Dash (標配 ~2.5s 冷卻, 0.25s 無敵幀 + AudioSys.sfx('dash'))
+// Dash (標配 ~2.5s 冷卻, 0.25s 無敵幀 + AudioSys.sfx('dash'); Tactician upgrades to 光盾衝撞)
 const doDash = () => {
   if (!player || state !== 'play') return;
   const freeDash = player.classId === 'tactician' && (player.swarmTimer || 0) > 0;
@@ -957,9 +1056,10 @@ const doDash = () => {
     Vfx.addBurst(player.x, player.y, '#ff4500', 14, 210);
     Vfx.addShockwave(player.x, player.y, 76, '#ff9100', { lineWidth: 4, life: 0.26 });
   } else if (cls.id === 'tactician') {
-    // Shield Bash Dash: brief golden-blue shockwave & shield counter
-    Vfx.addShockwave(player.x, player.y, 92, '#38bdf8', { lineWidth: 5, life: 0.26 });
-    Vfx.addText(player.x, player.y - 32, '🛡️ 舉盾衝撞!', '#facc15', 14);
+    // 光盾衝撞 (Shield Bash Dash)
+    player.shieldRipple = 0.35;
+    Vfx.addShockwave(player.x, player.y, 102, '#38bdf8', { lineWidth: 5.5, life: 0.28 });
+    Vfx.addText(player.x, player.y - 32, '🛡️ 光盾衝撞!', '#facc15', 14);
   }
 
   const kbX = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
@@ -973,46 +1073,39 @@ const doDash = () => {
   Vfx.addBurst(player.x, player.y, cls.col, 8, 150);
 };
 
-// 6 Universal Instant-Cooldown Subweapons (with Class Synergy Bonus)
+// 6 Universal Instant-Cooldown Subweapons (with Exact v6.5 Class Synergy Bonuses)
 const executeSubweapon = (subId, slotTag = 'sub1') => {
-  const sub = getSubweaponById(subId);
   const compat = isSubCompatible(subId, player.classId);
   const dmgMult = getDmgMult();
   recordBountyProgress('subMaster', 1, 'add', false);
 
   if (subId === 'plasma_grenade') {
-    // 1. 電漿集束手雷: parabolic AoE cluster split explosion; Ghost synergy -> plasmaVuln (+15% primary dmg)
-    const tx = Math.max(70, Math.min(WORLD_W - 70, player.x + Math.cos(player.ang) * 260));
-    const ty = Math.max(70, Math.min(WORLD_H - 70, player.y + Math.sin(player.ang) * 260));
-    const mainDmg = 132 * dmgMult;
-    Vfx.addBeam(player.x, player.y - 10, tx, ty - 10, '#22ff66', 6, 0.16);
-    Vfx.addShockwave(tx, ty, 138, '#22ff66', { lineWidth: 6, life: 0.34 });
-    Vfx.addExplosionGlow(tx, ty, '#22ff66', 145, 0.3);
-    explodeAt(tx, ty, 128, mainDmg, -1, slotTag, 2.0, 'toxic');
-    // 4 cluster sub-explosions
-    for (let i = 0; i < 4; i++) {
-      const ca = (Math.PI / 2) * i + 0.4;
-      const cx = Math.max(60, Math.min(WORLD_W - 60, tx + Math.cos(ca) * 78));
-      const cy = Math.max(60, Math.min(WORLD_H - 60, ty + Math.sin(ca) * 78));
-      Vfx.addShockwave(cx, cy, 74, '#86efac', { lineWidth: 3.5, life: 0.28 });
-      explodeAt(cx, cy, 72, mainDmg * 0.48, -1, slotTag, 1.5, 'toxic');
-    }
-    if (compat) {
-      for (const e of enemies) {
-        if (!e.dying && Math.hypot(e.x - tx, e.y - ty) <= 175 + e.r) {
-          e.plasmaVuln = 5.5;
-        }
-      }
-      Vfx.addText(tx, ty - 34, '★ 相容易傷 +15%!', '#22ff66', 14);
-    }
+    // 1. 電漿集束手雷: parabolic throw -> impact blast + splits into 3 bouncing cluster sub-grenades
+    // Ghost synergy: marks hit enemies with 4s "電漿易傷" (+15% Ghost primary dmg)
+    const dist = 210;
+    const tx = Math.max(70, Math.min(WORLD_W - 70, player.x + Math.cos(player.ang) * dist));
+    const ty = Math.max(70, Math.min(WORLD_H - 70, player.y + Math.sin(player.ang) * dist));
+    if (grenades.length >= MAX_GRENADES) grenades.shift();
+    grenades.push({
+      sx: player.x, sy: player.y,
+      x: player.x, y: player.y,
+      tx, ty,
+      z: 14, peakZ: 82,
+      t: 0, dur: 0.28,
+      sub: false,
+      dmg: 132 * dmgMult,
+      slotTag,
+      compat
+    });
+    Vfx.addBurst(player.x + Math.cos(player.ang) * 16, player.y + Math.sin(player.ang) * 16, '#22ff66', 6, 140);
     return;
   }
 
   if (subId === 'rail_dart') {
-    // 2. 高壓磁軌穿甲針: ultra-fast straight-line armor-ignoring piercing; Ghost synergy -> +20% crit, -1s CD
-    const dmg = 165 * dmgMult;
-    const tx = player.x + Math.cos(player.ang) * 920;
-    const ty = player.y + Math.sin(player.ang) * 920;
+    // 2. 高壓磁軌穿甲針: zero-drop instant ultra-fast armor-ignoring piercer; Ghost synergy -> +20% crit, -1s CD
+    const dmg = 170 * dmgMult;
+    const tx = player.x + Math.cos(player.ang) * 1050;
+    const ty = player.y + Math.sin(player.ang) * 1050;
     Vfx.addBeam(player.x, player.y - 10, tx, ty - 10, compat ? '#22ff66' : '#38bdf8', 16, 0.24);
     Vfx.addShockwave(player.x, player.y, 76, '#38bdf8', { lineWidth: 4, life: 0.22 });
     const extraCrit = compat ? 0.20 : 0;
@@ -1028,46 +1121,57 @@ const executeSubweapon = (subId, slotTag = 'sub1') => {
   }
 
   if (subId === 'homing_missiles') {
-    // 3. 追蹤微型飛彈: auto-lock 3 forward targets; Berserker synergy -> applies burnTimer for axe combustive detonation
-    const dmg = 72 * dmgMult;
+    // 3. 追蹤微型飛彈: 3 auto-curving missiles locking forward targets; Berserker synergy -> 3s burn (detonated by axe!)
+    const dmg = 74 * dmgMult;
     const alive = enemies
       .filter(e => !e.dying)
-      .sort((a, b) => Math.hypot(a.x - player.x, a.y - player.y) - Math.hypot(b.x - player.x, b.y - player.y));
+      .sort((a, b) => {
+        let da = Math.abs(Math.atan2(a.y - player.y, a.x - player.x) - player.ang);
+        if (da > Math.PI) da = Math.PI * 2 - da;
+        let db = Math.abs(Math.atan2(b.y - player.y, b.x - player.x) - player.ang);
+        if (db > Math.PI) db = Math.PI * 2 - db;
+        const sa = (da <= 1.35 ? 0 : 500) + Math.hypot(a.x - player.x, a.y - player.y);
+        const sb = (db <= 1.35 ? 0 : 500) + Math.hypot(b.x - player.x, b.y - player.y);
+        return sa - sb;
+      });
     Vfx.addBurst(player.x, player.y, '#ff9100', 10, 190);
     for (let i = 0; i < 3; i++) {
-      const a = player.ang + (i - 1) * 0.28;
+      const a = player.ang + (i - 1) * 0.34;
       const targetRef = alive.length > 0 ? alive[i % alive.length] : null;
       bullets.push({
         x: player.x + Math.cos(a) * 18, y: player.y + Math.sin(a) * 18,
-        vx: Math.cos(a) * 580, vy: Math.sin(a) * 580,
-        dmg, col: '#ff9100', wId: -1, elem: 'fire', src: slotTag, r: 7, life: 2.0,
-        homing: true, targetRef, blast: 68, shieldMult: 1.6, pierce: 0, bounces: 0,
-        applyBurn: compat ? 5.0 : 0,
+        vx: Math.cos(a) * 600, vy: Math.sin(a) * 600,
+        dmg, col: '#ff9100', wId: -1, elem: 'fire', src: slotTag, r: 7, life: 2.2,
+        homing: true, swarm: true, targetRef, blast: 68, shieldMult: 1.6, pierce: 0, bounces: 0,
+        applyBurn: compat ? 3.0 : 0,
         hitSet: new Set()
       });
     }
-    if (compat) Vfx.addText(player.x, player.y - 34, '🔥 相容灼燒飛彈!', '#ff9100', 13);
+    if (compat) Vfx.addText(player.x, player.y - 34, '🔥 相容灼燒飛彈 (3s)!', '#ff9100', 13);
     return;
   }
 
   if (subId === 'lava_mine') {
-    // 4. 燃燒熔岩地雷: persistent fire wall; Berserker synergy -> radius +25% & standing inside heals HP/sec
-    const mx = Math.max(80, Math.min(WORLD_W - 80, player.x + Math.cos(player.ang) * 165));
-    const my = Math.max(80, Math.min(WORLD_H - 80, player.y + Math.sin(player.ang) * 165));
-    const rad = compat ? 132 : 105;
+    // 4. 燃燒熔岩地雷: 5s lava zone ahead/underfoot dealing DoT + slow; Berserker synergy -> radius +25% & +3 HP/s while inside
+    const mx = Math.max(80, Math.min(WORLD_W - 80, player.x + Math.cos(player.ang) * 145));
+    const my = Math.max(80, Math.min(WORLD_H - 80, player.y + Math.sin(player.ang) * 145));
+    const baseRad = 108;
+    const rad = compat ? Math.round(baseRad * 1.25) : baseRad; // 135 when compatible (+25%)
     pushZone({
-      x: mx, y: my, r: rad, life: 6.5, tick: 0.1,
+      x: mx, y: my, r: rad, life: 5.0, maxLife: 5.0, tick: 0.05,
       dmg: 36 * dmgMult, elem: 'fire', hostile: false,
-      healBerserker: compat
+      slowDur: 0.75,
+      healBerserker: compat,
+      healTimer: 0.45
     });
     Vfx.addShockwave(mx, my, rad, '#ff4500', { lineWidth: 5, life: 0.34 });
     Vfx.addExplosionGlow(mx, my, '#ff5722', rad * 1.1, 0.3);
-    Vfx.addText(mx, my - 30, compat ? '🌋 強化火牆 (+25%＋回血)!' : '🌋 熔岩火牆展開!', '#ff9100', 14);
+    Vfx.addText(mx, my - 30, compat ? '🌋 強化熔岩區 (+25%｜+3HP/s)!' : '🌋 熔岩火區 5s!', '#ff9100', 14);
     return;
   }
 
   if (subId === 'sentry_turret') {
-    // 5. 自動機槍砲台: 10s ground auto-turret; Tactician synergy -> +3s (13s) & prioritizes drone target
+    // 5. 自動機槍砲台: 10s rotating auto-turret; Tactician synergy -> 13s & focuses drone target
     const tx = Math.max(70, Math.min(WORLD_W - 70, player.x + Math.cos(player.ang) * 90));
     const ty = Math.max(70, Math.min(WORLD_H - 70, player.y + Math.sin(player.ang) * 90));
     const dur = compat ? 13.0 : 10.0;
@@ -1085,11 +1189,12 @@ const executeSubweapon = (subId, slotTag = 'sub1') => {
   }
 
   if (subId === 'cryo_wave') {
-    // 6. 極凍震盪波: close-range cone freeze + knockback; Tactician synergy -> +0.8s freeze & restores 15% shield
-    const coneR = 230;
-    const halfArc = 1.15;
-    const freezeDur = compat ? 2.6 : 1.8;
+    // 6. 極凍震盪波: forward cone freeze (1.5s) + strong knockback; Tactician synergy -> 2.3s freeze & +15% shield
+    const coneR = 245;
+    const halfArc = 1.12;
+    const freezeDur = compat ? 2.3 : 1.5;
     const dmg = 96 * dmgMult;
+    Vfx.addConeArc(player.x, player.y, player.ang, coneR, halfArc * 2, '#7ce8ff', 0.30, { coreCol: '#ffffff', dir: 1 });
     Vfx.addShockwave(player.x + Math.cos(player.ang) * 35, player.y + Math.sin(player.ang) * 35, coneR * 0.78, '#7ce8ff', { lineWidth: 6.5, life: 0.34 });
     Vfx.addBurst(player.x + Math.cos(player.ang) * 30, player.y + Math.sin(player.ang) * 30, '#7ce8ff', 14, 240);
     for (const e of [...enemies]) {
@@ -1099,11 +1204,12 @@ const executeSubweapon = (subId, slotTag = 'sub1') => {
         let diff = Math.abs(Math.atan2(e.y - player.y, e.x - player.x) - player.ang);
         if (diff > Math.PI) diff = Math.PI * 2 - diff;
         if (diff <= halfArc || dist < 95) {
-          e.slow = Math.max(e.slow || 0, freezeDur + 1.2);
+          e.slow = Math.max(e.slow || 0, freezeDur + 1.0);
+          e.frozenTimer = Math.max(e.frozenTimer || 0, freezeDur);
           if (e.type !== 'boss') {
             e.stunMob = Math.max(e.stunMob || 0, freezeDur);
             const ka = Math.atan2(e.y - player.y, e.x - player.x);
-            moveWithWallSlide(e, Math.cos(ka) * 75, Math.sin(ka) * 75);
+            moveWithWallSlide(e, Math.cos(ka) * 110, Math.sin(ka) * 110);
           }
           damageEnemy(e, dmg, -1, slotTag, 1.8, e.x, e.y, 'ice');
         }
@@ -1112,7 +1218,7 @@ const executeSubweapon = (subId, slotTag = 'sub1') => {
     if (compat && player.maxShield > 0) {
       const rec = Math.round(player.maxShield * 0.15);
       player.shield = Math.min(player.maxShield, player.shield + rec);
-      Vfx.addText(player.x, player.y - 36, `❄️ +${rec} 護盾 & 延長凍結!`, '#7ce8ff', 14);
+      Vfx.addText(player.x, player.y - 36, `❄️ +${rec} 護盾 & 凍結 2.3s!`, '#7ce8ff', 14, 'freeze');
     }
   }
 };
@@ -1128,7 +1234,7 @@ const castSubSlot = (slotIdx) => {
   player[maxKey] = baseCd * getCdrMult();
   player[cdKey] = player[maxKey];
   AudioSys.sfx(slotIdx === 0 ? 'sub1' : 'sub2');
-  Vfx.addShake(slotIdx === 0 ? 5.5 : 7.5);
+  Vfx.addShake(slotIdx === 0 ? 5.2 : 6.8);
   addStyle(10);
   executeSubweapon(sub.id, slotIdx === 0 ? 'sub1' : 'sub2');
   if (slotIdx === 1 && runRunes.dualSub) {
@@ -1160,49 +1266,46 @@ const doUlt = () => {
   if (boss) boss._ultDmgTaken = 0;
 
   if (ultDef.id === 'orbital_plasma') {
-    // Ghost 1: Full-arena piercing green plasma torrent
-    const tx = player.x + Math.cos(player.ang) * 1400;
-    const ty = player.y + Math.sin(player.ang) * 1400;
-    Vfx.addBeam(player.x, player.y - 10, tx, ty - 10, '#22ff66', 44, 0.55);
-    Vfx.addShockwave(player.x, player.y, 180, '#22ff66', { lineWidth: 7, life: 0.4 });
-    const dmg = 420 * dmgMult;
-    for (const e of [...enemies]) {
-      if (e.dying) continue;
-      if (pointToSegDist(e.x, e.y, player.x, player.y, tx, ty) < e.r + 54) {
-        damageEnemy(e, dmg, -1, 'ult', 3.5, e.x, e.y, 'toxic', 0.35, true);
-        Vfx.addExplosionGlow(e.x, e.y, '#22ff66', 140, 0.35);
-      }
-    }
+    // Ghost 1: 1.5s continuous super-wide emerald plasma destruction beam piercing entire arena & forcing armor break
+    player.orbitalBeam = {
+      life: 1.5,
+      maxLife: 1.5,
+      tick: 0,
+      width: 68,
+      length: 1450,
+      dmgPerTick: 118 * dmgMult
+    };
+    Vfx.addShockwave(player.x, player.y, 190, '#22ff66', { lineWidth: 7.5, life: 0.4 });
   } else if (ultDef.id === 'phantom_overdrive') {
-    // Ghost 2: 8s zero-charge rapid fire + speed boost + crit plasma ricochet
+    // Ghost 2: 8s fire rate +60%, zero-charge heavy railgun shots, move speed +25%, crit ricochet to 1 nearby enemy
     player.ovTime = 8.0;
-    Vfx.addShockwave(player.x, player.y, 160, '#4ade80', { lineWidth: 6, life: 0.36 });
+    player.charge = 1.0;
+    Vfx.addShockwave(player.x, player.y, 165, '#4ade80', { lineWidth: 6, life: 0.36 });
   } else if (ultDef.id === 'flame_whirlwind') {
-    // Berserker 1: 2.4s 360° high-speed lava whirlwind + super armor + heavy lifesteal
-    player.whirlwindTimer = 2.4;
+    // Berserker 1: 2.0s 360° high-speed spin (super armor + 50% dmg reduction), continuous 360° flame waves, +4 HP per hit
+    player.whirlwindTimer = 2.0;
     player.whirlwindTick = 0;
-    player.invuln = Math.max(player.invuln || 0, 0.6);
     Vfx.addShockwave(player.x, player.y, 210, '#ff5722', { lineWidth: 8, life: 0.4 });
-    explodeAt(player.x, player.y, 195, 220 * dmgMult, -1, 'ult', 2.4, 'fire');
   } else if (ultDef.id === 'bloodrage_avatar') {
-    // Berserker 2: 8s doubled wave width & attack speed, move speed surge, 1 HP death lock
+    // Berserker 2: 8s doubled fire wave width & attack speed, move speed +30%, fatal damage locks HP at 1 HP
     player.bloodrageTimer = 8.0;
-    Vfx.addShockwave(player.x, player.y, 180, '#ff1744', { lineWidth: 7, life: 0.38 });
+    Vfx.addShockwave(player.x, player.y, 185, '#ff1744', { lineWidth: 7, life: 0.38 });
   } else if (ultDef.id === 'swarm_protocol') {
-    // Tactician 1: 10s +4 extra light-wing drones (6 total) + 0 CD shield bash dash
+    // Tactician 1: 10s +4 extra winged drones (6 total firing simultaneously) + 0 CD Shield Bash Dash
     player.swarmTimer = 10.0;
     player.dashCd = 0;
     syncTacticianDrones();
-    Vfx.addShockwave(player.x, player.y, 170, '#38bdf8', { lineWidth: 6, life: 0.36 });
+    Vfx.addShockwave(player.x, player.y, 175, '#38bdf8', { lineWidth: 6, life: 0.36 });
   } else if (ultDef.id === 'sanctuary_field') {
-    // Tactician 2: 8s large gold-blue sanctuary field slowing enemies, calling lightning, healing HP & shield
+    // Tactician 2: 8s larger gold-blue field following player, 45% slow, lightning every 0.6s, +5% HP & +5% Shield per sec
     sanctuaryFields.push({
-      x: player.x, y: player.y, r: 225,
+      x: player.x, y: player.y, r: 255,
       life: 8.0, maxLife: 8.0,
-      boltCd: 0.35, healCd: 0.5,
+      followPlayer: true,
+      boltCd: 0.05, healCd: 0.5,
       dmg: 145 * dmgMult
     });
-    Vfx.addShockwave(player.x, player.y, 225, '#facc15', { lineWidth: 7, life: 0.42 });
+    Vfx.addShockwave(player.x, player.y, 255, '#facc15', { lineWidth: 7, life: 0.42 });
   }
   return true;
 };
@@ -1459,22 +1562,38 @@ const damageEnemy = (e, dmg, wId, src, shieldMult = 1.0, hitX = null, hitY = nul
   }
 
   // Ghost Sniper + plasma_grenade synergy: +15% primary weapon damage on marked targets
-  if (src === 'pri' && (e.plasmaVuln || 0) > 0) {
+  if (src === 'pri' && player && player.classId === 'ghost' && (e.plasmaVuln || 0) > 0) {
     dmg *= 1.15;
   }
 
   e.hp -= dmg; e.flash = 0.07;
   if (src === 'pri' && player.ultCd > 0) player.ultCd = Math.max(0, player.ultCd - 0.15);
 
-  if (isTrueDmg) Vfx.addText(e.x, e.y - 32, `💥 真傷 ${Math.round(dmg)}`, '#ffab40', 16);
-  else if (e.type === 'boss' && e.isStunned) Vfx.addText(e.x, e.y - 30, `破防 1.8x! ${Math.round(dmg)}`, '#ffe600', 15);
-  else if (isVuln) Vfx.addText(e.x, e.y - 28, `易傷! ${Math.round(dmg)}`, '#fb923c', 14);
-  else if (crit) Vfx.addText(e.x, e.y - 24, `暴擊! ${Math.round(dmg)}`, '#ffe600', 13);
-  else if (e.type === 'boss' || e.type === 'miniboss') Vfx.addText(e.x + (Math.random() - 0.5) * 18, e.y - 22, `${Math.round(dmg)}`, '#fff', 12);
+  // Semantic Floating Combat Text (object-pooled in Vfx) + Crit Micro-Hitstop (25ms)
+  if (isTrueDmg) {
+    Vfx.addText(e.x, e.y - 32, `💥 真傷 ${Math.round(dmg)}`, '#ffab40', 16, 'crit');
+  } else if (e.type === 'boss' && e.isStunned) {
+    Vfx.addText(e.x, e.y - 30, `破防 1.8x! ${Math.round(dmg)}`, '#ffd000', 17, 'crit');
+  } else if (crit) {
+    Vfx.addDamageText(e.x, e.y, dmg, 'crit');
+    if (src === 'pri' || src === 'sub1' || src === 'sub2' || src === 'blade') {
+      triggerHitStop(0.025);
+    }
+  } else if (elem === 'fire' || src === 'burn') {
+    Vfx.addDamageText(e.x, e.y, dmg, 'burn');
+  } else if (elem === 'volt') {
+    Vfx.addDamageText(e.x, e.y, dmg, 'shock');
+  } else if (elem === 'ice') {
+    Vfx.addDamageText(e.x, e.y, dmg, 'freeze');
+  } else if (isVuln) {
+    Vfx.addText(e.x, e.y - 28, `易傷! ${Math.round(dmg)}`, '#fb923c', 14, 'normal');
+  } else {
+    Vfx.addDamageText(e.x, e.y, dmg, 'normal');
+  }
 
-  // Ghost Sniper phantom_overdrive: crits trigger plasma ricochet bounce!
+  // Ghost Sniper phantom_overdrive: crits automatically ricochet to 1 nearby enemy
   if (crit && src === 'pri' && player && player.classId === 'ghost' && player.ovTime > 0 && !isTrueDmg) {
-    let nxt = null, nd = 300;
+    let nxt = null, nd = 320;
     for (const oe of enemies) {
       if (oe !== e && !oe.dying && !oe._killed) {
         const dd = Math.hypot(oe.x - e.x, oe.y - e.y);
@@ -1482,7 +1601,7 @@ const damageEnemy = (e, dmg, wId, src, shieldMult = 1.0, hitX = null, hitY = nul
       }
     }
     if (nxt) {
-      Vfx.addBeam(e.x, e.y - 10, nxt.x, nxt.y - 10, '#22ff66', 5, 0.14);
+      Vfx.addBeam(e.x, e.y - 10, nxt.x, nxt.y - 10, '#22ff66', 5.5, 0.15);
       damageEnemy(nxt, dmg * 0.55, -1, 'combo', 1.2, nxt.x, nxt.y, 'toxic');
     }
   }
@@ -1498,7 +1617,7 @@ const damageEnemy = (e, dmg, wId, src, shieldMult = 1.0, hitX = null, hitY = nul
     addResonance(e, resGain);
   }
 
-  if (elem && src !== 'combo' && !isTrueDmg && e.hp > 0 && !e.dying && !e._killLocked) applyElementAndReact(e, elem, dmg);
+  if (elem && src !== 'combo' && src !== 'burn' && !isTrueDmg && e.hp > 0 && !e.dying && !e._killLocked) applyElementAndReact(e, elem, dmg);
   if (e.hp <= 0 && !e._killed) {
     if (e.type === 'boss') startBossKillSequence(e, src);
     else killEnemy(e, src);
@@ -1512,6 +1631,10 @@ const killEnemy = (e, src) => {
   e._killed = true;
   enemies.splice(idx, 1);
   kills++; actKills++; addStyle(e.type === 'miniboss' ? 35 : e.type === 'shield' ? 12 : 7);
+  // Execution hitstop (30-40ms) on elites/miniboss/heavy finishers
+  if (e.type === 'miniboss' || e.type === 'golden') triggerHitStop(0.040, true);
+  else if (e.type === 'shield' || src === 'ult') triggerHitStop(0.032);
+
   const persistKill = (kills - lastBountySaveKills >= 10);
   if (persistKill) lastBountySaveKills = kills;
   recordBountyProgress('firstBlood', 1, 'add', persistKill);
@@ -1523,25 +1646,23 @@ const killEnemy = (e, src) => {
   Vfx.addExplosionGlow(e.x, e.y, e.col, Math.max(36, e.r * 2.4), 0.18);
 
   if (e.type === 'bomber') {
-    AudioSys.sfx('boom'); Vfx.addText(e.x, e.y - 26, '連鎖爆破!', '#ff6d00', 15);
+    AudioSys.sfx('boom'); Vfx.addText(e.x, e.y - 26, '連鎖爆破!', '#ff6d00', 15, 'burn');
     explodeAt(e.x, e.y, 125, 110 * getDmgMult(), -1, 'chain', 1.8, 'fire');
   }
   if ((src === 'sub1' || src === 'sub2') && runRunes.chainSub1) {
     explodeAt(e.x, e.y, 95, 75 * getDmgMult(), -1, 'chain', 1.4, 'fire');
   }
-  // Inferno Berserker: kill restores 5% max HP & builds melee frenzy stacks
+  // Inferno Berserker: kill restores 8 HP (16 HP if enemy was burning!) + 4-corner lava lifesteal glow
   if (player && player.classId === 'berserker' && player.hp > 0) {
     const kcls = getPlayerClass();
-    const lifesteal = (kcls.primary && kcls.primary.lifestealKill) || 0.05;
+    const wasBurning = (e.burnTimer || 0) > 0 || e.aura === 'fire';
+    const healAmt = wasBurning ? ((kcls.primary && kcls.primary.burnKillHeal) || 16) : ((kcls.primary && kcls.primary.killHeal) || 8);
     player.killStacks = Math.min(5, (player.killStacks || 0) + 1);
     player.stackTimer = 4.0;
     if (player.killStacks >= 5) Vfx.addText(player.x, player.y - 46, '🔥 血怒 MAX +40%', '#ff9100', 13);
-    const healAmt = Math.max(1, Math.round(player.maxHp * lifesteal));
-    const beforeHp = player.hp;
     player.hp = Math.min(player.maxHp, player.hp + healAmt);
-    if (player.hp > beforeHp) {
-      Vfx.addText(player.x, player.y - 28, `+${Math.round(player.hp - beforeHp)} 🩸`, '#ff6b6b', 12);
-    }
+    Vfx.addDamageText(player.x, player.y, healAmt, 'heal');
+    Vfx.triggerCornerGlow('#ff4500', 0.38, wasBurning ? 0.68 : 0.46);
   }
 
   const coinMult = (difficulty ? 1.6 : 1) * (1 + getStyle().coin + getAffixCoinBonus());
@@ -1581,8 +1702,8 @@ const killEnemy = (e, src) => {
 };
 
 const explodeAt = (x, y, r, dmg, wId, src, shieldMult = 1.2, elem = null) => {
-  const glowCol = src === 'sub2' ? '#c47aff' : elem === 'toxic' ? '#76ff03' : '#ff6a00';
-  Vfx.addShake(7.5);
+  const glowCol = src === 'sub2' ? '#c47aff' : elem === 'toxic' ? '#22ff66' : '#ff6a00';
+  Vfx.addShake(7.0);
   Vfx.addDecal(x, y, 'rgba(20,15,15,0.44)', r * 0.38, 'scorch');
   Vfx.addBurst(x, y, glowCol, 12, 230);
   Vfx.addExplosionGlow(x, y, glowCol, r * 1.25, 0.28);
@@ -1616,7 +1737,7 @@ const detonateBarrel = (idx) => {
   Vfx.addDebris(b.x, b.y, '#ef5350', 8, 1.2);
   Vfx.addExplosionGlow(b.x, b.y, '#ff5722', 200, 0.35);
   Vfx.triggerChromatic(0.12, 0.9);
-  Vfx.addText(b.x, b.y - 26, '🛢️ 連鎖爆破!', '#ff5722', 16);
+  Vfx.addText(b.x, b.y - 26, '🛢️ 連鎖爆破!', '#ff5722', 16, 'burn');
   explodeAt(b.x, b.y, 175, 220 * getDmgMult(), -1, 'barrel', 3.6, 'fire');
 };
 
@@ -1632,11 +1753,42 @@ const destroySupplyCrate = (idx) => {
   pickups.push({ x: sc.x, y: sc.y, type: sc.reward, val: 1, life: 22 });
 };
 
-const hitPlayer = (dmg) => {
+const hitPlayer = (dmg, srcX = null, srcY = null) => {
   if (bossKillSeq || bossKillLocked || stageSettled || state !== 'play') return;
   const cls = getPlayerClass();
-  const superArmorMult = (player.whirlwindTimer > 0) ? 0.45 : (cls.id === 'tactician' && player.dashTime > 0 ? 0.35 : 1.0);
-  const red = (1 - save.upg.tier * 0.06) * cls.dmgTakenMult * superArmorMult;
+
+  // Resolve attacker world position for Tactician frontal shield block & directional hit indicator
+  let ax = srcX, ay = srcY;
+  if (!Number.isFinite(ax) || !Number.isFinite(ay)) {
+    const fallbackSrc = enemies.find(e => e.type === 'boss' && !e.dying) || findNearestEnemy(950);
+    if (fallbackSrc) { ax = fallbackSrc.x; ay = fallbackSrc.y; }
+  }
+
+  // Directional Hit Indicator (especially alerts mobile players to off-screen / flank hits)
+  let frontalBlocked = false;
+  if (Number.isFinite(ax) && Number.isFinite(ay)) {
+    const hitAng = Math.atan2(ay - player.y, ax - player.x);
+    const sx = ax - cam.x, sy = ay - cam.y;
+    const isOffScreen = sx < 20 || sx > W - 20 || sy < 20 || sy > H - 20;
+    Vfx.addHitIndicator(hitAng, isOffScreen ? 1.3 : 0.95);
+
+    // Tactician Passive Frontal Energy Shield: 30% frontal damage reduction when not in hammer recovery
+    if (cls.id === 'tactician' && (player.bladeSwing || 0) <= 0) {
+      let diff = Math.abs(hitAng - player.ang);
+      if (diff > Math.PI) diff = Math.PI * 2 - diff;
+      if (diff <= 1.22) {
+        frontalBlocked = true;
+        player.shieldRipple = 0.35;
+        Vfx.addShockwave(player.x + Math.cos(player.ang) * 18, player.y + Math.sin(player.ang) * 18, 68, '#7dd3fc', { lineWidth: 3.5, life: 0.24 });
+        Vfx.addText(player.x, player.y - 42, '🛡️ 光盾格擋 -30%', '#7dd3fc', 13, 'shock');
+      }
+    }
+  }
+
+  // Berserker Flame Whirlwind: 50% damage reduction; Tactician Frontal Shield: 30% reduction
+  const superArmorMult = (player.whirlwindTimer > 0) ? 0.50 : (cls.id === 'tactician' && player.dashTime > 0 ? 0.45 : 1.0);
+  const frontalMult = frontalBlocked ? ((cls.primary && cls.primary.frontalBlockMult) || 0.70) : 1.0;
+  const red = (1 - save.upg.tier * 0.06) * cls.dmgTakenMult * superArmorMult * frontalMult;
   const glassMult = hasAffix('glassCannon') ? 2.0 : 1;
   let d = Math.max(4, Math.round(dmg * red * (difficulty ? 1.25 : 1) * glassMult));
   player.invuln = 0.48;
@@ -1654,6 +1806,7 @@ const hitPlayer = (dmg) => {
     player.shield = Math.max(0, player.shield - absorbed);
     d -= absorbed;
     if (cls.id === 'tactician') {
+      player.shieldRipple = 0.35;
       let rt = null, rd = 360;
       for (const en of enemies) {
         if (en.dying || en._killed) continue;
@@ -1833,10 +1986,11 @@ const moveWithWallSlide = (ent, dx, dy) => {
 const update = (rawDt) => {
   if (state !== 'play') return;
 
-  // Screen-space VFX (shake, 0.12s chromatic flash, white flash, rawDt shockwaves) ALWAYS tick on rawDt
+  // Screen-space VFX (shake, 0.12s chromatic flash, corner glow, hit indicators, white flash) ALWAYS tick on rawDt
   Vfx.updateScreenFx(rawDt);
+  if (hitStopCd > 0) hitStopCd = Math.max(0, hitStopCd - rawDt);
 
-  // Micro hitStop ticks strictly via rawDt (max 0.035s, never freezes)
+  // Micro hitStop ticks strictly via rawDt (max 0.040s, never freezes)
   if (hitStop > 0) {
     hitStop = Math.max(0, hitStop - rawDt);
     return;
@@ -1998,6 +2152,12 @@ const update = (rawDt) => {
   if (player.fireCd > 0) player.fireCd -= simDt;
   if (player.bladeCd > 0) player.bladeCd = Math.max(0, player.bladeCd - simDt);
   if (player.bladeSwing > 0) player.bladeSwing = Math.max(0, player.bladeSwing - simDt);
+  if (player.recoil > 0) player.recoil = Math.max(0, player.recoil - simDt * 6.5);
+  if (player.shieldRipple > 0) player.shieldRipple = Math.max(0, player.shieldRipple - rawDt);
+  if (player.comboResetTimer > 0) {
+    player.comboResetTimer -= simDt;
+    if (player.comboResetTimer <= 0) player.comboStep = 0;
+  }
   if (player.dashCd > 0) player.dashCd = Math.max(0, player.dashCd - simDt);
   if (player.sub1Cd > 0) player.sub1Cd = Math.max(0, player.sub1Cd - simDt);
   if (player.sub2Cd > 0) player.sub2Cd = Math.max(0, player.sub2Cd - simDt);
@@ -2016,30 +2176,66 @@ const update = (rawDt) => {
   if (player.frenzyTime > 0) player.frenzyTime = Math.max(0, player.frenzyTime - simDt);
   if (player.webSlow > 0) player.webSlow = Math.max(0, player.webSlow - simDt);
 
-  // Enemy status timers (plasmaVuln, burnTimer)
-  for (const e of enemies) {
+  // Enemy status timers (plasmaVuln, frozenTimer, sanctuarySlow, burnTimer + periodic burn DoT)
+  for (const e of [...enemies]) {
+    if (e.dying || e._killed) continue;
     if ((e.plasmaVuln || 0) > 0) e.plasmaVuln = Math.max(0, e.plasmaVuln - simDt);
-    if ((e.burnTimer || 0) > 0) e.burnTimer = Math.max(0, e.burnTimer - simDt);
+    if ((e.frozenTimer || 0) > 0) e.frozenTimer = Math.max(0, e.frozenTimer - simDt);
+    if ((e.sanctuarySlow || 0) > 0) e.sanctuarySlow = Math.max(0, e.sanctuarySlow - simDt);
+    if ((e.burnTimer || 0) > 0) {
+      e.burnTimer = Math.max(0, e.burnTimer - simDt);
+      e.burnTick = (e.burnTick || 0.45) - simDt;
+      if (e.burnTick <= 0 && !bossKillSeq) {
+        e.burnTick = 0.50;
+        damageEnemy(e, 14 * getDmgMult(), -1, 'burn', 0.8, e.x, e.y, 'fire');
+      }
+    }
   }
 
-  // Berserker Ultimate 1: Flame Whirlwind (360° rapid lava slashes + heavy lifesteal)
+  // Ghost Ultimate 1: Orbital Plasma 1.5s continuous wide destruction beam (multi-hit full-arena pierce & forced armor break)
+  if (player.orbitalBeam) {
+    const ob = player.orbitalBeam;
+    ob.life -= simDt;
+    ob.tick -= simDt;
+    if (ob.tick <= 0 && !bossKillSeq) {
+      ob.tick = 0.15;
+      Vfx.addShake(8.5);
+      const tx = player.x + Math.cos(player.ang) * ob.length;
+      const ty = player.y + Math.sin(player.ang) * ob.length;
+      for (const e of [...enemies]) {
+        if (e.dying || e._killed) continue;
+        if (pointToSegDist(e.x, e.y, player.x, player.y, tx, ty) < e.r + ob.width * 0.65) {
+          e.vulnTimer = Math.max(e.vulnTimer || 0, 4.0); // Forced armor break
+          damageEnemy(e, ob.dmgPerTick, -1, 'ult', 3.6, e.x, e.y, 'toxic', 0.25, true);
+          Vfx.addBurst(e.x, e.y, '#22ff66', 4, 180);
+        }
+      }
+    }
+    if (ob.life <= 0) player.orbitalBeam = null;
+  }
+
+  // Berserker Ultimate 1: Flame Whirlwind (2.0s 360° high-speed spin, super armor + 50% dmg reduction, +4 HP per hit)
   if ((player.whirlwindTimer || 0) > 0) {
     player.whirlwindTimer = Math.max(0, player.whirlwindTimer - simDt);
     player.whirlwindTick = (player.whirlwindTick || 0) - simDt;
     if (player.whirlwindTick <= 0 && !bossKillSeq) {
-      player.whirlwindTick = 0.24;
-      const wDmg = 92 * getDmgMult();
-      Vfx.addShockwave(player.x, player.y, 175, '#ff5722', { lineWidth: 5, life: 0.24 });
+      player.whirlwindTick = 0.20;
+      const wDmg = 96 * getDmgMult();
+      Vfx.addShake(5.5);
+      Vfx.addShockwave(player.x, player.y, 195, '#ff5722', { lineWidth: 6, life: 0.24 });
+      Vfx.addConeArc(player.x, player.y, runTime * 18, 185, Math.PI * 1.9, '#ff5722', 0.18, { coreCol: '#ffd000', dir: 1 });
       let hitCnt = 0;
       for (const e of [...enemies]) {
-        if (!e.dying && Math.hypot(e.x - player.x, e.y - player.y) <= 185 + e.r) {
+        if (!e.dying && Math.hypot(e.x - player.x, e.y - player.y) <= 195 + e.r) {
           hitCnt++;
-          damageEnemy(e, wDmg, -1, 'ult', 1.8, e.x, e.y, 'fire');
+          damageEnemy(e, wDmg, -1, 'ult', 1.9, e.x, e.y, 'fire');
         }
       }
       if (hitCnt > 0) {
-        const heal = Math.round(player.maxHp * Math.min(0.08, hitCnt * 0.025));
+        const heal = hitCnt * 4;
         player.hp = Math.min(player.maxHp, player.hp + heal);
+        Vfx.addDamageText(player.x, player.y, heal, 'heal');
+        Vfx.triggerCornerGlow('#ff4500', 0.32, 0.52);
       }
     }
   }
@@ -2098,21 +2294,21 @@ const update = (rawDt) => {
       explodeAt(player.x, player.y, 115, 110 * getDmgMult(), -1, 'dash', 2.0, 'fire');
     }
     player.afterimages.push({ x: player.x, y: player.y, life: 0.16 });
-    // Berserker Flame Ram & Tactician Shield Bash during Dash
+    // Berserker Flame Ram & Tactician Shield Bash (光盾衝撞: knocks back & stuns 1.2s) during Dash
     if ((player.classId === 'berserker' || player.classId === 'tactician') && !bossKillSeq) {
       for (const e of [...enemies]) {
         if (e.dying || (player.dashHitSet && player.dashHitSet.has(e))) continue;
-        if (Math.hypot(e.x - player.x, e.y - player.y) < e.r + player.r + 24) {
+        if (Math.hypot(e.x - player.x, e.y - player.y) < e.r + player.r + 28) {
           if (player.dashHitSet) player.dashHitSet.add(e);
           const isTac = player.classId === 'tactician';
-          const ramDmg = (isTac ? 85 : 95) * getDmgMult();
-          damageEnemy(e, ramDmg, -1, 'dash', 2.0, e.x, e.y, isTac ? 'volt' : 'fire');
+          const ramDmg = (isTac ? 92 : 95) * getDmgMult();
+          damageEnemy(e, ramDmg, -1, 'dash', 2.2, e.x, e.y, isTac ? 'volt' : 'fire');
           Vfx.addBurst(e.x, e.y, isTac ? '#38bdf8' : '#ff5722', 10, 220);
-          Vfx.addText(e.x, e.y - 30, isTac ? '🛡️ 舉盾反擊!' : '🔥 烈焰撞擊!', isTac ? '#facc15' : '#ff9100', 15);
+          Vfx.addText(e.x, e.y - 30, isTac ? '🛡️ 光盾衝撞暈眩!' : '🔥 烈焰撞擊!', isTac ? '#facc15' : '#ff9100', 15);
           if (e.type !== 'boss' && e.type !== 'miniboss') {
-            if (isTac) e.stunMob = Math.max(e.stunMob || 0, 1.0);
+            if (isTac) e.stunMob = Math.max(e.stunMob || 0, 1.2);
             const ka = Math.atan2(e.y - player.y, e.x - player.x);
-            moveWithWallSlide(e, Math.cos(ka) * 48, Math.sin(ka) * 48);
+            moveWithWallSlide(e, Math.cos(ka) * (isTac ? 95 : 52), Math.sin(ka) * (isTac ? 95 : 52));
           }
         }
       }
@@ -2127,10 +2323,10 @@ const update = (rawDt) => {
     const spd = 278 * getPlayerClass().spdMult * (1 + getRampBonus()) * (1 + save.upg.spd * 0.06 + getStyle().spd + getBountyBonus().spd)
       * (player.berserk > 0 ? 1.25 : 1)
       * (player.frenzyTime > 0 ? 1.2 : 1)
-      * (player.ovTime > 0 ? 1.28 : 1)
-      * (player.bloodrageTimer > 0 ? 1.30 : 1)
+      * (player.ovTime > 0 ? 1.25 : 1)         // Phantom Overdrive: +25% move speed
+      * (player.bloodrageTimer > 0 ? 1.30 : 1) // Bloodrage Avatar: +30% move speed
       * (hasAffix('turbo') ? 1.3 : 1)
-      * (player.webSlow > 0 ? 0.48 : 1);
+      * (player.webSlow > 0 && (player.whirlwindTimer || 0) <= 0 ? 0.48 : 1);
     const smooth = 1 - Math.exp(-18 * rawDt);
     player.vx += (mx * spd - player.vx) * smooth;
     player.vy += (my * spd - player.vy) * smooth;
@@ -2141,32 +2337,44 @@ const update = (rawDt) => {
     recordBountyProgress('endlessSurvive', Math.floor(runTime), 'max', false);
   }
 
-  // Tactician Winged Drones Update (2 permanent + 4 extra during Swarm Protocol = 6 total)
+  // Tactician Winged Drones Update (2 independent shoulder-mounted drones @ 0.45s + 4 extra during Swarm Protocol = 6 total)
   tacticianFocusTarget = null;
   if (tacticianDrones.length > 0) {
-    const dtgt = findNearestEnemy(620);
-    tacticianFocusTarget = dtgt;
-    const dLerp = 1 - Math.exp(-10 * rawDt);
+    const dLerp = 1 - Math.exp(-11 * rawDt);
     const cnt = tacticianDrones.length;
+    const baseInterval = (getPlayerClass().primary && getPlayerClass().primary.droneInterval) || 0.45;
     for (let di = 0; di < cnt; di++) {
       const d = tacticianDrones[di];
-      const orbitAng = runTime * (player.swarmTimer > 0 ? 3.4 : 2.1) + (Math.PI * 2 * di) / cnt;
-      const rad = d.extra ? 62 : 44;
-      const tx = player.x + Math.cos(orbitAng) * rad;
-      const ty = player.y - 12 + Math.sin(orbitAng) * (rad * 0.78);
+      let tx, ty;
+      if (!d.extra) {
+        // Left & Right shoulder floating positions
+        const side = di === 0 ? -1 : 1;
+        const shoulderAng = player.ang + side * (Math.PI * 0.58);
+        tx = player.x + Math.cos(shoulderAng) * 38;
+        ty = player.y - 16 + Math.sin(shoulderAng) * 30;
+      } else {
+        const extraIdx = di - 2;
+        const orbitAng = runTime * 3.2 + (Math.PI * 2 * extraIdx) / Math.max(1, cnt - 2);
+        tx = player.x + Math.cos(orbitAng) * 66;
+        ty = player.y - 14 + Math.sin(orbitAng) * 52;
+      }
       d.x += (tx - d.x) * dLerp;
       d.y += (ty - d.y) * dLerp;
       if (d.muzzle > 0) d.muzzle -= simDt;
       d.fireCd -= simDt;
+
+      const dtgt = findDroneTarget(d, 640);
+      if (dtgt && (!tacticianFocusTarget || di === 0)) tacticianFocusTarget = dtgt;
       if (dtgt) {
         d.ang = Math.atan2(dtgt.y - d.y, dtgt.x - d.x);
         if (!bossKillSeq && d.fireCd <= 0 && bullets.length < MAX_BULLETS - 6) {
-          d.fireCd = player.swarmTimer > 0 ? 0.28 : 0.42;
-          d.muzzle = 0.05;
+          d.fireCd = player.swarmTimer > 0 ? 0.30 : baseInterval; // 0.45s standard
+          d.muzzle = 0.06;
+          Vfx.addShake(0.6); // Subtle light micro-shake for drone pulse
           bullets.push({
             x: d.x + Math.cos(d.ang) * 12, y: d.y + Math.sin(d.ang) * 12,
-            vx: Math.cos(d.ang) * 900, vy: Math.sin(d.ang) * 900,
-            dmg: 14 * getDmgMult(), col: d.extra ? '#facc15' : '#38bdf8',
+            vx: Math.cos(d.ang) * 940, vy: Math.sin(d.ang) * 940,
+            dmg: 16 * getDmgMult(), col: di % 2 === 0 ? '#38bdf8' : '#facc15',
             wId: -1, elem: 'volt', src: 'drone', ov: player.swarmTimer > 0,
             r: 4.5, life: 0.72, pierce: 1, bounces: 0, blast: 0, slow: 0,
             hitSet: new Set()
@@ -2182,7 +2390,7 @@ const update = (rawDt) => {
     tr.life -= simDt;
     if (tr.muzzle > 0) tr.muzzle -= simDt;
     tr.fireCd -= simDt;
-    let tgtT = (tr.compat && tacticianFocusTarget && !tacticianFocusTarget.dying) ? tacticianFocusTarget : null;
+    let tgtT = (tr.compat && tacticianFocusTarget && !tacticianFocusTarget.dying && !tacticianFocusTarget._killed) ? tacticianFocusTarget : null;
     if (!tgtT) {
       let bd = 540;
       for (const e of enemies) {
@@ -2196,6 +2404,7 @@ const update = (rawDt) => {
       if (!bossKillSeq && tr.fireCd <= 0 && bullets.length < MAX_BULLETS - 4) {
         tr.fireCd = 0.24;
         tr.muzzle = 0.05;
+        Vfx.addShake(0.5);
         bullets.push({
           x: tr.x + Math.cos(tr.ang) * 18, y: tr.y + Math.sin(tr.ang) * 18,
           vx: Math.cos(tr.ang) * 920, vy: Math.sin(tr.ang) * 920,
@@ -2208,37 +2417,93 @@ const update = (rawDt) => {
     if (tr.life <= 0) turrets.splice(ti, 1);
   }
 
-  // Tactician Sanctuary Field Update (sanctuary_field ultimate: slow + periodic lightning + HP/shield regen)
+  // Tactician Sanctuary Field Update (sanctuary_field ultimate: follows player 8s, 45% slow, lightning every 0.6s, +5% HP & +5% Shield/s)
   for (let fi = sanctuaryFields.length - 1; fi >= 0; fi--) {
     const sf = sanctuaryFields[fi];
     sf.life -= simDt;
+    if (sf.followPlayer && player) {
+      sf.x = player.x;
+      sf.y = player.y;
+    }
     sf.boltCd -= simDt;
     sf.healCd -= simDt;
     for (const e of enemies) {
       if (!e.dying && Math.hypot(e.x - sf.x, e.y - sf.y) <= sf.r + e.r) {
-        e.slow = Math.max(e.slow || 0, 0.6);
+        e.sanctuarySlow = Math.max(e.sanctuarySlow || 0, 0.35); // 45% slow inside field
       }
     }
     if (sf.boltCd <= 0 && !bossKillSeq) {
-      sf.boltCd = 0.55;
+      sf.boltCd = 0.60;
       const inField = enemies.filter(e => !e.dying && Math.hypot(e.x - sf.x, e.y - sf.y) <= sf.r + e.r);
       if (inField.length > 0) {
         const strikeT = inField[Math.floor(Math.random() * inField.length)];
         Vfx.addBeam(strikeT.x, strikeT.y - 380, strikeT.x, strikeT.y, '#facc15', 14, 0.22);
-        Vfx.addShockwave(strikeT.x, strikeT.y, 72, '#38bdf8', { lineWidth: 4, life: 0.24 });
+        Vfx.addShockwave(strikeT.x, strikeT.y, 78, '#38bdf8', { lineWidth: 4.5, life: 0.24 });
+        Vfx.addShake(3.2);
         damageEnemy(strikeT, sf.dmg, -1, 'ult', 1.8, strikeT.x, strikeT.y, 'volt');
       }
     }
     if (sf.healCd <= 0 && Math.hypot(player.x - sf.x, player.y - sf.y) <= sf.r) {
       sf.healCd = 1.0;
-      const hpGain = Math.round(player.maxHp * 0.06);
+      const hpGain = Math.max(1, Math.round(player.maxHp * 0.05));
       player.hp = Math.min(player.maxHp, player.hp + hpGain);
       if (player.maxShield > 0) {
-        player.shield = Math.min(player.maxShield, player.shield + Math.round(player.maxShield * 0.14));
+        const shGain = Math.max(1, Math.round(player.maxShield * 0.05));
+        player.shield = Math.min(player.maxShield, player.shield + shGain);
       }
-      Vfx.addText(player.x, player.y - 34, `⚜️ +${hpGain} 回血回盾`, '#facc15', 13);
+      Vfx.addDamageText(player.x, player.y, hpGain, 'heal');
     }
     if (sf.life <= 0) sanctuaryFields.splice(fi, 1);
+  }
+
+  // Parabolic Plasma Cluster Grenades Update (lands -> blast + splits into 3 cluster sub-grenades -> secondary blasts + 4s Ghost plasmaVuln)
+  for (let gi = grenades.length - 1; gi >= 0; gi--) {
+    const g = grenades[gi];
+    g.t += simDt;
+    const prog = Math.min(1, g.t / Math.max(0.05, g.dur));
+    g.x = g.sx + (g.tx - g.sx) * prog;
+    g.y = g.sy + (g.ty - g.sy) * prog;
+    g.z = Math.sin(prog * Math.PI) * (g.peakZ || 68);
+    if (prog >= 1) {
+      const blastR = g.sub ? 78 : 130;
+      const col = g.sub ? '#86efac' : '#22ff66';
+      AudioSys.sfx('boom');
+      Vfx.addShockwave(g.tx, g.ty, blastR * 1.06, col, { lineWidth: g.sub ? 3.8 : 6, life: g.sub ? 0.26 : 0.34 });
+      Vfx.addExplosionGlow(g.tx, g.ty, col, blastR * 1.15, 0.28);
+      explodeAt(g.tx, g.ty, blastR, g.dmg, -1, g.slotTag, g.sub ? 1.5 : 2.0, 'toxic');
+      if (g.compat) {
+        let markedAny = false;
+        for (const e of enemies) {
+          if (!e.dying && Math.hypot(e.x - g.tx, e.y - g.ty) <= blastR + 40 + e.r) {
+            e.plasmaVuln = 4.0;
+            markedAny = true;
+          }
+        }
+        if (!g.sub && markedAny) Vfx.addText(g.tx, g.ty - 36, '★ 電漿易傷 +15% (4s)!', '#22ff66', 14);
+      }
+      // Split primary grenade into 3 cluster sub-grenades
+      if (!g.sub) {
+        const baseA = Math.random() * Math.PI * 2;
+        for (let k = 0; k < 3; k++) {
+          if (grenades.length >= MAX_GRENADES) break;
+          const ca = baseA + (Math.PI * 2 * k) / 3;
+          const cx = Math.max(60, Math.min(WORLD_W - 60, g.tx + Math.cos(ca) * 76));
+          const cy = Math.max(60, Math.min(WORLD_H - 60, g.ty + Math.sin(ca) * 76));
+          grenades.push({
+            sx: g.tx, sy: g.ty,
+            x: g.tx, y: g.ty,
+            tx: cx, ty: cy,
+            z: 8, peakZ: 48,
+            t: 0, dur: 0.22,
+            sub: true,
+            dmg: g.dmg * 0.52,
+            slotTag: g.slotTag,
+            compat: g.compat
+          });
+        }
+      }
+      grenades.splice(gi, 1);
+    }
   }
 
   // Smooth Frame-Rate Independent Camera Follow + Parallax Ambient Particles
@@ -2253,7 +2518,7 @@ const update = (rawDt) => {
   player.afterimages = player.afterimages.filter(a => (a.life -= simDt) > 0);
   Vfx.updatePortals(simDt);
 
-  // Right-Half View Swipe + Aim Assist Magnetism + Auto-Fire
+  // Right-Half View Swipe + Aim Assist Magnetism + Auto-Fire / Ghost Charge Hold
   if (lookTouch.manualTimer > 0) lookTouch.manualTimer = Math.max(0, lookTouch.manualTimer - rawDt);
   const target = findNearestEnemy();
   if (lookTouch.manualTimer > 0) {
@@ -2281,8 +2546,43 @@ const update = (rawDt) => {
     player.ang += angDiff * (1 - Math.exp(-22 * rawDt));
   }
 
-  const wantFire = !bossKillSeq && (firing || mouse.down || keys.Space || (autoFire && target));
-  if (wantFire && player.fireCd <= 0) firePrimary();
+  const manualHold = Boolean(firing || mouse.down || keys.Space);
+  if (!bossKillSeq) {
+    if (player.classId === 'ghost' && player.ovTime <= 0) {
+      const chgDur = (getPlayerClass().primary && getPlayerClass().primary.chargeTime) || 0.85;
+      if (manualHold) {
+        player.chargeHoldTime = (player.chargeHoldTime || 0) + simDt;
+        if (!player.wasManualHolding && player.fireCd <= 0 && !autoFire) {
+          // Crisp immediate shot on tap
+          firePrimary(false);
+        }
+        if (player.chargeHoldTime >= 0.16) {
+          // Holding manual fire charges the plasma railgun energy ring
+          player.charge = Math.min(1, (player.charge || 0) + simDt / chgDur);
+          if (player.charge >= 1 && player.fireCd <= 0) {
+            firePrimary(true);
+            player.chargeHoldTime = 0;
+          }
+        }
+      } else {
+        if (player.wasManualHolding && (player.charge || 0) >= 0.85 && player.fireCd <= 0) {
+          // Release near-full charge unleashes heavy railgun
+          firePrimary(true);
+        }
+        player.chargeHoldTime = 0;
+        if (autoFire && target) {
+          // Auto-fire passively charges energy ring between shots
+          player.charge = Math.min(1, (player.charge || 0) + simDt * 0.24);
+          if (player.fireCd <= 0) firePrimary(false);
+        }
+      }
+      player.wasManualHolding = manualHold;
+    } else {
+      player.wasManualHolding = manualHold;
+      const wantFire = manualHold || (autoFire && target);
+      if (wantFire && player.fireCd <= 0) firePrimary(false);
+    }
+  }
 
   // Mines (Dash Mine, Sub2 Singularity Black-Hole Mine, Weapon 11 Spatial Collapse)
   for (let i = mines.length - 1; i >= 0; i--) {
@@ -2504,6 +2804,7 @@ const update = (rawDt) => {
       if (Math.hypot(b.x - e.x, b.y - e.y) < e.r + b.r) {
         b.hitSet.add(e);
         if (b.slow) e.slow = Math.max(e.slow || 0, b.slow);
+        if (b.stunDur && e.type !== 'boss') e.stunMob = Math.max(e.stunMob || 0, b.stunDur);
         if (b.kb && e.type !== 'boss' && e.type !== 'miniboss') {
           const a = Math.atan2(e.y - b.y, e.x - b.x);
           moveWithWallSlide(e, Math.cos(a) * b.kb * 0.14, Math.sin(a) * b.kb * 0.14);
@@ -2514,6 +2815,14 @@ const update = (rawDt) => {
         Vfx.addBurst(b.x, b.y, b.col, 3, 120);
         if (b.applyBurn) e.burnTimer = Math.max(e.burnTimer || 0, b.applyBurn);
         if (b.gravityCannon) spawnSpatialCollapse(b, e.x, e.y);
+        // Ghost Charged Plasma Railgun: Plasma Diffusion Wave + 35ms Hitstop
+        if (b.isChargedRail && !b.chargedWaveDone) {
+          b.chargedWaveDone = true;
+          Vfx.addShockwave(e.x, e.y, b.blast || 105, '#22ff66', { lineWidth: 6.5, life: 0.30, useRawDt: true });
+          Vfx.addShockwave(e.x, e.y, (b.blast || 105) * 0.65, '#bef264', { lineWidth: 3.5, life: 0.24, useRawDt: true });
+          Vfx.addExplosionGlow(e.x, e.y, '#22ff66', 135, 0.28, true);
+          if (b.chargedHitstop > 0) triggerHitStop(b.chargedHitstop, true);
+        }
         if (b.blast) {
           explodeAt(b.x, b.y, b.blast, b.dmg * 0.65, b.wId, b.src, bShieldMult, b.elem);
           if (b.awk === 'corrosiveNova') Vfx.addShockwave(b.x, b.y, b.blast, '#a3e635', { lineWidth: 5, life: 0.28 });
@@ -2592,11 +2901,11 @@ const update = (rawDt) => {
       if (inArc(e.x, e.y, e.r)) {
         sw.hitSet.add(e);
         damageEnemy(e, sw.dmg, -1, 'blade', 1.6, sw.x, sw.y, 'fire');
-        if (sw.detonateBurn && (e.burnTimer || 0) > 0) {
+        if (sw.detonateBurn && !e._killed && (e.burnTimer || 0) > 0) {
           e.burnTimer = 0;
-          Vfx.addShockwave(e.x, e.y, 92, '#ff6d00', { lineWidth: 5, life: 0.26 });
-          Vfx.addText(e.x, e.y - 34, '💥 爆燃引爆!', '#ffab40', 15);
-          explodeAt(e.x, e.y, 92, sw.dmg * 0.85, -1, 'sub1', 1.6, 'fire');
+          Vfx.addShockwave(e.x, e.y, 102, '#ff6d00', { lineWidth: 5.5, life: 0.26 });
+          Vfx.addText(e.x, e.y - 34, '💥 爆燃引爆!', '#ffab40', 16, 'burn');
+          explodeAt(e.x, e.y, 102, sw.dmg * 0.95, -1, 'sub1', 1.7, 'fire');
         }
         Vfx.addBurst(e.x, e.y, '#ff4500', 5, 160);
       }
@@ -2634,23 +2943,31 @@ const update = (rawDt) => {
   // Zones & Beams
   for (let i = zones.length - 1; i >= 0; i--) {
     const z = zones[i]; z.life -= simDt; z.tick -= simDt;
+    // Berserker lava_mine synergy: standing inside own lava zone heals 3 HP per second
+    if (!z.hostile && z.healBerserker && player && player.classId === 'berserker') {
+      if (Math.hypot(player.x - z.x, player.y - z.y) <= z.r) {
+        z.healTimer = (z.healTimer !== undefined ? z.healTimer : 0.45) - simDt;
+        if (z.healTimer <= 0) {
+          z.healTimer = 1.0;
+          player.hp = Math.min(player.maxHp, player.hp + 3);
+          Vfx.addDamageText(player.x, player.y, 3, 'heal');
+        }
+      }
+    }
     if (z.tick <= 0) {
-      z.tick = 0.3;
+      z.tick = 0.35;
       if (z.hostile) {
-        if (Math.hypot(player.x - z.x, player.y - z.y) < z.r && player.invuln <= 0) hitPlayer(12);
+        if (Math.hypot(player.x - z.x, player.y - z.y) < z.r && player.invuln <= 0) hitPlayer(12, z.x, z.y);
       } else {
         const zElem = z.elem || 'toxic';
         const zWId = zElem === 'fire' ? 0 : zElem === 'ice' ? 11 : 3;
         for (const e of [...enemies]) {
           if (!e.dying && Math.hypot(e.x - z.x, e.y - z.y) < z.r + e.r) {
             if (zElem === 'ice') e.slow = Math.max(e.slow || 0, 1.8);
-            damageEnemy(e, z.dmg, zWId, 'pri', 1.0, null, null, zElem);
+            if (z.slowDur) e.slow = Math.max(e.slow || 0, z.slowDur);
+            if (zElem === 'fire') e.burnTimer = Math.max(e.burnTimer || 0, 1.5);
+            damageEnemy(e, z.dmg, zWId, 'sub1', 1.0, null, null, zElem);
           }
-        }
-        // Berserker lava_mine synergy: standing inside own fire wall regenerates HP
-        if (z.healBerserker && player && player.classId === 'berserker' && Math.hypot(player.x - z.x, player.y - z.y) <= z.r) {
-          const healTick = Math.max(1, Math.round(player.maxHp * 0.015));
-          player.hp = Math.min(player.maxHp, player.hp + healTick);
         }
       }
     }
@@ -2680,7 +2997,7 @@ const update = (rawDt) => {
     damageEnemy,
     triggerBossShieldBreak,
     applyBossPull: (fx, fy) => {
-      if (player.dashTime > 0 || bossKillSeq || bossKillLocked) return;
+      if (player.dashTime > 0 || (player.whirlwindTimer || 0) > 0 || bossKillSeq || bossKillLocked) return;
       if (!Number.isFinite(fx) || !Number.isFinite(fy)) return;
       const dist = Math.hypot(fx, fy);
       if (dist <= 0.0001) return;
@@ -2707,7 +3024,9 @@ const update = (rawDt) => {
     if (e.reactCd > 0) e.reactCd -= simDt;
     if (e.auraT > 0) { e.auraT -= simDt; if (e.auraT <= 0) e.aura = null; }
 
-    const spd = e.spd * (e.slow > 0 ? 0.5 : 1);
+    // Apply slow (50%) or Sanctuary Field slow (45% -> 0.55x speed)
+    const slowMult = e.slow > 0 ? 0.5 : ((e.sanctuarySlow || 0) > 0 ? 0.55 : 1);
+    const spd = e.spd * slowMult;
     const aimTarget = (hologram && e.type !== 'golden') ? hologram : player;
     const dx = aimTarget.x - e.x, dy = aimTarget.y - e.y, d = Math.max(0.001, Math.hypot(dx, dy));
     e.ang = Math.atan2(dy, dx);
@@ -2742,7 +3061,9 @@ const update = (rawDt) => {
       }
     }
     const distToPlayer = Math.hypot(player.x - e.x, player.y - e.y);
-    if (distToPlayer < e.r + player.r && player.invuln <= 0 && e.type !== 'golden') hitPlayer(e.type === 'boss' ? 24 : e.type === 'bomber' ? 22 : 14);
+    if (distToPlayer < e.r + player.r && player.invuln <= 0 && e.type !== 'golden') {
+      hitPlayer(e.type === 'boss' ? 24 : e.type === 'bomber' ? 22 : 14, e.x, e.y);
+    }
   }
 
   // Enemy Bullets + Graze (Turbo affix boosts enemy bullet speed by +30%)
@@ -2769,11 +3090,13 @@ const update = (rawDt) => {
       player.grazeCd = 0.45; AudioSys.sfx('graze'); addStyle(22);
       Vfx.addText(player.x, player.y - 32, '✨ 極限擦彈!', '#00e5ff', 15);
       if (runRunes.grazeHeal) {
-        player.hp = Math.min(player.maxHp, player.hp + player.maxHp * 0.05);
+        const gHeal = Math.round(player.maxHp * 0.05);
+        player.hp = Math.min(player.maxHp, player.hp + gHeal);
         player.ultCd = Math.max(0, player.ultCd - 2.0);
+        Vfx.addDamageText(player.x, player.y, gHeal, 'heal');
       }
     } else if (d < b.r + player.r && player.invuln <= 0) {
-      hitPlayer(b.dmg);
+      hitPlayer(b.dmg, b.x - b.vx * 0.12, b.y - b.vy * 0.12);
       if (b.lifesteal) {
         const liveBoss = enemies.find(en => en.type === 'boss' && !en.dying);
         if (liveBoss) {
@@ -2808,7 +3131,7 @@ const update = (rawDt) => {
         showBanner('🔥 狂暴無限火力啟動！6 秒雙倍射速＋增傷！', 2.8);
       } else {
         player.hp = Math.min(player.maxHp, player.hp + p.val);
-        Vfx.addText(player.x, player.y - 22, `+${p.val} HP`, '#4ade80', 13);
+        Vfx.addDamageText(player.x, player.y, p.val, 'heal');
       }
       pickups.splice(i, 1); continue;
     }
@@ -2867,7 +3190,10 @@ const updateHUD = () => {
 
   const pBuff = document.getElementById('primaryBuff');
   if (pBuff) {
-    if (player.ovTime > 0) {
+    if (player.orbitalBeam && player.orbitalBeam.life > 0) {
+      pBuff.classList.remove('hidden');
+      pBuff.textContent = `☢️ 軌道殲滅砲 (${player.orbitalBeam.life.toFixed(1)}s)`;
+    } else if (player.ovTime > 0) {
       pBuff.classList.remove('hidden');
       pBuff.textContent = `👻 幽影超載 (${player.ovTime.toFixed(1)}s)`;
     } else if (player.bloodrageTimer > 0) {
@@ -3247,7 +3573,11 @@ const render = () => {
   renderBossConstructs(ctx, boss, runTime);
 
   Vfx.renderBeams(ctx);
+  if (player.orbitalBeam && player.orbitalBeam.life > 0) {
+    drawOrbitalPlasmaBeam(ctx, player.x, player.y - 10, player.ang, player.orbitalBeam, runTime);
+  }
   for (const sw of slashWaves) drawSlashWave(ctx, sw);
+  for (const g of grenades) drawGrenade(ctx, g);
 
   for (const b of bullets) {
     ctx.fillStyle = b.col; ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r); ctx.fill();
@@ -3282,6 +3612,13 @@ const render = () => {
     });
   }
   Vfx.renderShockwaves(ctx);
+
+  // Class Tactical Aim Reticle & Converging Charge Ring (in world space ahead of player)
+  const reticleDist = player.classId === 'ghost' ? 145 : (player.classId === 'berserker' ? 115 : 120);
+  const rx = player.x + Math.cos(player.ang) * reticleDist;
+  const ry = player.y - 10 + Math.sin(player.ang) * reticleDist;
+  drawCrosshairReticle(ctx, rx, ry, player.ang, player, runTime);
+
   Vfx.renderParticlesAndTexts(ctx);
   ctx.restore();
 
@@ -3289,6 +3626,9 @@ const render = () => {
     Vfx.renderEnvironmentLayer(ctx, W, H, stageObj.theme, runTime);
   }
   Vfx.renderScreenFx(ctx, W, H);
+
+  // Directional Hit Indicator Arcs around player screen center (helps mobile players turn toward off-screen attackers)
+  Vfx.renderHitIndicators(ctx, player.x - cam.x, player.y - 10 - cam.y, 74);
 
   // First-person lower-edge gauntlet & signature weapon palette alignment
   drawFirstPersonWeaponOverlay(ctx, W, H, player, runTime);
@@ -4054,10 +4394,13 @@ window.__HB_TEST__ = {
     state, gameMode, lobbyStep, act, kills, endlessBossKills,
     playerClass: save.playerClass,
     bossKillLocked, stageSettled, hasBossKillSeq: Boolean(bossKillSeq),
-    ultCutinTimer, avatarHitTimer,
+    ultCutinTimer, avatarHitTimer, hitStop,
     tacticianDroneCount: tacticianDrones.length,
     turretCount: turrets.length,
     sanctuaryCount: sanctuaryFields.length,
+    sanctuaryPos: sanctuaryFields[0] ? { x: sanctuaryFields[0].x, y: sanctuaryFields[0].y, r: sanctuaryFields[0].r } : null,
+    hasOrbitalBeam: Boolean(player && player.orbitalBeam && player.orbitalBeam.life > 0),
+    grenadeCount: grenades.length,
     hasHologram: Boolean(hologram),
     bountyBonus: getBountyBonus(),
     settings: { ...save.settings },
@@ -4066,14 +4409,16 @@ window.__HB_TEST__ = {
       x: player.x, y: player.y, r: player.r, ang: player.ang,
       hp: player.hp, maxHp: player.maxHp,
       classId: player.classId, subLoadout: [...player.subLoadout], ultId: player.ultId,
-      shield: player.shield, maxShield: player.maxShield,
+      shield: player.shield, maxShield: player.maxShield, shieldRipple: player.shieldRipple || 0,
+      charge: player.charge || 0, recoil: player.recoil || 0, comboStep: player.comboStep || 0,
       dashCd: player.dashCd, sub1Cd: player.sub1Cd, sub2Cd: player.sub2Cd, ultCd: player.ultCd,
       ovTime: player.ovTime, whirlwindTimer: player.whirlwindTimer,
       bloodrageTimer: player.bloodrageTimer, swarmTimer: player.swarmTimer,
       invuln: player.invuln
     } : null,
-    counts: { bullets: bullets.length, eBullets: eBullets.length, zones: zones.length, enemies: enemies.length, slashWaves: slashWaves.length }
+    counts: { bullets: bullets.length, eBullets: eBullets.length, zones: zones.length, enemies: enemies.length, slashWaves: slashWaves.length, grenades: grenades.length }
   }),
+  getVfxStats: () => Vfx.getStats(),
   getSave: () => JSON.parse(JSON.stringify(save)),
   normalizeSave: (raw) => normalizeSave(raw),
   getAudioState: () => AudioSys.getState(),
@@ -4090,43 +4435,230 @@ window.__HB_TEST__ = {
     updateHUD();
     return true;
   },
-  hitPlayerTest: (dmg = 40) => {
+  hitPlayerTest: (dmg = 40, srcX = null, srcY = null) => {
     if (!player) return null;
     player.invuln = 0;
-    hitPlayer(dmg);
+    hitPlayer(dmg, srcX, srcY);
     updateHUD();
-    return { hp: player.hp, maxHp: player.maxHp, shield: player.shield, avatarHitTimer };
+    return {
+      hp: player.hp,
+      maxHp: player.maxHp,
+      shield: player.shield,
+      shieldRipple: player.shieldRipple || 0,
+      avatarHitTimer,
+      hitIndicators: Vfx.getStats().hitIndicators
+    };
   },
   tickSim: (steps = 5, dt = 0.05) => {
     for (let i = 0; i < steps; i++) update(dt);
-    return { ultCutinTimer, avatarHitTimer };
+    return { ultCutinTimer, avatarHitTimer, hitStop, vfx: Vfx.getStats() };
   },
   spawnDummyAndTestSub: (subId) => {
     if (!player) return null;
-    enemies = []; bullets = []; zones = []; turrets = [];
+    const prevAuto = autoFire;
+    autoFire = false;
+    enemies = []; bullets = []; zones = []; turrets = []; grenades = []; slashWaves = [];
     player.x = WORLD_W / 2; player.y = WORLD_H - 220; player.ang = 0;
     spawnEnemy('shield', player.x + 150, player.y);
     const e0 = enemies[0];
-    e0.hp = 800; e0.maxHp = 800; e0.stunMob = 10;
+    e0.hp = 1200; e0.maxHp = 1200; e0.stunMob = 10;
     const hpBefore = e0.hp;
+    const xBefore = e0.x;
     const shBefore = player.shield;
     if (player.maxShield > 0) player.shield = Math.max(0, player.maxShield * 0.5);
     const shStart = player.shield;
     executeSubweapon(subId, 'sub1');
-    for (let i = 0; i < 15; i++) update(0.05);
+    const grenadeSpawned = grenades.length;
+    for (let i = 0; i < 16; i++) update(0.05);
+    autoFire = prevAuto;
     return {
       subId,
+      grenadeSpawned,
       dmgDealt: hpBefore - e0.hp,
+      knockbackDist: e0.x - xBefore,
       plasmaVuln: e0.plasmaVuln || 0,
       burnTimer: e0.burnTimer || 0,
+      frozenTimer: e0.frozenTimer || 0,
       turretCount: turrets.length,
       turretLife: turrets[0] ? turrets[0].maxLife : 0,
       zoneCount: zones.length,
       zoneR: zones[0] ? zones[0].r : 0,
       shieldGained: player.shield - shStart,
       slowed: (e0.slow || 0) > 0,
+      vfxTexts: Vfx.getStats().texts,
       shBefore
     };
+  },
+  testClassPrimaryPhysics: () => {
+    if (!player) return null;
+    const prevAuto = autoFire;
+    autoFire = false;
+    enemies = []; bullets = []; zones = []; slashWaves = []; grenades = [];
+    player.x = WORLD_W / 2; player.y = WORLD_H - 260; player.ang = 0;
+    player.fireCd = 0; player.bladeSwing = 0; player.ovTime = 0; player.bloodrageTimer = 0;
+    hitStop = 0; hitStopCd = 0;
+
+    if (player.classId === 'ghost') {
+      // 1. Regular shot pierces up to 2 enemies in line
+      spawnEnemy('swarmer', player.x + 110, player.y);
+      spawnEnemy('swarmer', player.x + 170, player.y);
+      spawnEnemy('swarmer', player.x + 230, player.y);
+      for (const e of enemies) { e.hp = 900; e.maxHp = 900; e.stunMob = 5; }
+      player.charge = 0;
+      firePrimary(false);
+      const recoilAfterShot = player.recoil;
+      for (let i = 0; i < 10; i++) update(0.03);
+      const piercedHits = enemies.filter(e => e.hp < e.maxHp).length;
+
+      // 2. Charged heavy railgun triggers plasma diffusion wave + 35ms hitstop
+      bullets = []; hitStop = 0; hitStopCd = 0;
+      player.charge = 1.0;
+      player.fireCd = 0;
+      firePrimary(true);
+      let sawHitstop = 0;
+      for (let i = 0; i < 12; i++) {
+        update(0.02);
+        if (hitStop > sawHitstop) sawHitstop = hitStop;
+      }
+      autoFire = prevAuto;
+      return { classId: 'ghost', recoilAfterShot, piercedHits, sawHitstop, vfxTexts: Vfx.getStats().texts };
+    }
+
+    if (player.classId === 'berserker') {
+      // 1. 3-step combo (left -> right -> heavy knockback) + mid-range flame wave
+      spawnEnemy('shield', player.x + 115, player.y);
+      const e0 = enemies[0];
+      e0.hp = 2000; e0.maxHp = 2000; e0.stunMob = 10;
+      const startX = e0.x;
+      player.comboStep = 0;
+      firePrimary(false); const step1 = player.lastComboStep; const wavesAfter1 = slashWaves.length;
+      firePrimary(false); const step2 = player.lastComboStep;
+      firePrimary(false); const step3 = player.lastComboStep;
+      const knockbackOnHeavy = e0.x - startX;
+
+      // 2. Kill heal: +8 HP normal, +16 HP burning + lava corner glow
+      enemies = [];
+      player.hp = Math.max(10, player.maxHp - 40);
+      const hpBeforeNorm = player.hp;
+      spawnEnemy('swarmer', player.x + 80, player.y);
+      enemies[0].hp = 1; enemies[0].burnTimer = 0; enemies[0].aura = null;
+      killEnemy(enemies[0], 'pri');
+      const normalKillHeal = player.hp - hpBeforeNorm;
+
+      const hpBeforeBurn = player.hp;
+      spawnEnemy('swarmer', player.x + 80, player.y);
+      enemies[0].hp = 1; enemies[0].burnTimer = 2.5;
+      killEnemy(enemies[0], 'pri');
+      const burnKillHeal = player.hp - hpBeforeBurn;
+      const cornerGlowActive = Vfx.getStats().cornerGlowActive;
+
+      autoFire = prevAuto;
+      return {
+        classId: 'berserker', steps: [step1, step2, step3],
+        wavesAfter1, knockbackOnHeavy, normalKillHeal, burnKillHeal, cornerGlowActive,
+        vfxTexts: Vfx.getStats().texts
+      };
+    }
+
+    // Tactician: shoulder drones @ 0.45s, thunder hammer 1.2s stun + chain shock, 30% frontal shield reduction, Shield Bash dash
+    spawnEnemy('shield', player.x + 100, player.y);
+    spawnEnemy('swarmer', player.x + 170, player.y + 20);
+    for (const e of enemies) { e.hp = 1500; e.maxHp = 1500; e.stunMob = 0; }
+    firePrimary(false);
+    const hammerStun = enemies[0].stunMob || 0;
+    const chainHitSecond = enemies[1].hp < enemies[1].maxHp;
+
+    // Frontal 30% shield reduction test (front vs rear when not swinging)
+    player.bladeSwing = 0;
+    player.shield = 0; // Measure raw HP loss to compare front vs rear cleanly
+    player.hp = player.maxHp;
+    player.invuln = 0;
+    hitPlayer(100, player.x + 200, player.y); // Front (ang = 0)
+    const frontDmgTaken = player.maxHp - player.hp;
+    const rippleOnFront = player.shieldRipple || 0;
+
+    player.hp = player.maxHp;
+    player.invuln = 0;
+    hitPlayer(100, player.x - 200, player.y); // Rear (behind player)
+    const rearDmgTaken = player.maxHp - player.hp;
+
+    // Drone auto-fire check
+    bullets = [];
+    for (const d of tacticianDrones) d.fireCd = 0.01;
+    update(0.05);
+    const droneBulletsFired = bullets.filter(b => b.src === 'drone').length;
+
+    // Shield Bash Dash stun & knockback
+    enemies[0].x = player.x + 42; enemies[0].y = player.y; enemies[0].stunMob = 0;
+    const preBashX = enemies[0].x;
+    player.dashCd = 0;
+    doDash();
+    for (let i = 0; i < 4; i++) update(0.04);
+    const bashStun = enemies[0].stunMob || 0;
+    const bashKnockback = enemies[0].x - preBashX;
+
+    autoFire = prevAuto;
+    return {
+      classId: 'tactician',
+      droneCount: tacticianDrones.length,
+      droneBulletsFired,
+      hammerStun,
+      chainHitSecond,
+      frontDmgTaken,
+      rearDmgTaken,
+      rippleOnFront,
+      bashStun,
+      bashKnockback,
+      vfxTexts: Vfx.getStats().texts
+    };
+  },
+  testAllUltimates: () => {
+    if (!player) return null;
+    const prevAuto = autoFire;
+    autoFire = false;
+    enemies = []; bullets = []; zones = []; sanctuaryFields = [];
+    player.x = WORLD_W / 2; player.y = WORLD_H - 260; player.ang = 0;
+    const res = {};
+    const cls = getPlayerClass();
+    for (const u of cls.ultimates) {
+      player.ultId = u.id;
+      player.ultCd = 0;
+      player.orbitalBeam = null;
+      player.ovTime = 0;
+      player.whirlwindTimer = 0;
+      player.bloodrageTimer = 0;
+      player.swarmTimer = 0;
+      sanctuaryFields = [];
+      enemies = [];
+      spawnEnemy('shield', player.x + 120, player.y);
+      enemies[0].hp = 3000; enemies[0].maxHp = 3000; enemies[0].stunMob = 10;
+      const e0 = enemies[0];
+      const hpBefore = e0.hp;
+      player.hp = Math.max(20, player.maxHp - 40);
+      if (player.maxShield > 0) player.shield = Math.max(0, player.maxShield - 20);
+      const pHpBefore = player.hp;
+      const pShBefore = player.shield;
+      doUlt();
+      if (u.id === 'sanctuary_field') {
+        player.x += 60; // Move player to verify field follows!
+      }
+      for (let i = 0; i < 12; i++) update(0.05);
+      res[u.id] = {
+        dmgDealt: hpBefore - e0.hp,
+        orbitalActive: Boolean(player.orbitalBeam && player.orbitalBeam.life > 0),
+        ovTime: player.ovTime,
+        whirlwindTimer: player.whirlwindTimer,
+        bloodrageTimer: player.bloodrageTimer,
+        swarmTimer: player.swarmTimer,
+        droneCount: tacticianDrones.length,
+        playerHpGained: player.hp - pHpBefore,
+        playerShieldGained: player.shield - pShBefore,
+        sanctuaryFollows: sanctuaryFields[0] ? Math.hypot(sanctuaryFields[0].x - player.x, sanctuaryFields[0].y - player.y) < 1 : false,
+        sanctuarySlowed: (e0.sanctuarySlow || 0) > 0
+      };
+    }
+    autoFire = prevAuto;
+    return res;
   },
   recordBountyProgress: (id, val, mode, persist) => recordBountyProgress(id, val, mode, persist),
   grantRunRune: (id) => { runRunes[id] = true; },
@@ -4141,7 +4673,8 @@ window.__HB_TEST__ = {
       Vfx.addShockwave(500, 500, 120, '#ffd000');
       Vfx.addBeam(400, 400, 600, 600, '#00e5ff', 10, 0.3);
       Vfx.addPortal(500, 500, 1.0);
-      Vfx.addText(500, 500, '999', '#fff', 14);
+      Vfx.addDamageText(500, 500, 999, ['crit', 'burn', 'shock', 'freeze', 'heal'][i % 5]);
+      Vfx.addHitIndicator(i * 0.5, 1.0);
     }
     return Vfx.getStats();
   },
