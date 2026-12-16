@@ -1,11 +1,12 @@
-/* ==================== HEAVY METAL ARCADE AUDIO ENGINE (v5.0) ====================
- * Pure Web Audio API heavy metal soundscape + optional gapless external BGM loader.
- * - WaveShaperNode high-gain distorted electric guitar + heavy bass + double-kick drums
- * - 4 distinct Heavy Metal Battle BGMs (tracks 1, 3, 4, 5) + 1 Boss Frenzy BGM (track 2) + Hub Doom (track 0)
- * - Style Rank S/SSS dynamic tempo & intensity acceleration (synth & external BGM)
- * - Multi-layered SFX for all 8 primary weapons, #1, #2, Ultimate, Shield Break & High-Explosive Barrels
- * - Optional external BGM (./assets/bgm/stage.mp3 & ./assets/bgm/boss.mp3 via ./assets/bgm/manifest.json)
- *   with automatic seamless fallback to the built-in heavy metal synthesizer and zero 404 requests.
+/* ==================== HEAVY METAL ARCADE AUDIO ENGINE (v5.1) ====================
+- Pure Web Audio API heavy metal soundscape + optional gapless external BGM loader.
+- - Precision WebAudio Lookahead Scheduler (jitter-free infinite looping & zero hiccup tempo scaling)
+- - WaveShaperNode high-gain distorted electric guitar + heavy bass + double-kick drums
+- - 4 distinct Heavy Metal Battle BGMs (tracks 1, 3, 4, 5) + 1 Boss Frenzy BGM (track 2) + Hub Doom (track 0)
+- - Style Rank S/SSS dynamic tempo & intensity acceleration (synth & external BGM)
+- - Multi-layered SFX for all 12 primary weapons, #1, #2, Ultimate, Shield Break & High-Explosive Barrels
+- - Optional external BGM (./assets/bgm/stage.mp3 & ./assets/bgm/boss.mp3 via ./assets/bgm/manifest.json)
+-   with automatic seamless fallback & interruption recovery, zero 404 requests.
  */
 export const AudioSys = (() => {
   let ctx = null;
@@ -19,6 +20,11 @@ export const AudioSys = (() => {
   let track = 0;
   let tempoBoost = 1.0;
   let muted = false;
+
+  // Precision WebAudio Lookahead Scheduler state
+  const LOOKAHEAD_MS = 25;         // Scheduler poll interval (ms)
+  const SCHEDULE_AHEAD_SEC = 0.16; // Hardware audio clock lookahead window (sec)
+  let nextNoteTime = 0;
 
   // Reusable DSP curves & pre-generated noise buffers (zero per-hit GC churn)
   let curveMetal = null;
@@ -141,7 +147,16 @@ export const AudioSys = (() => {
       const g = ctx.createGain();
       src.buffer = buf;
       src.loop = true;
+      src.loopStart = 0;
+      src.loopEnd = buf.duration;
       src.playbackRate.setValueAtTime(tempoBoost, ctx.currentTime);
+      src.onended = () => {
+        if (extState.activeSource === src) {
+          extState.activeSource = null;
+          extState.activeGain = null;
+          extState.activeSlot = null;
+        }
+      };
       const now = ctx.currentTime;
       g.gain.setValueAtTime(0.0001, now);
       g.gain.exponentialRampToValueAtTime(0.9, now + 0.14);
@@ -171,7 +186,6 @@ export const AudioSys = (() => {
       const arr = await res.arrayBuffer();
       const decoded = await ctx.decodeAudioData(arr);
       extState.buffers[slot] = decoded;
-      // If we are currently on a track mapped to this slot, seamlessly hand off to external BGM
       if (getExternalSlotForTrack(track) === slot && ctx.state === 'running') {
         startExternalSlotIfReady(slot);
       }
@@ -233,9 +247,13 @@ export const AudioSys = (() => {
   const onContextRunning = () => {
     unlocked = true;
     updateMasterGain();
-    if (!timer) restartTimer();
+    ensureScheduler();
     const slot = getExternalSlotForTrack(track);
-    if (slot && extState.buffers[slot]) startExternalSlotIfReady(slot);
+    if (slot && extState.buffers[slot]) {
+      startExternalSlotIfReady(slot);
+    } else {
+      schedulerTick();
+    }
   };
 
   const ensureContext = () => {
@@ -274,6 +292,8 @@ export const AudioSys = (() => {
       ctx.onstatechange = () => {
         if (ctx && ctx.state === 'running') {
           onContextRunning();
+        } else {
+          nextNoteTime = 0;
         }
       };
     }
@@ -309,6 +329,7 @@ export const AudioSys = (() => {
       if (extState.urls.boss) fetchAndDecodeExternalSlot('boss');
       const slot = getExternalSlotForTrack(track);
       if (slot && extState.buffers[slot] && ctx.state === 'running') startExternalSlotIfReady(slot);
+      ensureScheduler();
     } catch (e) {}
   };
 
@@ -330,7 +351,10 @@ export const AudioSys = (() => {
       }
     };
     const resumeOnForeground = () => {
-      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      if (document.visibilityState && document.visibilityState !== 'visible') {
+        nextNoteTime = 0;
+        return;
+      }
       if (ctx) resumeContext(false);
     };
 
@@ -390,7 +414,7 @@ export const AudioSys = (() => {
     preFilter.gain.setValueAtTime(lead ? 6 : 4, now);
 
     ws.curve = lead ? curveLead : curveMetal;
-    ws.oversample = '2x';
+    ws.oversample = 'none'; // Cab low-pass below already rolls off aliasing; avoids heavy mobile CPU overhead
 
     // Guitar cabinet low-pass (tighter on palm mute, brighter on S/SSS tempoBoost)
     cabFilter.type = 'lowpass';
@@ -431,6 +455,7 @@ export const AudioSys = (() => {
     grit.frequency.setValueAtTime(clampF(freq), now);
 
     ws.curve = curveBass;
+    ws.oversample = 'none';
     lp.type = 'lowpass';
     lp.frequency.setValueAtTime(480, now);
     lp.frequency.exponentialRampToValueAtTime(185, now + Math.max(0.05, dur));
@@ -546,12 +571,12 @@ export const AudioSys = (() => {
   };
 
   /* ==================== 6 HEAVY METAL TRACKS (32-STEP / 2-BAR PATTERNS) ====================
-   * Track 0: Hub / Menu — Doom Industrial Groove (Drop A, 104 BPM)
-   * Track 1: Battle Style 1 — Thrash Assault (E Phrygian Dominant, 162 BPM)
-   * Track 2: BOSS FRENZY — Cyber-Djent / Deathcore (Drop F#, 182 BPM, extreme pressure!)
-   * Track 3: Battle Style 2 — Industrial Cyber-Metal (Drop D, 136 BPM, Endless / Tech)
-   * Track 4: Battle Style 3 — Melodic Death / Power Metal (A Harmonic Minor, 156 BPM)
-   * Track 5: Battle Style 4 — Sludge / Groove Metal (Drop C, 126 BPM)
+- Track 0: Hub / Menu — Doom Industrial Groove (Drop A, 104 BPM)
+- Track 1: Battle Style 1 — Thrash Assault (E Phrygian Dominant, 162 BPM)
+- Track 2: BOSS FRENZY — Cyber-Djent / Deathcore (Drop F#, 182 BPM, extreme pressure!)
+- Track 3: Battle Style 2 — Industrial Cyber-Metal (Drop D, 136 BPM, Endless / Tech)
+- Track 4: Battle Style 3 — Melodic Death / Power Metal (A Harmonic Minor, 156 BPM)
+- Track 5: Battle Style 4 — Sludge / Groove Metal (Drop C, 126 BPM)
    */
   const TRACKS = {
     // 0: Hub Doom Groove (slow, heavy, ominous)
@@ -687,30 +712,32 @@ export const AudioSys = (() => {
     }
   };
 
-  const playStep = () => {
-    try {
-      if (!ctx || muted || ctx.state !== 'running') return;
-      // If external BGM is actively playing for this track, skip built-in synth step
-      const extSlot = getExternalSlotForTrack(track);
-      if (extSlot && extState.activeSlot === extSlot && extState.activeSource) return;
+  /* ==================== WEBAUDIO LOOKAHEAD SCHEDULER ==================== */
 
+  const getStepSec = (tr) => {
+    const baseMs = (tr && tr.stepMs) ? tr.stepMs : 120;
+    return Math.max(0.052, (baseMs / 1000) / tempoBoost);
+  };
+
+  const scheduleStepAt = (time) => {
+    try {
       const tr = TRACKS[track] || TRACKS[0];
-      const idx = step % 32;
-      const now = ctx.currentTime;
-      const stepSec = Math.max(0.055, (tr.stepMs / 1000) / tempoBoost);
+      const idx = ((step % 32) + 32) % 32;
+      const stepSec = getStepSec(tr);
       const hype = tempoBoost >= 1.2 ? 1.28 : tempoBoost >= 1.1 ? 1.14 : 1.0;
+      const t = safeTime(time);
 
       const riffFreq = tr.riff[idx];
       if (riffFreq > 0) {
         const isMute = !!tr.mute[idx];
         const gDur = isMute ? stepSec * 0.72 : stepSec * 1.45;
-        playGuitar(now, riffFreq, gDur, {
+        playGuitar(t, riffFreq, gDur, {
           vol: (track === 2 ? 0.082 : 0.068) * (isMute ? 0.92 : 1.06),
           palmMute: isMute,
           powerChord: true,
           bright: hype
         });
-        playBass(now, riffFreq, isMute ? stepSec * 0.9 : stepSec * 1.65, track === 2 ? 0.145 : 0.125);
+        playBass(t, riffFreq, isMute ? stepSec * 0.9 : stepSec * 1.65, track === 2 ? 0.145 : 0.125);
       }
 
       // Screaming Lead Guitar / Synth (always active on Boss & Melodic Death, unlocked/boosted at S/SSS!)
@@ -719,7 +746,7 @@ export const AudioSys = (() => {
         track === 2 || track === 4 || (step % 64 >= 32) || tempoBoost >= 1.1
       );
       if (playLeadNow) {
-        playGuitar(now, leadFreq, stepSec * 1.55, {
+        playGuitar(t, leadFreq, stepSec * 1.55, {
           vol: track === 2 ? 0.056 : 0.044,
           palmMute: false,
           powerChord: false,
@@ -730,55 +757,101 @@ export const AudioSys = (() => {
 
       // Double-Kick Bass Drum
       if (tr.kick[idx]) {
-        playKick(now, idx % 4 === 0 ? 1.06 : 0.88);
+        playKick(t, idx % 4 === 0 ? 1.06 : 0.88);
       }
 
       // Snare
       if (tr.snare[idx]) {
-        playSnare(now, track === 2 ? 1.1 : 1.0);
+        playSnare(t, track === 2 ? 1.1 : 1.0);
       }
 
       // Hi-Hat & Crash
       const h = tr.hat[idx];
-      if (h) playHat(now, h === 2, (h === 2 ? 0.042 : 0.028) * hype);
+      if (h) playHat(t, h === 2, (h === 2 ? 0.042 : 0.028) * hype);
       if (tr.crash[idx] && (step % 64 === 0 || track === 2)) {
-        playCrash(now, track === 2 ? 0.068 : 0.052);
+        playCrash(t, track === 2 ? 0.068 : 0.052);
       }
 
-      step++;
+      // Bound step at 64 (4-bar phrasing) for seamless infinite looping
+      step = (step + 1) % 64;
     } catch (e) {}
   };
 
-  const restartTimer = () => {
-    if (timer) clearInterval(timer);
-    const tr = TRACKS[track] || TRACKS[0];
-    const ms = Math.max(54, Math.round(tr.stepMs / tempoBoost));
-    timer = setInterval(playStep, ms);
+  const schedulerTick = () => {
+    try {
+      if (!ctx || muted || ctx.state !== 'running') {
+        nextNoteTime = 0;
+        return;
+      }
+
+      // If external BGM is loaded for this track, ensure it is actively playing (auto-recovers after mobile interruptions)
+      const extSlot = getExternalSlotForTrack(track);
+      if (extSlot && extState.buffers[extSlot]) {
+        if (extState.activeSlot !== extSlot || !extState.activeSource) {
+          startExternalSlotIfReady(extSlot);
+        }
+        if (extState.activeSlot === extSlot && extState.activeSource) {
+          nextNoteTime = 0;
+          return;
+        }
+      }
+
+      const now = ctx.currentTime;
+      const tr = TRACKS[track] || TRACKS[0];
+      const stepSec = getStepSec(tr);
+
+      // Cleanly anchor timeline on start, unmute, track switch, or foreground resume
+      if (!Number.isFinite(nextNoteTime) || nextNoteTime <= 0 || nextNoteTime < now - 0.12 || nextNoteTime > now + 0.5) {
+        nextNoteTime = now + 0.03;
+      }
+
+      // Schedule all steps within hardware lookahead window (capped at 4 steps to prevent wake bursts)
+      let scheduled = 0;
+      while (nextNoteTime < now + SCHEDULE_AHEAD_SEC && scheduled < 4) {
+        scheduleStepAt(nextNoteTime);
+        nextNoteTime += stepSec;
+        scheduled++;
+      }
+    } catch (e) {}
+  };
+
+  const ensureScheduler = () => {
+    if (!timer) {
+      timer = setInterval(schedulerTick, LOOKAHEAD_MS);
+    }
+    schedulerTick();
   };
 
   const setTrack = (t) => {
     const nextTrack = TRACKS[t] ? t : 0;
     const changed = nextTrack !== track;
     track = nextTrack;
-    if (changed) step = 0;
 
     const extSlot = getExternalSlotForTrack(track);
     if (extSlot && extState.buffers[extSlot] && ctx && ctx.state === 'running') {
       startExternalSlotIfReady(extSlot);
-    } else {
-      stopExternalSource(0.08);
+    } else if (changed || !extSlot) {
+      if (extState.activeSlot !== extSlot) {
+        stopExternalSource(0.08);
+      }
       if (extSlot && extState.urls[extSlot] && ctx) {
         fetchAndDecodeExternalSlot(extSlot);
       }
     }
-    restartTimer();
+
+    // Only reset phrase & timeline when track actually changes (prevents redundant-call stutters)
+    if (changed) {
+      step = 0;
+      nextNoteTime = (ctx && ctx.state === 'running') ? ctx.currentTime + 0.04 : 0;
+    }
+    ensureScheduler();
   };
 
   const setTempoBoost = (b) => {
     const clamped = Math.max(0.8, Math.min(1.5, Number.isFinite(b) ? b : 1.0));
     if (Math.abs(clamped - tempoBoost) > 0.02) {
       tempoBoost = clamped;
-      restartTimer();
+      // Lookahead scheduler seamlessly adopts the new tempo on the next step without resetting the timer
       try {
         if (ctx && extState.activeSource && extState.activeSource.playbackRate) {
           extState.activeSource.playbackRate.setTargetAtTime(tempoBoost, ctx.currentTime, 0.08);
@@ -790,13 +863,21 @@ export const AudioSys = (() => {
   const isMuted = () => muted;
   const setMuted = (v) => {
     muted = !!v;
-    if (!muted) init();
+    if (!muted) {
+      init();
+      nextNoteTime = 0;
+      ensureScheduler();
+    }
     updateMasterGain();
     return muted;
   };
   const toggleMute = () => {
     muted = !muted;
-    if (!muted) init();
+    if (!muted) {
+      init();
+      nextNoteTime = 0;
+      ensureScheduler();
+    }
     updateMasterGain();
     return muted;
   };
@@ -849,6 +930,7 @@ export const AudioSys = (() => {
     if (dist) {
       const ws = ctx.createWaveShaper();
       ws.curve = dist;
+      ws.oversample = 'none';
       node.connect(ws);
       node = ws;
     }
@@ -903,6 +985,7 @@ export const AudioSys = (() => {
     if (dist) {
       const ws = ctx.createWaveShaper();
       ws.curve = dist;
+      ws.oversample = 'none';
       node.connect(ws);
       node = ws;
     }
@@ -911,7 +994,7 @@ export const AudioSys = (() => {
     src.start(t0, Math.random() * 0.6, dur + 0.02);
   };
 
-  /* ==================== 8 PRIMARY WEAPONS + SKILLS SFX ==================== */
+  /* ==================== 12 PRIMARY WEAPONS + SKILLS SFX ==================== */
 
   const playWeaponSfx = (now, wId) => {
     switch (wId) {
@@ -1055,10 +1138,8 @@ export const AudioSys = (() => {
         noise(now, 0.55, 0.19, { delay: 0.06, pink: true, filterType: 'lowpass', f0: 2600, f1: 160, q: 0.8 });
       } else if (type === 'break') {
         // 破盾 — 玻璃/水晶爆裂碎響 + 震撼胸腔低頻重擊 Sub-bass drop + 護甲斷裂
-        // 1. Sub-bass drop
         tone(now, 'sine', 102, 26, 0.48, 0.30);
         tone(now, 'triangle', 148, 36, 0.34, 0.14, { dist: curveBass });
-        // 2. High-frequency glass shatter shards
         const shards = [2450, 3320, 4180, 5120, 2980, 4680, 5860];
         for (let i = 0; i < shards.length; i++) {
           const d = i * 0.016 + Math.random() * 0.01;
@@ -1066,7 +1147,6 @@ export const AudioSys = (() => {
           tone(now, 'triangle', f, f * 0.52, 0.075 + Math.random() * 0.04, 0.075, { delay: d });
         }
         noise(now, 0.19, 0.17, { filterType: 'highpass', f0: 3600, f1: 1800, q: 1.2 });
-        // 3. Mid-range armor crack
         tone(now, 'sawtooth', 620, 95, 0.16, 0.12, { dist: curveCrunch });
       } else if (type === 'barrel' || type === 'boom') {
         // 高爆油桶 / 連鎖爆破 — 金屬油桶破裂脆響 + 巨量重低音衝擊 + 烈焰怒吼
@@ -1100,6 +1180,7 @@ export const AudioSys = (() => {
         o1.type = 'sawtooth';
         o2.type = 'sawtooth';
         ws.curve = curveMetal;
+        ws.oversample = 'none';
         o1.frequency.setValueAtTime(380, now);
         o1.frequency.linearRampToValueAtTime(740, now + 0.34);
         o1.frequency.linearRampToValueAtTime(360, now + 0.72);
