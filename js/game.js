@@ -8,6 +8,7 @@ import {
   CHAPTERS,
   STAGES,
   ENDLESS_ARENA,
+  CAMPAIGN_ROOMS,
   RUNES,
   ARMORY_DEFS,
   STYLE_TIERS,
@@ -227,6 +228,8 @@ resize();
 /* ==================== 3. GAME STATE & SMOOTH CAMERA ==================== */
 let gameMode = 'campaign'; // 'campaign' | 'endless'
 let stageObj = STAGES[0], act = 1, actKills = 0, actQuota = 45, stageCoins = 0, kills = 0, runTime = 0;
+let roomIdx = 0, roomWave = 0, roomTotalWaves = 2, roomSurvivalTimer = 0, roomCleared = false;
+let roomPortal = null, waveTelegraphs = [], emergencyShieldUsed = false;
 let endlessWave = 0, endlessBossTimer = 60, endlessBossKills = 0, pendingEndlessBoss = null;
 let hitStop = 0, hitStopCd = 0, bossWarnTimer = 0, eventBannerTimer = 0, activeEvent = null, bossKillSeq = null;
 let bossKillLocked = false, stageSettled = false;
@@ -302,10 +305,12 @@ const getAffixCoinBonus = () => INFERNO_AFFIXES.reduce((acc, a) => acc + (hasAff
 const saveRunState = () => {
   if (!player || state === 'hub' || state === 'result' || stageSettled) return;
   try {
+    const savedRoomIdx = roomPortal ? Math.min(CAMPAIGN_ROOMS.length - 1, roomPortal.nextRoomIdx) : roomIdx;
     const payload = {
       mode: gameMode,
       stageIdx: stageObj ? stageObj.id : selStage,
-      act,
+      roomIdx: savedRoomIdx,
+      act: (CAMPAIGN_ROOMS[savedRoomIdx] || CAMPAIGN_ROOMS[0]).act,
       actKills,
       actQuota,
       stageCoins,
@@ -322,6 +327,7 @@ const saveRunState = () => {
       maxHp: player.maxHp,
       shield: Math.round(player.shield || 0),
       maxShield: player.maxShield || 0,
+      emergencyShieldUsed,
       runRunes: { ...runRunes }
     };
     localStorage.setItem(RUN_SAVE_KEY, JSON.stringify(payload));
@@ -446,7 +452,8 @@ const syncTacticianDrones = () => {
     tacticianDrones = [];
     return;
   }
-  const desired = (player.swarmTimer || 0) > 0 ? 6 : 2;
+  const baseCount = runRunes && runRunes.tactician_extra_drone ? 3 : 2;
+  const desired = (player.swarmTimer || 0) > 0 ? baseCount + 4 : baseCount;
   while (tacticianDrones.length < desired) {
     const idx = tacticianDrones.length;
     tacticianDrones.push({
@@ -595,6 +602,10 @@ const startGame = (mode, idx = 0, restoredRun = null) => {
   Vfx.initAmbient(stageObj.theme, W, H);
 
   runRunes = restoredRun && restoredRun.runRunes ? { ...restoredRun.runRunes } : {};
+  roomIdx = restoredRun && Number.isFinite(restoredRun.roomIdx) ? Math.max(0, Math.min(CAMPAIGN_ROOMS.length - 1, restoredRun.roomIdx)) : 0;
+  roomWave = 0; roomTotalWaves = 2; roomSurvivalTimer = 0; roomCleared = false;
+  roomPortal = null; waveTelegraphs = [];
+  emergencyShieldUsed = Boolean(restoredRun && restoredRun.emergencyShieldUsed);
   act = restoredRun ? (restoredRun.act || 1) : 1;
   actKills = restoredRun ? (restoredRun.actKills || 0) : 0;
   actQuota = restoredRun ? (restoredRun.actQuota || 45) : 45;
@@ -605,6 +616,7 @@ const startGame = (mode, idx = 0, restoredRun = null) => {
   endlessBossTimer = restoredRun ? (restoredRun.endlessBossTimer || 60) : 60;
   endlessBossKills = restoredRun ? (restoredRun.endlessBossKills || 0) : 0;
   pendingEndlessBoss = null;
+  syncTacticianDrones();
 
   hitStop = 0; hitStopCd = 0; bossWarnTimer = 0; activeEvent = null; eventBannerTimer = 0; bossKillSeq = null;
   bossKillLocked = false; stageSettled = false; lastBountySaveKills = 0;
@@ -643,14 +655,15 @@ const startGame = (mode, idx = 0, restoredRun = null) => {
     document.getElementById('bossWarnSub').textContent = `${stageObj.boss} 正在降臨！（火力破甲共振就緒）`;
     document.getElementById('bossWarning').classList.remove('hidden');
     AudioSys.sfx('siren');
+  } else if (gameMode === 'campaign') {
+    enterRoom(roomIdx, Boolean(restoredRun));
   } else {
     updateActLabel();
     spawnPortalPack(hasAffix('doubleHorde') ? 12 : 10);
     AudioSys.setTempoBoost(1.0);
-    const battleTracks = [1, 3, 4, 5, 1, 4, 3, 5, 4, 3, 5, 1];
-    AudioSys.setTrack(gameMode === 'endless' ? 3 : (battleTracks[stageObj.id] ?? 1));
+    AudioSys.setTrack(3);
     if (restoredRun) {
-      showBanner(`▶ 已恢復進度：${stageObj.name}（階段 ${act}/4）`, 2.8);
+      showBanner(`▶ 已恢復進度：無盡煉獄（波次 ${endlessWave}）`, 2.8);
     } else if (save.affixes && save.affixes.length > 0) {
       const pct = Math.round(getAffixCoinBonus() * 100);
       showBanner(`🔥 煉獄詞綴已啟動（${save.affixes.length} 項 ｜ 魂幣 +${pct}%）`, 3.0);
@@ -658,14 +671,170 @@ const startGame = (mode, idx = 0, restoredRun = null) => {
   }
 };
 
-/* ==================== 4. SPAWNER, EVENTS & EPIC BOSS ==================== */
+/* ==================== 4. SPAWNER, 12-ROOM FLOW & EPIC BOSS ==================== */
+const getCurrentRoom = () => CAMPAIGN_ROOMS[roomIdx] || CAMPAIGN_ROOMS[0];
+
 const updateActLabel = () => {
   if (gameMode === 'endless') {
     document.getElementById('actTxt').textContent = `無盡煉獄 ｜ 擊殺 ${kills} ｜ 魔王 ${endlessBossKills}`;
+  } else if (bossRushMode) {
+    document.getElementById('actTxt').textContent = `魔王直通 ｜ ${stageObj.boss}`;
   } else {
-    const labels = ['', '階段 1/4 前哨壓境', '階段 2/4 戰場突變', '階段 3/4 菁英門神', '階段 4/4 史詩魔王'];
-    document.getElementById('actTxt').textContent = labels[act] || '';
+    const rm = getCurrentRoom();
+    document.getElementById('actTxt').textContent = `第 ${rm.act} 幕 - 第 ${rm.room}/12 房｜${rm.name}`;
   }
+};
+
+const pickRoomEnemyTypes = (rm, count) => {
+  const types = [];
+  for (let i = 0; i < count; i++) {
+    const r = Math.random();
+    if (rm.type === 'elite') {
+      types.push(i < 2 ? 'shield' : (r < 0.45 ? 'artillery' : 'swarmer'));
+    } else if (rm.type === 'mixed') {
+      types.push(r < 0.38 ? 'artillery' : (r < 0.68 ? 'bomber' : 'swarmer'));
+    } else if (rm.type === 'survival' || rm.type === 'chaos') {
+      types.push(r < 0.22 ? 'shield' : (r < 0.48 ? 'artillery' : (r < 0.72 ? 'bomber' : 'swarmer')));
+    } else {
+      types.push(r < 0.20 ? 'artillery' : (r < 0.35 ? 'bomber' : 'swarmer'));
+    }
+  }
+  return types;
+};
+
+const scheduleNextWaveTelegraph = () => {
+  const rm = getCurrentRoom();
+  const baseCount = hasAffix('doubleHorde') ? Math.min(12, Math.round((rm.waveSize || 6) * 1.5)) : (rm.waveSize || 6);
+  const clusters = 2;
+  const perCluster = Math.max(2, Math.ceil(baseCount / clusters));
+  for (let c = 0; c < clusters; c++) {
+    const ang = (Math.PI * 2 * c) / clusters + Math.random() * 1.1;
+    const dist = 280 + Math.random() * 180;
+    const tx = Math.max(120, Math.min(WORLD_W - 120, player.x + Math.cos(ang) * dist));
+    const ty = Math.max(140, Math.min(WORLD_H - 120, player.y + Math.sin(ang) * dist));
+    waveTelegraphs.push({
+      x: tx,
+      y: ty,
+      r: 56,
+      timer: 1.15,
+      maxTimer: 1.15,
+      types: pickRoomEnemyTypes(rm, perCluster)
+    });
+  }
+  roomWave++;
+};
+
+const openNextRoomPortal = () => {
+  if (roomIdx >= CAMPAIGN_ROOMS.length - 1) return;
+  roomPortal = {
+    x: WORLD_W / 2,
+    y: 155,
+    r: 58,
+    nextRoomIdx: roomIdx + 1,
+    pulse: 0
+  };
+  saveRunState();
+  const nextRm = CAMPAIGN_ROOMS[roomIdx + 1];
+  showBanner(`🌀 傳送門已開啟！前往第 ${nextRm.act} 幕 - 第 ${nextRm.room}/12 房【${nextRm.name}】`, 3.5);
+};
+
+const onRoomCleared = () => {
+  if (roomCleared || stageSettled) return;
+  roomCleared = true;
+  waveTelegraphs = [];
+  const rm = getCurrentRoom();
+  const coreReward = Math.round((35 + roomIdx * 12) * (rm.coreMult || 1));
+  stageCoins += coreReward;
+  AudioSys.sfx('coin');
+  if (roomIdx >= CAMPAIGN_ROOMS.length - 1) {
+    finishStage(true);
+    return;
+  }
+  openRuneChoice({
+    forcedRarity: rm.rarity || null,
+    roomTitle: `第 ${rm.act} 幕 - 第 ${rm.room}/12 房清空！獲得 🪙${coreReward} 煉獄核心`,
+    onPicked: () => openNextRoomPortal()
+  });
+};
+
+const enterRoom = (idx, isRestored = false) => {
+  roomIdx = Math.max(0, Math.min(CAMPAIGN_ROOMS.length - 1, idx));
+  const rm = getCurrentRoom();
+  act = rm.act;
+  stageObj = STAGES[rm.stageId] || STAGES[0];
+  pillars = stageObj.obs.map(([x, y, w, h]) => ({ x, y, w, h }));
+  floorPattern = buildFloorCache(ctx, stageObj);
+  Vfx.initAmbient(stageObj.theme, W, H);
+
+  enemies = []; eBullets = []; waveTelegraphs = []; roomPortal = null; activeEvent = null;
+  roomCleared = false;
+  roomWave = 0;
+  roomTotalWaves = rm.waves || 0;
+  roomSurvivalTimer = rm.type === 'survival' ? (rm.surviveSec || 45) : 0;
+
+  // Position player at bottom-center entrance of the compact arena
+  player.x = WORLD_W / 2;
+  player.y = WORLD_H - 220;
+  cam.x = Math.max(0, Math.min(WORLD_W - W, player.x - W / 2));
+  cam.y = Math.max(0, Math.min(WORLD_H - H, player.y - H / 2));
+
+  document.getElementById('bossBarWrap').classList.add('hidden');
+  document.getElementById('bossWarning').classList.add('hidden');
+  updateActLabel();
+  AudioSys.setTempoBoost(1.0);
+  AudioSys.setTrack(rm.track || 1);
+
+  if (rm.type === 'mixed') {
+    spawnBarrel(); spawnBarrel(); spawnBarrel();
+  }
+  saveRunState();
+
+  if (rm.type === 'rest') {
+    // Room 11: Golden Sanctuary — heal 50% HP & Shield + guaranteed Epic Boon
+    const healHp = Math.round(player.maxHp * 0.5);
+    player.hp = Math.min(player.maxHp, player.hp + healHp);
+    if (player.maxShield > 0) {
+      player.shield = Math.min(player.maxShield, player.shield + Math.round(player.maxShield * 0.5));
+    }
+    Vfx.addShockwave(player.x, player.y, 130, '#ffd000', { lineWidth: 5, life: 0.45 });
+    showBanner(`✨ 第 11/12 房黃金整備：回復 50% 生命與護盾，必出史詩祝福！`, 3.5);
+    roomCleared = true;
+    openRuneChoice({
+      forcedRarity: 'epic',
+      roomTitle: '✨ 黃金整備房：史詩祝福覺醒（三選一）',
+      onPicked: () => openNextRoomPortal()
+    });
+    return;
+  }
+
+  if (rm.type === 'miniboss') {
+    roomWave = 1;
+    AudioSys.sfx('siren');
+    spawnEnemy('miniboss');
+    showBanner(`⚠️ 第 ${rm.act} 幕守關小王降臨！`, 3.2);
+    return;
+  }
+
+  if (rm.type === 'midboss' || rm.type === 'finalboss') {
+    roomWave = 1;
+    bossWarnTimer = 1.6;
+    document.getElementById('bossWarnTitle').textContent = rm.type === 'finalboss' ? '⚠ 最終雙階段大魔王 ⚠' : '⚠ 幕底中王降臨 ⚠';
+    document.getElementById('bossWarnSub').textContent = `${stageObj.boss} 正在降臨！`;
+    document.getElementById('bossWarning').classList.remove('hidden');
+    AudioSys.sfx('siren');
+    return;
+  }
+
+  // Standard / Elite / Mixed / Survival / Chaos combat room
+  scheduleNextWaveTelegraph();
+  // Spawn first wave immediately (reduce initial telegraph to 0.35s for zero downtime)
+  for (const wt of waveTelegraphs) wt.timer = 0.35;
+  showBanner(
+    isRestored
+      ? `▶ 已恢復進度：第 ${rm.act} 幕 - 第 ${rm.room}/12 房【${rm.name}】`
+      : `⚔️ 第 ${rm.act} 幕 - 第 ${rm.room}/12 房【${rm.name}】`,
+    2.8
+  );
 };
 
 const spawnEnemy = (type, x, y, customBossStage = null) => {
@@ -1695,6 +1864,9 @@ const killEnemy = (e, src) => {
       for (let k = 0; k < 3; k++) pickups.push({ x: e.x + (Math.random() - 0.5) * 70, y: e.y + (Math.random() - 0.5) * 70, type: 'hp', val: 30, life: 15 });
       showBanner(`🔥 無盡魔王討伐成功！獲得惡魔符文三選一！`, 3.5);
       AudioSys.setTrack(3); openRuneChoice();
+    } else if (!bossRushMode && roomIdx < CAMPAIGN_ROOMS.length - 1) {
+      bossKillLocked = false;
+      onRoomCleared();
     } else {
       finishStage(true);
     }
@@ -1843,30 +2015,96 @@ const hitPlayer = (dmg, srcX = null, srcY = null) => {
     return;
   }
 
+  // Permanent Core Upgrade (aegis): once-per-run emergency shield on lethal damage
+  const aegisLv = (save.upg && save.upg.aegis) || 0;
+  if (player.hp <= 0 && aegisLv > 0 && !emergencyShieldUsed) {
+    emergencyShieldUsed = true;
+    player.hp = Math.max(1, Math.round(player.maxHp * 0.25));
+    const bonusShield = aegisLv * 40;
+    player.maxShield = Math.max(player.maxShield || 0, bonusShield);
+    player.shield = Math.min(player.maxShield, (player.shield || 0) + bonusShield);
+    player.invuln = 1.25;
+    Vfx.addShockwave(player.x, player.y, 140, '#38bdf8', { lineWidth: 6, life: 0.4 });
+    Vfx.addText(player.x, player.y - 42, `🛡️ 瀕死緊急護盾啟動 (+${bonusShield})！`, '#38bdf8', 16);
+    AudioSys.sfx('rune');
+    return;
+  }
+
   if (player.hp <= 0) { player.hp = 0; finishStage(false); }
 };
 
-const openRuneChoice = () => {
+const openRuneChoice = (opts = {}) => {
   state = 'rune';
   saveRunState();
-  const golds = RUNES.filter(r => r.gold && !runRunes[r.id]).sort(() => Math.random() - 0.5);
-  const stds = RUNES.filter(r => !r.gold).sort(() => Math.random() - 0.5);
-  const pool = [...golds.slice(0, 2), ...stds.slice(0, 3)].slice(0, 3).sort(() => Math.random() - 0.5);
+  const clsId = player ? player.classId : save.playerClass;
+  const classBoons = RUNES.filter(r => r.classId === clsId && !runRunes[r.id]).sort(() => Math.random() - 0.5);
+  const univBoons = RUNES.filter(r => !r.classId && (!r.gold || !runRunes[r.id])).sort(() => Math.random() - 0.5);
+  let pool = [];
+  if (opts.forcedRarity === 'epic') {
+    const epics = [...classBoons, ...univBoons.filter(r => r.rarity === 'epic' || r.gold)];
+    pool = epics.slice(0, 3);
+  } else if (opts.forcedRarity === 'rare') {
+    const rares = [...classBoons.slice(0, 2), ...univBoons.filter(r => r.rarity === 'rare' || r.rarity === 'epic')];
+    pool = rares.slice(0, 3);
+  } else {
+    pool = [...classBoons.slice(0, 1), ...univBoons.slice(0, 3)].slice(0, 3);
+  }
+  while (pool.length < 3) {
+    const fallback = RUNES.find(r => (!r.classId || r.classId === clsId) && !pool.includes(r));
+    if (!fallback) break;
+    pool.push(fallback);
+  }
+  pool.sort(() => Math.random() - 0.5);
+
+  const titleEl = document.getElementById('boonTitle');
+  const subEl = document.getElementById('boonSub');
+  if (titleEl) titleEl.textContent = opts.roomTitle || '✨ 煉獄祝福覺醒（三選一）';
+  if (subEl) subEl.textContent = opts.forcedRarity === 'epic'
+    ? '黃金整備房必出史詩級專屬祝福，選取後開啟下一房傳送門！'
+    : '點擊任一張祝福卡片立即套用強化，並開啟下一房傳送門！';
+
   const grid = document.getElementById('runeGrid');
-  grid.innerHTML = pool.map(r => `
-    <div class="rune-card ${r.gold ? 'golden' : ''}" data-id="${r.id}">
-      ${r.gold ? '<div class="r-tag">★ 質變符文</div>' : ''}
+  grid.innerHTML = pool.map(r => {
+    const isClass = Boolean(r.classId);
+    const tagTxt = isClass ? '★ 職業專屬祝福' : (r.rarity === 'epic' ? '★ 史詩祝福' : (r.rarity === 'rare' ? '◆ 稀有祝福' : ''));
+    return `
+    <div class="rune-card ${r.gold || isClass ? 'golden' : ''}" data-id="${r.id}">
+      ${tagTxt ? `<div class="r-tag">${tagTxt}</div>` : ''}
       <div class="r-ico">${r.ico}</div><div class="r-name">${r.name}</div><div class="r-desc">${r.desc}</div>
-    </div>`).join('');
+    </div>`;
+  }).join('');
   grid.querySelectorAll('.rune-card').forEach(el => el.onclick = () => {
     const id = el.dataset.id; runRunes[id] = true;
-    if (id === 'armor') { player.maxHp += 50; player.hp = Math.min(player.maxHp, player.hp + 50); }
-    if (id === 'med') { player.hp = player.maxHp; player.ultCd = Math.max(0, player.ultCd - 15); }
+    if (id === 'boon_vitality') {
+      player.maxHp += 45; player.hp = Math.min(player.maxHp, player.hp + 45);
+      player.maxShield = (player.maxShield || 0) + 35;
+      player.shield = Math.min(player.maxShield, (player.shield || 0) + 35);
+    }
+    if (id === 'boon_sub_cdr') {
+      player.sub1Max = Math.max(1.2, player.sub1Max * 0.8);
+      player.sub2Max = Math.max(1.2, player.sub2Max * 0.8);
+    }
+    if (id === 'berserker_lava_cdr') {
+      if (player.subLoadout[0] === 'lava_mine') player.sub1Max = Math.max(1.5, player.sub1Max * 0.6);
+      if (player.subLoadout[1] === 'lava_mine') player.sub2Max = Math.max(1.5, player.sub2Max * 0.6);
+    }
+    if (id === 'boon_speed_dash') {
+      player.dashMax = Math.max(0.8, player.dashMax * 0.75);
+    }
+    if (id === 'boon_ult_charge') {
+      player.ultMax = Math.max(14, player.ultMax * 0.77);
+      player.ultCd = Math.max(0, player.ultCd - 8);
+    }
+    if (id === 'tactician_extra_drone') {
+      syncTacticianDrones();
+    }
     AudioSys.sfx('rune');
     document.getElementById('runeOverlay').classList.add('hidden');
     state = 'play';
+    if (typeof opts.onPicked === 'function') opts.onPicked();
     saveRunState();
-    toast(`已啟用符文：${RUNES.find(x => x.id === id).name}`);
+    const picked = RUNES.find(x => x.id === id);
+    toast(`已獲得祝福：${picked ? picked.name : id}`);
   });
   document.getElementById('runeOverlay').classList.remove('hidden');
 };
@@ -2115,16 +2353,48 @@ const update = (rawDt) => {
         AudioSys.sfx('siren');
       }
     }
-  } else if (!bossKillSeq && act <= 3) {
-    const baseDensity = difficulty ? 32 : 22;
-    const targetDensity = doubleHorde ? Math.min(54, Math.round(baseDensity * 1.85)) : baseDensity;
-    spawnTimer -= simDt;
-    if (enemies.length < targetDensity && spawnTimer <= 0) {
-      spawnTimer = doubleHorde ? 0.9 : 1.4;
-      spawnPortalPack(Math.min(doubleHorde ? 12 : 7, targetDensity - enemies.length + 2));
+  } else if (!bossKillSeq && gameMode === 'campaign' && !bossRushMode) {
+    // Tick red floor teleport telegraphs and spawn wave enemies
+    for (let wi = waveTelegraphs.length - 1; wi >= 0; wi--) {
+      const wt = waveTelegraphs[wi];
+      wt.timer -= simDt;
+      if (wt.timer <= 0) {
+        Vfx.addPortal(wt.x, wt.y, 1.0);
+        for (const t of wt.types) {
+          spawnEnemy(t, wt.x + (Math.random() - 0.5) * 58, wt.y + (Math.random() - 0.5) * 58);
+        }
+        waveTelegraphs.splice(wi, 1);
+      }
     }
-    if (act === 1 && actKills >= actQuota) advanceAct(2);
-    else if (act === 2 && actKills >= actQuota && (!activeEvent || activeEvent.type === 'berserk')) advanceAct(3);
+
+    const rm = getCurrentRoom();
+    const aliveEnemies = enemies.filter(e => !e.dying && !e._killed).length;
+
+    if (!roomCleared) {
+      if (rm.type === 'survival') {
+        roomSurvivalTimer = Math.max(0, roomSurvivalTimer - simDt);
+        if (aliveEnemies <= 2 && waveTelegraphs.length === 0 && roomSurvivalTimer > 2) {
+          scheduleNextWaveTelegraph();
+        }
+        if (roomSurvivalTimer <= 0) {
+          enemies = []; eBullets = []; waveTelegraphs = [];
+          onRoomCleared();
+        }
+      } else if (rm.waves > 0) {
+        // Zero-downtime wave telegraph: when <= 2 enemies remain, telegraph next wave immediately!
+        if (aliveEnemies <= 2 && roomWave < roomTotalWaves && waveTelegraphs.length === 0) {
+          scheduleNextWaveTelegraph();
+        }
+        if (aliveEnemies === 0 && roomWave >= roomTotalWaves && waveTelegraphs.length === 0 && bossWarnTimer <= 0) {
+          onRoomCleared();
+        }
+      }
+    } else if (roomPortal) {
+      roomPortal.pulse += rawDt * 4.5;
+      if (Math.hypot(player.x - roomPortal.x, player.y - roomPortal.y) < roomPortal.r + player.r + 14) {
+        enterRoom(roomPortal.nextRoomIdx);
+      }
+    }
   }
 
   // RawDt UI feedback timers (0.4s Ult Cut-in & HUD Avatar Hit Flash — never stall)
@@ -3230,9 +3500,14 @@ const updateHUD = () => {
     updateActLabel();
     document.getElementById('subTxt').textContent = `${fmtTime(runTime)} ｜ 🪙 ${stageCoins}`;
     document.getElementById('actProgFill').style.width = Math.max(0, Math.min(100, (1 - endlessBossTimer / 60) * 100)) + '%';
-  } else {
+  } else if (bossRushMode) {
     document.getElementById('subTxt').textContent = `${fmtTime(runTime)} ｜ 🪙 ${stageCoins}`;
-    document.getElementById('actProgFill').style.width = (act <= 2 ? Math.min(100, actKills / Math.max(1, actQuota) * 100) : 100) + '%';
+    document.getElementById('actProgFill').style.width = '100%';
+  } else {
+    const rm = getCurrentRoom();
+    const extra = rm.type === 'survival' && !roomCleared ? ` ｜ ⏳ ${Math.ceil(roomSurvivalTimer)}s` : (roomPortal ? ' ｜ 🌀 進入傳送門' : '');
+    document.getElementById('subTxt').textContent = `${fmtTime(runTime)} ｜ 🪙 ${stageCoins}${extra}`;
+    document.getElementById('actProgFill').style.width = Math.min(100, ((roomIdx + 1) / CAMPAIGN_ROOMS.length) * 100) + '%';
   }
 
   const st = getStyle();
@@ -3509,6 +3784,40 @@ const render = () => {
     ctx.beginPath(); safeArc(ctx, z.x, z.y, z.r); ctx.fill();
   }
   Vfx.renderPortals(ctx);
+  // v6.7 Red floor teleport telegraphs (zero-downtime next-wave preview)
+  for (const wt of waveTelegraphs) {
+    const frac = Math.max(0, Math.min(1, 1 - wt.timer / Math.max(0.05, wt.maxTimer)));
+    ctx.strokeStyle = '#ff2a55';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath(); safeArc(ctx, wt.x, wt.y, wt.r); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,42,85,0.22)';
+    ctx.beginPath(); safeArc(ctx, wt.x, wt.y, wt.r * frac); ctx.fill();
+  }
+  // v6.7 Next-room portal & glowing directional arrow from player
+  if (roomPortal && player) {
+    const pr = roomPortal.r + Math.sin(roomPortal.pulse) * 5;
+    ctx.fillStyle = 'rgba(56,189,248,0.22)';
+    ctx.beginPath(); safeArc(ctx, roomPortal.x, roomPortal.y, pr + 12); ctx.fill();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 5;
+    ctx.beginPath(); safeArc(ctx, roomPortal.x, roomPortal.y, pr); ctx.stroke();
+    ctx.strokeStyle = '#ffd000';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); safeArc(ctx, roomPortal.x, roomPortal.y, pr * 0.65); ctx.stroke();
+    // Directional guide arrow near player pointing to portal
+    const pa = Math.atan2(roomPortal.y - player.y, roomPortal.x - player.x);
+    const gx = player.x + Math.cos(pa) * 72;
+    const gy = player.y + Math.sin(pa) * 72;
+    ctx.save();
+    ctx.translate(gx, gy);
+    ctx.rotate(pa);
+    ctx.fillStyle = '#ffd000';
+    ctx.beginPath();
+    ctx.moveTo(16, 0); ctx.lineTo(-8, -10); ctx.lineTo(-4, 0); ctx.lineTo(-8, 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
   if (altar) {
     ctx.strokeStyle = '#ffd000'; ctx.lineWidth = 3.5;
     ctx.beginPath(); safeArc(ctx, altar.x, altar.y, altar.r + Math.sin(runTime * 8) * 3); ctx.stroke();
@@ -4083,8 +4392,10 @@ const renderHub = () => {
     contBtn.disabled = !savedRun;
     if (savedRun) {
       const rCls = getClassById(savedRun.playerClass);
-      const rSt = savedRun.mode === 'endless' ? ENDLESS_ARENA : (STAGES[savedRun.stageIdx] || STAGES[0]);
-      contHint.textContent = `${rCls.name}｜${rSt.name} 階段 ${savedRun.act || 1}/4`;
+      const rRm = CAMPAIGN_ROOMS[savedRun.roomIdx || 0] || CAMPAIGN_ROOMS[0];
+      contHint.textContent = savedRun.mode === 'endless'
+        ? `${rCls.name}｜無盡煉獄 波次 ${savedRun.endlessWave || 0}`
+        : `${rCls.name}｜第 ${rRm.act} 幕 - 第 ${rRm.room}/12 房`;
     } else {
       contHint.textContent = '尚無進行中單局存檔';
     }
@@ -4709,6 +5020,43 @@ window.__HB_TEST__ = {
       coinsDelta: coinsAfter - coinsBefore,
       noDuplicateCoins: coinsAfterDup === coinsAfter,
       endlessBossKills
+    };
+  },
+  getRoomState: () => ({
+    roomIdx,
+    room: getCurrentRoom(),
+    roomWave,
+    roomTotalWaves,
+    roomCleared,
+    hasPortal: Boolean(roomPortal),
+    runRunes: { ...runRunes },
+    state
+  }),
+  clearCurrentRoom: () => {
+    if (state !== 'play') return { ok: false, state };
+    hitStop = 0;
+    bossWarnTimer = 0;
+    enemies = [];
+    waveTelegraphs = [];
+    roomWave = roomTotalWaves;
+    update(0.05);
+    return {
+      ok: true,
+      state,
+      roomCleared,
+      boonCards: document.querySelectorAll('#runeGrid .rune-card').length
+    };
+  },
+  enterRoomPortal: () => {
+    if (!roomPortal || !player) return { ok: false, hasPortal: Boolean(roomPortal) };
+    player.x = roomPortal.x;
+    player.y = roomPortal.y;
+    update(0.05);
+    return {
+      ok: true,
+      roomIdx,
+      room: getCurrentRoom(),
+      actTxt: document.getElementById('actTxt')?.textContent || ''
     };
   }
 };

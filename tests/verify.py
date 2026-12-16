@@ -109,7 +109,11 @@ def run_static_checks() -> None:
     # Performance invariant: never use dynamic ctx.shadowBlur in combat loops
     assert not re.search(r"\.shadowBlur\b", game_js) and not re.search(r"\.shadowBlur\b", vfx_js), "Forbidden .shadowBlur usage detected in combat loop (game.js / vfx.js)"
 
-    print("  ✓ All static GAME_RULES.md, v6.4 & v6.5 compliance checks passed.")
+    # v6.7 specific checks
+    assert "CAMPAIGN_ROOMS" in config_js and "aegis" in config_js, "Missing v6.7 CAMPAIGN_ROOMS or aegis upgrade in config.js"
+    assert "enterRoom" in game_js and "waveTelegraphs" in game_js and "roomPortal" in game_js, "Missing v6.7 12-room flow symbols in game.js"
+
+    print("  ✓ All static GAME_RULES.md, v6.4, v6.5 & v6.7 compliance checks passed.")
 
 
 class SubpathHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
@@ -203,9 +207,10 @@ def run_browser_e2e(base_url: str) -> None:
         page.click('#armoryGrid button[data-k="dmg"]')
         page.click('#armoryGrid button[data-k="cdr"]')
         page.click('#armoryGrid button[data-k="spd"]')
+        page.click('#armoryGrid button[data-k="aegis"]')
         page.click("#btnCloseArmory")
         page.wait_for_selector("#armoryOverlay.hidden", state="attached")
-        print("  ✓ Step 1 Title, disabled Continue Run, and Core Upgrade modal verified.")
+        print("  ✓ Step 1 Title, disabled Continue Run, and 5-stat Core Upgrade modal (incl. aegis) verified.")
 
         # 2. Step 2: Class Carousel — swipe & arrow switch across all 3 classes and verify ./assets/portraits/*.jpg loaded cleanly
         page.click("#btnNewRun")
@@ -359,15 +364,33 @@ def run_browser_e2e(base_url: str) -> None:
         assert ghost_ults["phantom_overdrive"]["ovTime"] > 6.5, f"Ghost phantom_overdrive failed: {ghost_ults}"
         print("  ✓ Ghost Sniper primary physics (pierce/recoil/charge 35ms hitstop), subweapons & both ultimates verified.")
 
-        # Pause -> Save & Return to Hub -> Verify Step 1 "繼續進度" is enabled and restores run!
-        page.click("#btnPause")
-        page.wait_for_selector("#pauseOverlay:not(.hidden)")
-        page.click("#btnPauseHub")
+        # 6.5 (v6.7) Verify 12-Room Clear -> 3-Choice Boon Draft -> Portal Advance to Room 2 -> Page Reload -> Step 1 Continue Run!
+        act_txt_r1 = page.locator("#actTxt").inner_text()
+        assert "第 1 幕 - 第 1/12 房" in act_txt_r1, f"Expected Room 1/12 HUD, got: {act_txt_r1}"
+        clr_res = page.evaluate("() => window.__HB_TEST__.clearCurrentRoom()")
+        assert clr_res["ok"] and clr_res["boonCards"] == 3, f"Room clear did not trigger 3-choice Boon Draft: {clr_res}"
+        page.wait_for_selector("#runeOverlay:not(.hidden)")
+        picked_boon_id = page.locator("#runeGrid .rune-card").first.get_attribute("data-id")
+        page.locator("#runeGrid .rune-card").first.click()
+        page.wait_for_selector("#runeOverlay.hidden", state="attached")
+
+        rs_after_boon = page.evaluate("() => window.__HB_TEST__.getRoomState()")
+        assert rs_after_boon["hasPortal"] and rs_after_boon["runRunes"].get(picked_boon_id), f"Boon apply or portal open failed: {rs_after_boon}"
+        adv_res = page.evaluate("() => window.__HB_TEST__.enterRoomPortal()")
+        assert adv_res["ok"] and adv_res["roomIdx"] == 1 and "第 1 幕 - 第 2/12 房" in adv_res["actTxt"], f"Portal did not advance to Room 2/12: {adv_res}"
+
+        # Reload page completely -> Verify Step 1 "繼續進度" is enabled and restores Room 2/12 + saved boon!
+        page.reload(wait_until="networkidle")
         page.wait_for_selector("#hubOverlay:not(.hidden)")
-        assert not page.locator("#btnContinueRun").is_disabled(), "Continue Run should be enabled after pausing mid-run"
+        page.wait_for_selector("#lobbyStep1:not(.hidden)")
+        page.wait_for_function("() => Boolean(window.__HB_TEST__)")
+        assert not page.locator("#btnContinueRun").is_disabled(), "Continue Run should be enabled after page reload"
+        assert "第 1 幕 - 第 2/12 房" in page.locator("#continueRunHint").inner_text(), f"Continue hint missing Room 2/12: {page.locator('#continueRunHint').inner_text()}"
         page.click("#btnContinueRun")
         page.wait_for_selector("#hud:not(.hidden)")
-        print("  ✓ Single-run auto-save & Step 1 Continue Run restoration verified.")
+        restored_rs = page.evaluate("() => window.__HB_TEST__.getRoomState()")
+        assert restored_rs["roomIdx"] == 1 and restored_rs["runRunes"].get(picked_boon_id), f"Reloaded Continue Run did not restore Room 2/12 & boon: {restored_rs}"
+        print("  ✓ v6.7 12-Room Clear -> Boon Draft -> Portal Advance -> Page Reload -> Continue Run verified.")
 
         # 7. Verify Berserker & Tactician classes (primary physics, subweapon synergies & all ultimates)
         for cls_id, ult_id in [("berserker", "bloodrage_avatar"), ("tactician", "swarm_protocol")]:

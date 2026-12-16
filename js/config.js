@@ -347,29 +347,60 @@ export const ENDLESS_ARENA = {
   obs: [[460,360,110,80],[1110,360,110,80],[460,720,110,80],[1110,720,110,80]]
 };
 
-// 6 Golden Transformative Runes + 6 Standard Runes
-export const RUNES = [
-  { id:'dashMine',  gold:true, ico:'💣', name:'衝刺爆破',   desc:'每次衝刺在原地留下一顆延時高爆核彈，炸飛追兵！' },
-  { id:'ricochet',  gold:true, ico:'⚡', name:'彈幕彈射',   desc:'主武器命中敵人後，自動折射彈跳至附近最多 2 隻怪！' },
-  { id:'dualSub',   gold:true, ico:'🚀', name:'雙副武連動', desc:'施放副武器 2 時，自動免費加碼發動一次副武器 1！' },
-  { id:'chainSub1', gold:true, ico:'💥', name:'連鎖引爆',   desc:'被副武器擊殺的敵人，會引發二次範圍高爆衝擊！' },
-  { id:'grazeHeal', gold:true, ico:'✨', name:'極限擦彈',   desc:'衝刺閃過敵方子彈時，回復 5% 最大生命並縮短大絕 2 秒冷卻！' },
-  { id:'bloodRage', gold:true, ico:'🩸', name:'血怒狂戰',   desc:'血量越低越狂暴，最高提升 +60% 射速與暴擊率！' },
-  { id:'dmg',       gold:false, ico:'🔥', name:'火力強化',  desc:'所有武器與技能傷害 +22%' },
-  { id:'rof',       gold:false, ico:'⚙️', name:'射速超頻',  desc:'主武器射速 +25%，火力壓制更猛烈' },
-  { id:'cdr',       gold:false, ico:'⏱️', name:'技能急速',  desc:'副武器與大絕招冷卻時間 -20%' },
-  { id:'shred',     gold:false, ico:'🛡️', name:'破盾專家',  desc:'對魔王白色護盾破壞力 +45%' },
-  { id:'armor',     gold:false, ico:'🔰', name:'裝甲護盾',  desc:'最大生命 +50 並立即回復 50 點生命' },
-  { id:'med',       gold:false, ico:'❤️', name:'緊急補給',  desc:'立即回滿生命，且大絕招冷卻立即縮減 15 秒' }
+// 3-Act 12-Room Hades-Style Zero-Downtime Campaign Structure (v6.7)
+export const CAMPAIGN_ROOMS = [
+  // Act 1: 外圍煉獄鋼廠 (Rooms 1-4)
+  { room: 1,  act: 1, actName: '外圍煉獄鋼廠', name: '標準殲滅戰 I',   type: 'combat',   waves: 2, waveSize: 6,  stageId: 0, track: 1, coreMult: 1.0, desc: '快速熱手與累積初期祝福' },
+  { room: 2,  act: 1, actName: '外圍煉獄鋼廠', name: '標準殲滅戰 II',  type: 'combat',   waves: 2, waveSize: 7,  stageId: 1, track: 3, coreMult: 1.0, desc: '鋼廠外圍清掃作戰' },
+  { room: 3,  act: 1, actName: '外圍煉獄鋼廠', name: '精英挑戰房',     type: 'elite',    waves: 2, waveSize: 6,  stageId: 2, track: 4, coreMult: 2.0, desc: '帶護盾精英怪，過關雙倍煉獄核心' },
+  { room: 4,  act: 1, actName: '外圍煉獄鋼廠', name: '幕底小王戰',     type: 'miniboss', waves: 1, waveSize: 1,  stageId: 0, track: 2, coreMult: 1.5, desc: '第一幕守關小王降臨' },
+  // Act 2: 熔岩核心爐 (Rooms 5-8)
+  { room: 5,  act: 2, actName: '熔岩核心爐',   name: '複合戰場 I',     type: 'mixed',    waves: 3, waveSize: 7,  stageId: 4, track: 4, coreMult: 1.2, desc: '近戰衝鋒＋遠程砲台＋熔岩油桶' },
+  { room: 6,  act: 2, actName: '熔岩核心爐',   name: '複合戰場 II',    type: 'mixed',    waves: 3, waveSize: 8,  stageId: 5, track: 5, coreMult: 1.2, desc: '高熱核心區交叉火力' },
+  { room: 7,  act: 2, actName: '熔岩核心爐',   name: '煉獄限時生存',   type: 'survival', waves: 3, waveSize: 8,  stageId: 6, track: 3, coreMult: 1.5, surviveSec: 45, rarity: 'rare', desc: '45 秒密集波次，撐過必得稀有祝福' },
+  { room: 8,  act: 2, actName: '熔岩核心爐',   name: '幕底中王戰',     type: 'midboss',  waves: 1, waveSize: 1,  stageId: 7, track: 2, coreMult: 2.0, desc: '破盾機制與彈幕技能中王' },
+  // Act 3: 深淵審判殿 (Rooms 9-12)
+  { room: 9,  act: 3, actName: '深淵審判殿',   name: '全兵種混戰 I',   type: 'chaos',    waves: 3, waveSize: 9,  stageId: 8, track: 5, coreMult: 1.4, desc: '全兵種高壓混戰測試流派強度' },
+  { room: 10, act: 3, actName: '深淵審判殿',   name: '全兵種混戰 II',  type: 'chaos',    waves: 3, waveSize: 10, stageId: 10, track: 4, coreMult: 1.5, desc: '審判殿前哨總攻' },
+  { room: 11, act: 3, actName: '深淵審判殿',   name: '黃金整備房',     type: 'rest',     waves: 0, waveSize: 0,  stageId: 9, track: 1, coreMult: 1.0, rarity: 'epic', desc: '回復 50% 血量與護盾，必出史詩祝福' },
+  { room: 12, act: 3, actName: '深淵審判殿',   name: '最終雙階段魔王', type: 'finalboss',waves: 1, waveSize: 1,  stageId: 11, track: 2, coreMult: 3.0, desc: '二階段狂暴變身，擊敗即通關結算' }
 ];
 
-// Core Permanent Upgrades (煉獄核心強化 — HP, Attack, Cooldown, Move Speed, Crit)
+// Universal + Class-Exclusive Boon Draft Pool (v6.7)
+export const RUNES = [
+  // Class-Exclusive Boons: Ghost Sniper
+  { id:'ghost_pierce',        gold:true,  classId:'ghost',     rarity:'epic', ico:'🎯', name:'超貫穿電漿束',   desc:'【幽靈專屬】電漿狙擊彈貫穿目標數 +2！' },
+  { id:'ghost_fast_charge',   gold:true,  classId:'ghost',     rarity:'epic', ico:'⚡', name:'極速磁軌充能',   desc:'【幽靈專屬】充能重砲蓄力時間減半 (-50%)！' },
+  { id:'ghost_cluster_double',gold:true,  classId:'ghost',     rarity:'rare', ico:'💚', name:'倍增集束分裂',   desc:'【幽靈專屬】電漿集束手雷分裂子雷數量加倍 (3→6)！' },
+  // Class-Exclusive Boons: Inferno Berserker
+  { id:'berserker_wide_wave', gold:true,  classId:'berserker', rarity:'epic', ico:'🔥', name:'烈焰巨幅斬波',   desc:'【狂戰專屬】火焰斬擊波寬度 +40% 且附帶灼燒！' },
+  { id:'berserker_double_heal',gold:true, classId:'berserker', rarity:'epic', ico:'🩸', name:'嗜血狂宴翻倍',   desc:'【狂戰專屬】擊殺回血量翻倍（常規 16 / 燃燒 32 HP）！' },
+  { id:'berserker_lava_cdr',  gold:true,  classId:'berserker', rarity:'rare', ico:'🌋', name:'熔岩地雷連發',   desc:'【狂戰專屬】燃燒熔岩地雷冷卻時間大幅縮短 40%！' },
+  // Class-Exclusive Boons: Aegis Tactician
+  { id:'tactician_extra_drone',gold:true, classId:'tactician', rarity:'epic', ico:'🛸', name:'浮游機甲增援',   desc:'【戰術專屬】額外永久增援 +1 架浮游無人機並肩作戰！' },
+  { id:'tactician_chain_plus',gold:true,  classId:'tactician', rarity:'epic', ico:'⚡', name:'高壓連鎖雷錘',   desc:'【戰術專屬】雷電戰錘電弧連鎖彈跳目標 +2！' },
+  { id:'tactician_shield_45', gold:true,  classId:'tactician', rarity:'rare', ico:'🛡️', name:'絕對光能壁壘',   desc:'【戰術專屬】光能大盾正面減傷提升至 45%！' },
+  // Universal Boons
+  { id:'boon_crit',           gold:false, classId:null,        rarity:'rare', ico:'💥', name:'致命超頻',       desc:'暴擊率 +12%，且暴擊傷害倍率額外 +30%' },
+  { id:'boon_sub_cdr',        gold:false, classId:null,        rarity:'common', ico:'⏱️', name:'副武急速裝填', desc:'所有副武器冷卻時間縮減 20%' },
+  { id:'boon_ult_charge',     gold:false, classId:null,        rarity:'rare', ico:'☢️', name:'大絕充能核心',   desc:'大絕招冷卻與擊殺充能速度提升 +30%' },
+  { id:'boon_speed_dash',     gold:false, classId:null,        rarity:'common', ico:'💨', name:'推進疾行引擎', desc:'移動速度 +15%，且衝刺冷卻縮短 25%' },
+  { id:'boon_vitality',       gold:false, classId:null,        rarity:'common', ico:'🔰', name:'煉獄裝甲擴容', desc:'最大生命 +45、護盾上限 +35 並立即回復' },
+  // Classic Transformative Boons (retained for build variety)
+  { id:'dashMine',            gold:true,  classId:null,        rarity:'rare', ico:'💣', name:'衝刺爆破',       desc:'每次衝刺在原地留下一顆延時高爆核彈，炸飛追兵！' },
+  { id:'ricochet',            gold:true,  classId:null,        rarity:'epic', ico:'⚡', name:'彈幕彈射',       desc:'主武器命中敵人後，自動折射彈跳至附近最多 2 隻怪！' },
+  { id:'dmg',                 gold:false, classId:null,        rarity:'common', ico:'🔥', name:'火力強化',     desc:'所有武器與技能傷害 +22%' },
+  { id:'rof',                 gold:false, classId:null,        rarity:'common', ico:'⚙️', name:'射速超頻',     desc:'主武器射速 +25%，火力壓制更猛烈' },
+  { id:'shred',               gold:false, classId:null,        rarity:'common', ico:'🛡️', name:'破盾專家',     desc:'對魔王白色護盾破壞力 +45%' }
+];
+
+// Core Permanent Upgrades (煉獄核心強化 — 5 Core Stats: HP, Attack, Cooldown, Move Speed, Emergency Shield)
 export const ARMORY_DEFS = [
-  { k:'tier', name:'基礎血量裝甲 (MK-1~6)', desc:'永久提升最大生命 (+25/級) 與減傷 (+6%/級)', base:80, max:5 },
-  { k:'dmg',  name:'煉獄攻擊核心',          desc:'永久提升所有主武、副武與大絕傷害 (+12%/級)', base:75, max:8 },
-  { k:'cdr',  name:'戰術冷卻核心',          desc:'永久縮減副武器、衝刺與大絕冷卻 (-6%/級)', base:85, max:6 },
-  { k:'spd',  name:'推進跑速核心',          desc:'永久提升基礎移動速度 (+6%/級)', base:70, max:6 },
-  { k:'crit', name:'精密暴擊核心',          desc:'永久提升暴擊率 (+5%/級)', base:75, max:6 }
+  { k:'tier',  name:'最大生命核心 (MK-1~6)', desc:'永久提升最大生命 (+25/級) 與減傷 (+6%/級)', base:80, max:5 },
+  { k:'dmg',   name:'基礎攻擊核心',          desc:'永久提升所有主武、副武與大絕傷害 (+12%/級)', base:75, max:8 },
+  { k:'cdr',   name:'冷卻縮減核心',          desc:'永久縮減副武器、衝刺與大絕冷卻 (-6%/級)', base:85, max:6 },
+  { k:'spd',   name:'移動速度核心',          desc:'永久提升基礎移動速度 (+6%/級)', base:70, max:6 },
+  { k:'aegis', name:'瀕死緊急護盾',          desc:'每局觸發 1 次：承受致命傷時鎖血並展開緊急護盾 (+40盾/級)', base:120, max:3 }
 ];
 
 export const STYLE_TIERS = [
@@ -437,7 +468,7 @@ export const createDefaultSave = () => {
     },
     difficulty: 0,
     cleared: {},
-    upg: { tier: 0, dmg: 0, spd: 0, cdr: 0, crit: 0 },
+    upg: { tier: 0, dmg: 0, spd: 0, cdr: 0, crit: 0, aegis: 0 },
     endlessBestTime: 0,
     endlessBestKills: 0,
     affixes: [],

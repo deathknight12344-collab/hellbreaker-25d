@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>HELLBREAKER 2.5D：煉獄獵殺 v6.4</title>
+<title>HELLBREAKER 2.5D：煉獄獵殺 v6.7</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2307050a'/%3E%3Cpath d='M32 8L50 26L42 56H22L14 26Z' fill='%23ff2a1f' stroke='%23ffd000' stroke-width='4'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="./css/style.css">
 </head>
@@ -36,7 +36,7 @@
     </div>
 
     <div class="hud-mid">
-      <div id="actTxt" class="act-txt">階段 1/4 前哨壓境</div>
+      <div id="actTxt" class="act-txt">第 1 幕 - 第 1/12 房</div>
       <div id="subTxt" class="sub-txt">00:00 ｜ 🪙 0</div>
       <div class="prog-track"><div id="actProgFill"></div></div>
     </div>
@@ -105,7 +105,7 @@
     <header class="lobby-header">
       <div class="lobby-brand">
         <span class="brand-logo">HELLBREAKER 2.5D</span>
-        <span class="brand-ver">v6.4</span>
+        <span class="brand-ver">v6.7</span>
       </div>
       <nav id="lobbyStepper" class="lobby-stepper" aria-label="戰備步驟">
         <button class="step-pill active" data-step="1"><span class="sp-num">1</span><span class="sp-txt">入口</span></button>
@@ -133,7 +133,7 @@
         <div class="step1-scrim"></div>
         <div class="step1-content">
           <div class="title-main">HELLBREAKER 2.5D：煉獄獵殺</div>
-          <div class="subtitle">三大專屬機甲 × 固定本命重武 × 6選2相容副武 × 橫屏雙手極速狩獵</div>
+          <div class="subtitle">三幕 12 房無冷場競技場 × 清房三選一祝福 × 單房自動續關</div>
           <div class="step1-actions">
             <button id="btnNewRun" class="btn primary-cta">⚔️ 開始新征途</button>
             <button id="btnContinueRun" class="btn cyan secondary-cta" disabled>
@@ -142,7 +142,7 @@
             </button>
             <button id="btnOpenCoreUpgrade" class="btn gold secondary-cta">
               <span>⚙️ 煉獄核心強化</span>
-              <small>血量・攻擊・冷卻・跑速</small>
+              <small>生命・攻擊・冷卻・跑速・瀕死護盾</small>
             </button>
           </div>
           <div class="step1-footer-bar">
@@ -329,11 +329,11 @@
   </div>
 </div>
 
-<!-- Rune Choice -->
+<!-- Boon Draft (三選一強化祝福) -->
 <div id="runeOverlay" class="overlay hidden">
-  <div class="panel" style="max-width:670px;text-align:center">
-    <h2 style="color:var(--gold);margin-bottom:4px">🩸 惡魔符文覺醒（三選一）</h2>
-    <p style="font-size:12px;color:var(--muted)">金色「★ 質變符文」將徹底改變戰鬥流派！</p>
+  <div class="panel" style="max-width:690px;text-align:center">
+    <h2 id="boonTitle" style="color:var(--gold);margin-bottom:4px">✨ 煉獄祝福覺醒（三選一）</h2>
+    <p id="boonSub" style="font-size:12px;color:var(--muted)">選擇一項強化祝福，立即套用並開啟下一房傳送門！</p>
     <div id="runeGrid" class="rune-grid"></div>
   </div>
 </div>
