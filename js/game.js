@@ -41,7 +41,11 @@ import {
   drawOrbitalPlasmaBeam,
   drawGrenade,
   drawSentryTurret,
-  drawSanctuaryField
+  drawSanctuaryField,
+  drawEnemySprite,
+  drawActEnvironmentWalls,
+  drawActPillar,
+  drawGlowSprite
 } from './vfx.js';
 import {
   createBossEntity,
@@ -3556,12 +3560,7 @@ const updateHUD = () => {
 
 /* ==================== 8. WORLD & ENTITY 2.5D RENDERER ==================== */
 const drawPillar = (p) => {
-  ctx.fillStyle = 'rgba(0,0,0,0.48)'; ctx.fillRect(p.x + 10, p.y + 12, p.w, p.h);
-  ctx.fillStyle = '#18151f'; ctx.fillRect(p.x, p.y + p.h - p.zH, p.w, p.zH);
-  ctx.fillStyle = stageObj.pal[2]; ctx.globalAlpha = 0.72;
-  ctx.fillRect(p.x + 8, p.y + p.h - p.zH + 12, p.w - 16, 4); ctx.globalAlpha = 1;
-  ctx.fillStyle = '#322d3d'; ctx.fillRect(p.x, p.y - p.zH, p.w, p.h);
-  ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.lineWidth = 2; ctx.strokeRect(p.x + 2, p.y - p.zH + 2, p.w - 4, p.h - 4);
+  drawActPillar(ctx, p, stageObj);
 };
 
 const drawBarrel = (b) => {
@@ -3721,19 +3720,7 @@ const drawEnemy = (e) => {
       drawBespokeBoss(ctx, e, runTime);
     }
   } else {
-    ctx.fillStyle = 'rgba(0,0,0,0.48)';
-    ctx.beginPath(); ctx.ellipse(e.x, e.y + e.r * 0.5, Math.max(1, e.r * 0.9), Math.max(1, e.r * 0.45), 0, 0, Math.PI * 2); ctx.fill();
-    const pulse = e.type === 'bomber' ? Math.sin(runTime * 18) * 2.5 : 0;
-    ctx.fillStyle = e.flash > 0 ? '#fff' : (e.slow > 0 ? '#7ce8ff' : e.col);
-    ctx.beginPath(); safeArc(ctx, e.x, e.y - 10, e.r + pulse); ctx.fill();
-    ctx.fillStyle = '#140b10'; ctx.beginPath(); safeArc(ctx, e.x, e.y - 12, e.r * 0.52); ctx.fill();
-    ctx.fillStyle = e.type === 'golden' ? '#fff' : '#ffea00';
-    ctx.fillRect(e.x - e.r * 0.35, e.y - 15, e.r * 0.25, 5);
-    ctx.fillRect(e.x + e.r * 0.1, e.y - 15, e.r * 0.25, 5);
-    if (e.type === 'shield') {
-      ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 5;
-      ctx.beginPath(); safeArc(ctx, e.x, e.y - 10, e.r + 5, e.ang - 1.0, e.ang + 1.0); ctx.stroke();
-    }
+    drawEnemySprite(ctx, e, runTime);
     if (e.type !== 'miniboss' && e.hp < e.maxHp) {
       ctx.fillStyle = 'rgba(0,0,0,0.65)'; ctx.fillRect(e.x - 15, e.y - e.r - 18, 30, 4);
       ctx.fillStyle = '#ff3d00'; ctx.fillRect(e.x - 15, e.y - e.r - 18, 30 * Math.max(0, e.hp / Math.max(1, e.maxHp)), 4);
@@ -3772,7 +3759,7 @@ const render = () => {
   ctx.save();
   ctx.translate(-cam.x + shakeX, -cam.y + shakeY);
   ctx.fillStyle = floorPattern || stageObj.pal[0]; ctx.fillRect(0, 0, WORLD_W, WORLD_H);
-  ctx.strokeStyle = stageObj.pal[2]; ctx.lineWidth = 6; ctx.strokeRect(4, 4, WORLD_W - 8, WORLD_H - 8);
+  drawActEnvironmentWalls(ctx, WORLD_W, WORLD_H, stageObj, runTime);
 
   Vfx.renderDecals(ctx);
   for (const sf of sanctuaryFields) drawSanctuaryField(ctx, sf, runTime);
@@ -3796,6 +3783,8 @@ const render = () => {
   // v6.7 Next-room portal & glowing directional arrow from player
   if (roomPortal && player) {
     const pr = roomPortal.r + Math.sin(roomPortal.pulse) * 5;
+    drawGlowSprite(ctx, roomPortal.x, roomPortal.y, pr + 26, '#38bdf8', 0.45, true);
+    ctx.globalAlpha = 1;
     ctx.fillStyle = 'rgba(56,189,248,0.22)';
     ctx.beginPath(); safeArc(ctx, roomPortal.x, roomPortal.y, pr + 12); ctx.fill();
     ctx.strokeStyle = '#38bdf8';

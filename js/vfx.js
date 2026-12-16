@@ -208,11 +208,19 @@ const getVignetteCanvas = (theme) => {
   return oc;
 };
 
-const drawGlowSprite = (ctx, x, y, r, col, alpha = 0.6) => {
+export const drawGlowSprite = (ctx, x, y, r, col, alpha = 0.6, additive = false) => {
   if (!Number.isFinite(x) || !Number.isFinite(y) || r <= 1 || alpha <= 0.01) return;
   const spr = getGlowSprite(col);
-  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-  ctx.drawImage(spr, x - r, y - r, r * 2, r * 2);
+  if (additive) {
+    const prevComp = ctx.globalCompositeOperation;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    ctx.drawImage(spr, x - r, y - r, r * 2, r * 2);
+    ctx.globalCompositeOperation = prevComp;
+  } else {
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    ctx.drawImage(spr, x - r, y - r, r * 2, r * 2);
+  }
 };
 
 export const Vfx = (() => {
@@ -1812,116 +1820,561 @@ export const drawPlayerMech = (ctx, p, opts) => {
   ctx.restore();
 };
 
-/* ==================== FIRST-PERSON GAUNTLET & WEAPON PALETTE OVERLAY (v6.5) ==================== */
+/* ==================== ROUTE B OFFSCREEN WEAPON & GAUNTLET SPRITE CACHE (v6.6) ==================== */
+const weaponSpriteCache = {};
+
+const createOffscreen = (w, h) => {
+  const oc = document.createElement('canvas');
+  oc.width = w;
+  oc.height = h;
+  return oc;
+};
+
+const getWeaponSprite = (key) => {
+  if (weaponSpriteCache[key]) return weaponSpriteCache[key];
+
+  if (key === 'ghost_idle' || key === 'ghost_fire') {
+    const isFire = key === 'ghost_fire';
+    const oc = createOffscreen(180, 170);
+    const c = oc.getContext('2d');
+    c.translate(90, 150);
+
+    // 1. Obsidian lava-fissured armored gauntlet (left grip + right rear grip)
+    const gGrad = c.createLinearGradient(-46, -42, 46, 12);
+    gGrad.addColorStop(0, '#141219');
+    gGrad.addColorStop(0.5, '#27232f');
+    gGrad.addColorStop(1, '#120f17');
+    c.fillStyle = gGrad;
+    c.strokeStyle = '#3f384a';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.roundRect(-42, -34, 84, 42, 10);
+    c.fill();
+    c.stroke();
+
+    // Armored knuckle plates & spiked vambrace silhouette
+    c.fillStyle = '#1b1822';
+    c.beginPath();
+    c.moveTo(-48, -14); c.lineTo(-56, -34); c.lineTo(-34, -30); c.closePath();
+    c.moveTo(48, -14); c.lineTo(56, -34); c.lineTo(34, -30); c.closePath();
+    c.fill();
+    c.strokeStyle = '#52495e';
+    c.lineWidth = 1.4;
+    c.stroke();
+
+    // Glowing orange-gold lava fissures across obsidian gauntlet
+    c.strokeStyle = '#ff6d00';
+    c.lineWidth = 2.2;
+    c.beginPath();
+    c.moveTo(-36, -6); c.lineTo(-24, -18); c.lineTo(-14, -10);
+    c.moveTo(34, -8); c.lineTo(20, -22); c.lineTo(10, -14);
+    c.moveTo(-8, -2); c.lineTo(0, -16); c.lineTo(14, -4);
+    c.stroke();
+    c.strokeStyle = '#ffd54f';
+    c.lineWidth = 1.0;
+    c.stroke();
+
+    // 2. Heavy gunmetal industrial plasma sniper cannon body
+    const bodyGrad = c.createLinearGradient(-34, -120, 34, -20);
+    bodyGrad.addColorStop(0, '#4b5563');
+    bodyGrad.addColorStop(0.45, '#2b333c');
+    bodyGrad.addColorStop(1, '#181e24');
+    c.fillStyle = bodyGrad;
+    c.strokeStyle = '#64748b';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.moveTo(-26, -24);
+    c.lineTo(-30, -56);
+    c.lineTo(-22, -118);
+    c.lineTo(-12, -132);
+    c.lineTo(12, -132);
+    c.lineTo(22, -118);
+    c.lineTo(30, -56);
+    c.lineTo(26, -24);
+    c.closePath();
+    c.fill();
+    c.stroke();
+
+    // Weathered industrial cooling vents & rivets
+    c.fillStyle = '#0f1419';
+    for (let i = 0; i < 4; i++) {
+      const vy = -114 + i * 10;
+      c.fillRect(-20, vy, 5, 5);
+      c.fillRect(15, vy, 5, 5);
+    }
+    c.strokeStyle = '#94a3b8';
+    c.lineWidth = 1.2;
+    c.beginPath();
+    c.moveTo(-24, -60); c.lineTo(-14, -60);
+    c.moveTo(14, -60); c.lineTo(24, -60);
+    c.stroke();
+
+    // 3. Transparent central plasma glass tube housing
+    c.fillStyle = '#061a0e';
+    c.strokeStyle = isFire ? '#bbf7d0' : '#22ff66';
+    c.lineWidth = 2.2;
+    c.beginPath();
+    c.roundRect(-11, -116, 22, 68, 5);
+    c.fill();
+    c.stroke();
+
+    // Glass tube specular reflection
+    c.fillStyle = 'rgba(255,255,255,0.16)';
+    c.fillRect(-8, -112, 4, 60);
+
+    // Muzzle emitter ring
+    c.fillStyle = isFire ? '#dcfce7' : '#16a34a';
+    c.beginPath();
+    c.ellipse(0, -132, 13, 5, 0, 0, Math.PI * 2);
+    c.fill();
+    c.strokeStyle = '#86efac';
+    c.lineWidth = 1.8;
+    c.stroke();
+
+    if (isFire) {
+      c.fillStyle = '#ecfccb';
+      c.beginPath();
+      c.moveTo(-14, -134); c.lineTo(0, -148); c.lineTo(14, -134); c.closePath();
+      c.fill();
+    }
+
+    weaponSpriteCache[key] = oc;
+    return oc;
+  }
+
+  if (key === 'berserker_idle' || key === 'berserker_swing') {
+    const isSwing = key === 'berserker_swing';
+    const oc = createOffscreen(220, 180);
+    const c = oc.getContext('2d');
+    c.translate(110, 155);
+
+    // 1. Iron-bound heavy shaft
+    const shaftGrad = c.createLinearGradient(-10, -120, 10, 10);
+    shaftGrad.addColorStop(0, '#3b241a');
+    shaftGrad.addColorStop(0.5, '#1f1315');
+    shaftGrad.addColorStop(1, '#4a2b1d');
+    c.fillStyle = shaftGrad;
+    c.strokeStyle = '#b45309';
+    c.lineWidth = 1.8;
+    c.fillRect(-8, -118, 16, 128);
+    c.strokeRect(-8, -118, 16, 128);
+
+    // Shaft spikes
+    c.fillStyle = '#9ca3af';
+    for (let sy = -36; sy >= -68; sy -= 16) {
+      c.beginPath();
+      c.moveTo(-8, sy); c.lineTo(-16, sy - 4); c.lineTo(-8, sy - 8);
+      c.moveTo(8, sy); c.lineTo(16, sy - 4); c.lineTo(8, sy - 8);
+      c.fill();
+    }
+
+    // 2. Massive double-bladed skull greataxe
+    const bladeGrad = c.createLinearGradient(-74, -118, 74, -52);
+    bladeGrad.addColorStop(0, '#ff4500');
+    bladeGrad.addColorStop(0.22, '#2d1c1d');
+    bladeGrad.addColorStop(0.5, '#4b2c20');
+    bladeGrad.addColorStop(0.78, '#2d1c1d');
+    bladeGrad.addColorStop(1, '#ff4500');
+    c.fillStyle = bladeGrad;
+    c.beginPath();
+    // Left crescent blade
+    c.moveTo(-8, -108);
+    c.quadraticCurveTo(-54, -132, -74, -92);
+    c.quadraticCurveTo(-66, -54, -44, -44);
+    c.quadraticCurveTo(-24, -64, -8, -70);
+    // Right crescent blade
+    c.moveTo(8, -108);
+    c.quadraticCurveTo(54, -132, 74, -92);
+    c.quadraticCurveTo(66, -54, 44, -44);
+    c.quadraticCurveTo(24, -64, 8, -70);
+    c.closePath();
+    c.fill();
+
+    // Superheated orange-gold flame blade edges
+    c.strokeStyle = isSwing ? '#fef08a' : '#ff8c00';
+    c.lineWidth = isSwing ? 4.2 : 3.0;
+    c.stroke();
+
+    // Glowing magma fissures etched across both blades
+    c.strokeStyle = '#ff6d00';
+    c.lineWidth = 2.0;
+    c.beginPath();
+    c.moveTo(-22, -96); c.lineTo(-42, -102); c.lineTo(-56, -86);
+    c.moveTo(-28, -78); c.lineTo(-48, -72);
+    c.moveTo(22, -96); c.lineTo(42, -102); c.lineTo(56, -86);
+    c.moveTo(28, -78); c.lineTo(48, -72);
+    c.stroke();
+    c.strokeStyle = '#fde047';
+    c.lineWidth = 1.0;
+    c.stroke();
+
+    // Top spear spike
+    c.fillStyle = '#d97706';
+    c.beginPath();
+    c.moveTo(-9, -112); c.lineTo(0, -142); c.lineTo(9, -112); c.closePath();
+    c.fill();
+    c.strokeStyle = '#fde68a'; c.lineWidth = 1.4; c.stroke();
+
+    // 3. Golden skull centerpiece
+    c.fillStyle = '#d97706';
+    c.strokeStyle = '#fef08a';
+    c.lineWidth = 1.6;
+    c.beginPath();
+    c.arc(0, -90, 14, 0, Math.PI * 2);
+    c.fill();
+    c.stroke();
+    c.fillStyle = '#1c1014';
+    c.beginPath();
+    c.arc(-5, -92, 3.2, 0, Math.PI * 2);
+    c.arc(5, -92, 3.2, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = '#ff3d00';
+    c.beginPath();
+    c.arc(-5, -92, 1.5, 0, Math.PI * 2);
+    c.arc(5, -92, 1.5, 0, Math.PI * 2);
+    c.fill();
+
+    // 4. Dark-gold spiked lava armored gauntlets gripping shaft
+    c.fillStyle = '#1e1519';
+    c.strokeStyle = '#f59e0b';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.roundRect(-24, -30, 48, 34, 8);
+    c.fill();
+    c.stroke();
+    c.strokeStyle = '#ff5722';
+    c.lineWidth = 1.8;
+    c.beginPath();
+    c.moveTo(-18, -12); c.lineTo(-6, -22); c.lineTo(8, -10); c.lineTo(18, -18);
+    c.stroke();
+
+    if (isSwing) {
+      // Wide fiery crescent slash arc baked into swing frame
+      c.strokeStyle = 'rgba(255,110,0,0.82)';
+      c.lineWidth = 12;
+      c.beginPath();
+      c.arc(0, -82, 86, Math.PI * 1.12, Math.PI * 1.88);
+      c.stroke();
+      c.strokeStyle = 'rgba(255,245,157,0.9)';
+      c.lineWidth = 4;
+      c.beginPath();
+      c.arc(0, -82, 88, Math.PI * 1.16, Math.PI * 1.84);
+      c.stroke();
+    }
+
+    weaponSpriteCache[key] = oc;
+    return oc;
+  }
+
+  if (key === 'tactician_shield' || key === 'tactician_shield_active') {
+    const isActive = key === 'tactician_shield_active';
+    const oc = createOffscreen(140, 170);
+    const c = oc.getContext('2d');
+    c.translate(70, 92);
+
+    // Translucent cyan-blue hexagonal honeycomb energy tower shield
+    const shGrad = c.createLinearGradient(0, -78, 0, 68);
+    shGrad.addColorStop(0, isActive ? 'rgba(186,230,253,0.72)' : 'rgba(56,189,248,0.34)');
+    shGrad.addColorStop(0.5, isActive ? 'rgba(56,189,248,0.58)' : 'rgba(14,165,233,0.22)');
+    shGrad.addColorStop(1, isActive ? 'rgba(125,211,252,0.68)' : 'rgba(2,132,199,0.28)');
+    c.fillStyle = shGrad;
+    c.beginPath();
+    c.moveTo(0, -76);
+    c.lineTo(44, -46);
+    c.lineTo(38, 42);
+    c.lineTo(0, 68);
+    c.lineTo(-38, 42);
+    c.lineTo(-44, -46);
+    c.closePath();
+    c.fill();
+
+    // Hexagonal honeycomb mesh clipped inside shield
+    c.save();
+    c.clip();
+    c.strokeStyle = isActive ? 'rgba(224,242,254,0.85)' : 'rgba(125,211,252,0.45)';
+    c.lineWidth = isActive ? 1.5 : 1.0;
+    const hr = 11;
+    const dx = hr * 1.5;
+    const dy = hr * Math.sqrt(3);
+    for (let row = -5; row <= 5; row++) {
+      for (let col = -4; col <= 4; col++) {
+        const hx = col * dx;
+        const hy = row * dy + (col % 2 ? dy * 0.5 : 0);
+        c.beginPath();
+        for (let i = 0; i < 6; i++) {
+          const a = (Math.PI / 3) * i;
+          const px = hx + Math.cos(a) * hr;
+          const py = hy + Math.sin(a) * hr;
+          if (i === 0) c.moveTo(px, py); else c.lineTo(px, py);
+        }
+        c.closePath();
+        c.stroke();
+      }
+    }
+    c.restore();
+
+    // Ornate gold outer rim
+    c.strokeStyle = isActive ? '#fef08a' : '#facc15';
+    c.lineWidth = isActive ? 4.2 : 3.2;
+    c.beginPath();
+    c.moveTo(0, -76);
+    c.lineTo(44, -46);
+    c.lineTo(38, 42);
+    c.lineTo(0, 68);
+    c.lineTo(-38, 42);
+    c.lineTo(-44, -46);
+    c.closePath();
+    c.stroke();
+
+    // Crimson & gold central cross emblem
+    c.fillStyle = '#991b1b';
+    c.strokeStyle = '#facc15';
+    c.lineWidth = 2;
+    c.fillRect(-7, -50, 14, 92);
+    c.strokeRect(-7, -50, 14, 92);
+    c.fillRect(-26, -14, 52, 14);
+    c.strokeRect(-26, -14, 52, 14);
+
+    // Radiant core jewel
+    c.fillStyle = '#fef9c3';
+    c.beginPath();
+    c.arc(0, -7, 8, 0, Math.PI * 2);
+    c.fill();
+
+    weaponSpriteCache[key] = oc;
+    return oc;
+  }
+
+  if (key === 'tactician_hammer' || key === 'tactician_hammer_swing') {
+    const isSwing = key === 'tactician_hammer_swing';
+    const oc = createOffscreen(160, 170);
+    const c = oc.getContext('2d');
+    c.translate(80, 150);
+
+    // Hammer shaft
+    c.fillStyle = '#451a03';
+    c.strokeStyle = '#facc15';
+    c.lineWidth = 1.8;
+    c.fillRect(-7, -96, 14, 102);
+    c.strokeRect(-7, -96, 14, 102);
+
+    // Gilded thunder warhammer head
+    const hGrad = c.createLinearGradient(-44, -126, 44, -84);
+    hGrad.addColorStop(0, '#fde047');
+    hGrad.addColorStop(0.35, '#b45309');
+    hGrad.addColorStop(0.5, '#fef08a');
+    hGrad.addColorStop(0.65, '#b45309');
+    hGrad.addColorStop(1, '#fde047');
+    c.fillStyle = hGrad;
+    c.strokeStyle = '#fef9c3';
+    c.lineWidth = 2.2;
+    c.beginPath();
+    c.roundRect(-42, -126, 84, 38, 6);
+    c.fill();
+    c.stroke();
+
+    // Glowing rune inlays & central power core
+    c.fillStyle = '#1e293b';
+    c.fillRect(-34, -118, 20, 22);
+    c.fillRect(14, -118, 20, 22);
+    c.strokeStyle = isSwing ? '#ffffff' : '#38bdf8';
+    c.lineWidth = 2.0;
+    c.beginPath();
+    c.moveTo(-30, -112); c.lineTo(-22, -106); c.lineTo(-28, -100);
+    c.moveTo(30, -112); c.lineTo(22, -106); c.lineTo(28, -100);
+    c.stroke();
+    c.fillStyle = isSwing ? '#ffffff' : '#fde047';
+    c.beginPath();
+    c.arc(0, -107, 9, 0, Math.PI * 2);
+    c.fill();
+
+    // Red-and-gold armored gauntlet gripping hammer
+    c.fillStyle = '#7f1d1d';
+    c.strokeStyle = '#facc15';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.roundRect(-20, -32, 40, 36, 8);
+    c.fill();
+    c.stroke();
+
+    if (isSwing) {
+      // Crackling golden-cyan lightning arcs
+      c.strokeStyle = '#fef08a';
+      c.lineWidth = 2.6;
+      c.beginPath();
+      c.moveTo(-48, -118); c.lineTo(-34, -134); c.lineTo(-12, -128); c.lineTo(8, -142); c.lineTo(36, -132); c.lineTo(50, -114);
+      c.stroke();
+    }
+
+    weaponSpriteCache[key] = oc;
+    return oc;
+  }
+
+  // tactician_drone: sleek white-gold winged hovering drone
+  const oc = createOffscreen(110, 70);
+  const c = oc.getContext('2d');
+  c.translate(55, 35);
+
+  // Swept platinum-gold wings
+  c.fillStyle = '#e2e8f0';
+  c.strokeStyle = '#facc15';
+  c.lineWidth = 1.8;
+  c.beginPath();
+  c.moveTo(-8, -4); c.lineTo(-46, -16); c.lineTo(-34, 2); c.lineTo(-10, 6); c.closePath();
+  c.moveTo(8, -4); c.lineTo(46, -16); c.lineTo(34, 2); c.lineTo(10, 6); c.closePath();
+  c.fill();
+  c.stroke();
+
+  // Central chassis
+  c.fillStyle = '#334155';
+  c.beginPath();
+  c.ellipse(0, 0, 16, 11, 0, 0, Math.PI * 2);
+  c.fill();
+  c.strokeStyle = '#f8fafc';
+  c.lineWidth = 1.6;
+  c.stroke();
+
+  // Glowing golden-white optic core
+  c.fillStyle = '#fef08a';
+  c.beginPath();
+  c.arc(0, 2, 5.5, 0, Math.PI * 2);
+  c.fill();
+  c.fillStyle = '#ffffff';
+  c.beginPath();
+  c.arc(0, 2, 2.5, 0, Math.PI * 2);
+  c.fill();
+
+  weaponSpriteCache[key] = oc;
+  return oc;
+};
+
+/* ==================== FIRST-PERSON GAUNTLET & WEAPON PALETTE OVERLAY (v6.6 Route B) ==================== */
 export const drawFirstPersonWeaponOverlay = (ctx, W, H, p, runTime) => {
   if (!p) return;
   const classId = p.classId === 'sniper' ? 'ghost' : (p.classId === 'vanguard' ? 'tactician' : p.classId);
-  const bob = Math.sin(runTime * 7.5) * 3.5;
-  const gunRecoil = Math.min(22, (p.recoil || 0) * 16);
-  const swingRecoil = p.bladeSwing > 0 ? Math.sin((1 - p.bladeSwing / 0.18) * Math.PI) * 20 : 0;
-  const recoil = classId === 'ghost' ? Math.max(gunRecoil, p.muzzle > 0 ? 10 : 0) : swingRecoil;
-  const scale = Math.max(0.65, Math.min(1.0, W / 960));
+  const bob = Math.sin(runTime * 6.5) * 3.8;
+  const swayX = Math.cos(runTime * 3.25) * 2.2;
+  const gunRecoil = Math.min(24, (p.recoil || 0) * 18);
+  const swingRecoil = p.bladeSwing > 0 ? Math.sin((1 - p.bladeSwing / 0.18) * Math.PI) * 22 : 0;
+  const recoil = classId === 'ghost' ? Math.max(gunRecoil, p.muzzle > 0 ? 12 : 0) : swingRecoil;
+  const scale = Math.max(0.62, Math.min(1.05, W / 960));
+  const isOverdrive = (p.ovTime || 0) > 0 || (p.ultActive || 0) > 0;
 
   ctx.save();
-  ctx.globalAlpha = 0.78;
 
   if (classId === 'ghost') {
-    // Bottom-center-right green plasma heavy sniper barrel silhouette + sharp recoil kickback
-    const bx = W * 0.56;
-    const by = H - 6 + bob + recoil * 0.9;
-    const chg = Math.max(0, Math.min(1, p.ovTime > 0 ? 1 : (p.charge || 0)));
+    const bx = W * 0.58 + swayX;
+    const by = H + 8 + bob + recoil * 0.95;
+    const chg = Math.max(0, Math.min(1, isOverdrive ? 1 : (p.charge || 0)));
+    const spr = getWeaponSprite(p.muzzle > 0 ? 'ghost_fire' : 'ghost_idle');
+
     ctx.translate(bx, by);
     ctx.scale(scale, scale);
-    // Dark armored gauntlet
-    ctx.fillStyle = '#1e1b24';
-    ctx.strokeStyle = '#ff6d00';
-    ctx.lineWidth = 1.6;
+    ctx.globalAlpha = 0.88;
+    ctx.drawImage(spr, -90, -150);
+
+    // Segmented emerald-green charge cells lighting up one-by-one inside central tube
+    const segments = 5;
+    const litCount = Math.max(1, Math.ceil(chg * segments));
+    for (let i = 0; i < segments; i++) {
+      const sy = -58 - i * 11;
+      const lit = i < litCount;
+      ctx.fillStyle = lit ? (chg >= 0.92 ? '#bef264' : '#22ff66') : 'rgba(16,60,28,0.55)';
+      ctx.globalAlpha = lit ? 0.92 : 0.45;
+      ctx.fillRect(-7, sy, 14, 7);
+    }
+
+    // Flowing high-saturation emerald plasma lightning arc inside transparent tube
+    ctx.globalAlpha = 0.9;
+    ctx.strokeStyle = chg >= 0.92 ? '#ecfccb' : '#4ade80';
+    ctx.lineWidth = chg >= 0.92 ? 2.4 : 1.7;
     ctx.beginPath();
-    ctx.roundRect(-24, -36, 48, 42, 8);
-    ctx.fill(); ctx.stroke();
-    // Green plasma barrel
-    ctx.fillStyle = '#242e27';
-    ctx.strokeStyle = chg >= 0.9 ? '#86efac' : '#22ff66';
-    ctx.lineWidth = chg >= 0.9 ? 2.8 : 2;
-    ctx.beginPath();
-    ctx.moveTo(-16, -24); ctx.lineTo(-10, -76); ctx.lineTo(14, -76); ctx.lineTo(20, -24);
-    ctx.closePath(); ctx.fill(); ctx.stroke();
-    // Glowing green plasma chamber (fills with charge)
-    ctx.fillStyle = '#102a17';
-    ctx.fillRect(-6, -66, 16, 32);
-    const fillH = Math.max(8, 32 * Math.max(0.25, chg));
-    ctx.fillStyle = chg >= 0.95 ? '#bef264' : '#22ff66';
-    ctx.fillRect(-6, -34 - fillH, 16, fillH);
-    ctx.fillStyle = '#dcfce7';
-    ctx.fillRect(-2, -36 - fillH * 0.78, 8, fillH * 0.72);
-    if (p.muzzle > 0 || chg >= 0.95) {
-      drawGlowSprite(ctx, 2, -82, p.muzzle > 0 ? 52 : 34, '#22ff66', p.muzzle > 0 ? 0.88 : 0.52);
+    ctx.moveTo(0, -52);
+    for (let k = 1; k <= 5; k++) {
+      const ny = -52 - k * 12;
+      const nx = Math.sin(runTime * 28 + k * 2.1) * (4.5 + chg * 3.5);
+      ctx.lineTo(nx, ny);
+    }
+    ctx.stroke();
+
+    // Additive pre-rendered green glow sprite at plasma core & muzzle
+    if (p.muzzle > 0 || chg >= 0.75 || isOverdrive) {
+      drawGlowSprite(ctx, 0, -134, p.muzzle > 0 ? 58 : 34, '#22ff66', p.muzzle > 0 ? 0.88 : 0.48, true);
+    }
+    if (isOverdrive) {
+      drawGlowSprite(ctx, 0, -84, 52, '#4ade80', 0.52, true);
     }
   } else if (classId === 'berserker') {
-    // Bottom-center-right orange-red flame skull axe silhouette (3-step combo swing)
-    const bx = W * 0.56;
-    const by = H - 4 + bob + recoil * 0.45;
+    const bx = W * 0.58 + swayX;
+    const by = H + 10 + bob + recoil * 0.48;
     const dir = p.lastSwingDir || 1;
     const rotSwing = p.lastComboStep === 2 ? (-0.28 + recoil * 0.036) : (-0.18 + recoil * 0.028 * dir);
+    const spr = getWeaponSprite(p.bladeSwing > 0 ? 'berserker_swing' : 'berserker_idle');
+
     ctx.translate(bx, by);
     ctx.scale(scale, scale);
     ctx.rotate(rotSwing);
-    // Shaft & dark-gold gauntlet
-    ctx.fillStyle = '#26181a';
-    ctx.strokeStyle = '#f59e0b';
-    ctx.lineWidth = 1.8;
-    ctx.fillRect(-9, -74, 18, 82);
-    ctx.strokeRect(-9, -74, 18, 82);
-    // Glowing lava double-blade
-    ctx.fillStyle = '#ff4500';
-    ctx.beginPath();
-    ctx.moveTo(-9, -68); ctx.quadraticCurveTo(-48, -82, -38, -42); ctx.quadraticCurveTo(-22, -46, -9, -50);
-    ctx.moveTo(9, -68); ctx.quadraticCurveTo(48, -82, 38, -42); ctx.quadraticCurveTo(22, -46, 9, -50);
-    ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = '#ffd000'; ctx.lineWidth = 2.4; ctx.stroke();
-    // Skull core
-    ctx.fillStyle = '#fbbf24';
-    ctx.beginPath(); safeArc(ctx, 0, -58, 9); ctx.fill();
+    ctx.globalAlpha = 0.9;
+    ctx.drawImage(spr, -110, -155);
+
+    // Wide orange-red crescent fire wave & additive magma glow on slash or overdrive
     if (p.bladeSwing > 0) {
-      drawGlowSprite(ctx, 0, -60, p.lastComboStep === 2 ? 64 : 50, '#ff6d00', 0.78);
+      drawGlowSprite(ctx, 0, -90, p.lastComboStep === 2 ? 78 : 60, '#ff5722', 0.82, true);
+    } else if (isOverdrive) {
+      drawGlowSprite(ctx, 0, -90, 62, '#ff6d00', 0.58, true);
     }
   } else {
-    // Tactician: Left-bottom Gold-Blue Energy Shield (with Hex Grid Ripple on hit) + Right-bottom Thunder Warhammer
+    // Tactician:
+    // 1. Left translucent gold-trimmed cyan hexagonal honeycomb energy tower shield (does not obstruct center crosshair)
     const ripple = Math.max(0, Math.min(1, (p.shieldRipple || 0) / 0.35));
+    const shSpr = getWeaponSprite(ripple > 0.05 ? 'tactician_shield_active' : 'tactician_shield');
     ctx.save();
-    ctx.translate(W * 0.36, H - 4 + bob);
+    ctx.translate(W * 0.24 - swayX * 0.6, H - 36 + bob);
     ctx.scale(scale, scale);
-    ctx.fillStyle = ripple > 0 ? `rgba(125,211,252,${(0.32 + ripple * 0.42).toFixed(3)})` : 'rgba(56,189,248,0.28)';
-    ctx.strokeStyle = ripple > 0 ? '#ffffff' : '#facc15';
-    ctx.lineWidth = ripple > 0 ? 3.0 : 2.2;
-    ctx.beginPath();
-    ctx.moveTo(0, -68); ctx.lineTo(28, -48); ctx.lineTo(24, 6); ctx.lineTo(-24, 6); ctx.lineTo(-28, -48);
-    ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1.8;
-    ctx.beginPath(); ctx.moveTo(0, -56); ctx.lineTo(0, -4); ctx.moveTo(-16, -34); ctx.lineTo(16, -34); ctx.stroke();
-    if (ripple > 0) {
+    ctx.globalAlpha = ripple > 0.05 ? 0.94 : 0.78;
+    ctx.drawImage(shSpr, -70, -92);
+    if (ripple > 0.05) {
       const rp = 1 - ripple;
-      ctx.translate(0, -30);
-      drawHexRing(ctx, 14 + rp * 24, `rgba(125,211,252,${ripple.toFixed(3)})`, 2.6);
-      drawHexRing(ctx, 9 + rp * 16, `rgba(250,204,21,${(ripple * 0.9).toFixed(3)})`, 2.0);
+      drawHexRing(ctx, 18 + rp * 34, `rgba(125,211,252,${ripple.toFixed(3)})`, 2.6);
+      drawHexRing(ctx, 11 + rp * 22, `rgba(250,204,21,${(ripple * 0.9).toFixed(3)})`, 2.0);
+      drawGlowSprite(ctx, 0, -7, 46, '#38bdf8', ripple * 0.68, true);
     }
     ctx.restore();
 
+    // 2. Right gilded lightning warhammer
+    const hmSpr = getWeaponSprite((p.muzzle > 0 || p.bladeSwing > 0) ? 'tactician_hammer_swing' : 'tactician_hammer');
     ctx.save();
-    ctx.translate(W * 0.60, H - 4 + bob + recoil * 0.45);
+    ctx.translate(W * 0.64 + swayX, H + 8 + bob + recoil * 0.45);
     ctx.scale(scale, scale);
-    ctx.rotate(0.16 - recoil * 0.02);
-    ctx.fillStyle = '#7f1d1d';
-    ctx.strokeStyle = '#facc15';
-    ctx.lineWidth = 1.8;
-    ctx.fillRect(-7, -64, 14, 70);
-    ctx.fillStyle = '#facc15';
-    ctx.fillRect(-24, -84, 48, 28);
-    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.4;
-    ctx.strokeRect(-24, -84, 48, 28);
-    if (p.muzzle > 0 || p.bladeSwing > 0) {
-      drawGlowSprite(ctx, 0, -70, 48, '#38bdf8', 0.78);
+    ctx.rotate(0.14 - recoil * 0.022);
+    ctx.globalAlpha = 0.9;
+    ctx.drawImage(hmSpr, -80, -150);
+    if (p.muzzle > 0 || p.bladeSwing > 0 || isOverdrive) {
+      drawGlowSprite(ctx, 0, -108, 56, '#facc15', 0.72, true);
+      drawGlowSprite(ctx, 0, -108, 40, '#38bdf8', 0.55, true);
     }
+    ctx.restore();
+
+    // 3. Upper-left & upper-right sleek white-gold winged hovering drones
+    const drSpr = getWeaponSprite('tactician_drone');
+    const droneBobL = Math.sin(runTime * 4.2) * 5;
+    const droneBobR = Math.cos(runTime * 4.2 + 0.8) * 5;
+    const drScale = scale * 0.76;
+
+    ctx.save();
+    ctx.translate(W * 0.14, H * 0.17 + droneBobL);
+    ctx.scale(drScale, drScale);
+    ctx.globalAlpha = 0.84;
+    ctx.drawImage(drSpr, -55, -35);
+    drawGlowSprite(ctx, 0, 2, 20, '#38bdf8', 0.42, true);
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(W * 0.86, H * 0.17 + droneBobR);
+    ctx.scale(-drScale, drScale);
+    ctx.globalAlpha = 0.84;
+    ctx.drawImage(drSpr, -55, -35);
+    drawGlowSprite(ctx, 0, 2, 20, '#38bdf8', 0.42, true);
     ctx.restore();
   }
 
@@ -2110,5 +2563,469 @@ export const drawSanctuaryField = (ctx, f, runTime) => {
   drawHexRing(ctx, f.r * 0.45, 'rgba(56,189,248,0.65)', 2);
   ctx.restore();
 };
+
+/* ==================== ROUTE B OFFSCREEN ENEMY SPRITE CACHE & STATUS OVERLAYS (v6.6) ==================== */
+const enemySpriteCache = {};
+
+const renderEnemyFrameToCanvas = (type, baseCol, frame) => {
+  const size = type === 'miniboss' ? 112 : 76;
+  const oc = createOffscreen(size, size);
+  const c = oc.getContext('2d');
+  const cx = size / 2;
+  const cy = size / 2;
+  const isHit = frame === 'hit';
+  const isWindup = frame === 'windup';
+  const step = frame === 'walk1' ? 1 : 0;
+  const r = type === 'miniboss' ? 34 : (type === 'shield' ? 23 : type === 'artillery' ? 21 : type === 'bomber' ? 20 : 18);
+
+  c.save();
+  c.translate(cx, cy);
+
+  const bodyFill = isHit ? '#ffffff' : (isWindup ? '#ff9100' : (baseCol || '#ef4444'));
+  const armorFill = isHit ? '#ffffff' : '#1b1620';
+  const rimCol = isHit ? '#ffffff' : (isWindup ? '#fef08a' : (type === 'golden' ? '#fef08a' : '#f59e0b'));
+
+  // Animated legs / treads (2-frame stride)
+  c.fillStyle = isHit ? '#ffffff' : '#120f17';
+  const legOff = step ? 4 : -4;
+  c.fillRect(-r * 0.65, r * 0.45 + legOff * 0.5, r * 0.42, r * 0.45);
+  c.fillRect(r * 0.23, r * 0.45 - legOff * 0.5, r * 0.42, r * 0.45);
+
+  if (type === 'bomber') {
+    // Volatile magma-core barrel-fiend
+    c.fillStyle = bodyFill;
+    c.beginPath(); c.arc(0, step ? -2 : 0, r, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = isHit ? '#fff' : '#fde047'; c.lineWidth = 2.5; c.stroke();
+    // Industrial hazard bands
+    if (!isHit) {
+      c.strokeStyle = '#18181b'; c.lineWidth = 3.5;
+      c.beginPath(); c.moveTo(-r * 0.8, -4); c.lineTo(r * 0.8, -4); c.stroke();
+      c.fillStyle = isWindup ? '#ffffff' : '#ffea00';
+      c.beginPath(); c.arc(0, 4, r * 0.38, 0, Math.PI * 2); c.fill();
+    }
+  } else if (type === 'shield') {
+    // Heavy riot-shield industrial juggernaut
+    c.fillStyle = armorFill;
+    c.beginPath(); c.roundRect(-r, -r * 0.9, r * 2, r * 1.8, 7); c.fill();
+    c.strokeStyle = rimCol; c.lineWidth = 2.4; c.stroke();
+    c.fillStyle = bodyFill;
+    c.beginPath(); c.roundRect(-r * 0.72, -r * 0.62, r * 1.44, r * 1.24, 5); c.fill();
+    // Shoulder pauldrons
+    c.fillStyle = isHit ? '#fff' : '#334155';
+    c.fillRect(-r * 1.15, -r * 0.55 + (step ? -2 : 2), r * 0.35, r * 0.9);
+    c.fillRect(r * 0.8, -r * 0.55 - (step ? -2 : 2), r * 0.35, r * 0.9);
+  } else if (type === 'artillery') {
+    // Quad-legged plasma mortar-walker
+    c.strokeStyle = isHit ? '#fff' : '#475569'; c.lineWidth = 4;
+    c.beginPath();
+    c.moveTo(-r * 0.6, 0); c.lineTo(-r * 1.15, r * 0.7 + legOff * 0.5);
+    c.moveTo(r * 0.6, 0); c.lineTo(r * 1.15, r * 0.7 - legOff * 0.5);
+    c.stroke();
+    c.fillStyle = armorFill;
+    c.beginPath(); c.arc(0, -2, r * 0.95, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = bodyFill; c.lineWidth = 3; c.stroke();
+    // Cannon barrel
+    c.fillStyle = isHit ? '#fff' : '#64748b';
+    c.fillRect(-5, -r * 1.35, 10, r * 0.85);
+    c.fillStyle = isWindup ? '#ffffff' : '#e040fb';
+    c.beginPath(); c.arc(0, -r * 1.35, 5.5, 0, Math.PI * 2); c.fill();
+  } else if (type === 'miniboss') {
+    // Horned obsidian-gold gatekeeper
+    c.fillStyle = armorFill;
+    c.beginPath(); c.arc(0, step ? -2 : 0, r, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = rimCol; c.lineWidth = 3.5; c.stroke();
+    // Demonic horns
+    c.fillStyle = isHit ? '#fff' : '#d97706';
+    c.beginPath();
+    c.moveTo(-r * 0.65, -r * 0.55); c.lineTo(-r * 1.15, -r * 1.2); c.lineTo(-r * 0.25, -r * 0.85); c.closePath();
+    c.moveTo(r * 0.65, -r * 0.55); c.lineTo(r * 1.15, -r * 1.2); c.lineTo(r * 0.25, -r * 0.85); c.closePath();
+    c.fill();
+    // Glowing chest furnace core
+    c.fillStyle = isWindup ? '#ffffff' : '#ff5722';
+    c.beginPath(); c.arc(0, 4, r * 0.34, 0, Math.PI * 2); c.fill();
+  } else {
+    // Swarmer / Golden / Default horned industrial imp
+    c.fillStyle = bodyFill;
+    c.beginPath(); c.arc(0, step ? -2 : 0, r, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = rimCol; c.lineWidth = 2; c.stroke();
+    c.fillStyle = isHit ? '#fff' : '#27272a';
+    c.beginPath();
+    c.moveTo(-r * 0.55, -r * 0.6); c.lineTo(-r * 0.95, -r * 1.15); c.lineTo(-r * 0.15, -r * 0.8); c.closePath();
+    c.moveTo(r * 0.55, -r * 0.6); c.lineTo(r * 0.95, -r * 1.15); c.lineTo(r * 0.15, -r * 0.8); c.closePath();
+    c.fill();
+  }
+
+  // Visor & glowing eyes (unless pure white hit silhouette)
+  if (!isHit) {
+    c.fillStyle = '#120a10';
+    c.beginPath(); c.roundRect(-r * 0.55, -r * 0.35, r * 1.1, r * 0.42, 4); c.fill();
+    c.fillStyle = isWindup ? '#ffffff' : (type === 'golden' ? '#ffffff' : '#ffea00');
+    c.fillRect(-r * 0.38, -r * 0.24, r * 0.28, r * 0.2);
+    c.fillRect(r * 0.1, -r * 0.24, r * 0.28, r * 0.2);
+    if (isWindup) {
+      c.strokeStyle = '#fef08a';
+      c.lineWidth = 2.5;
+      c.beginPath(); c.arc(0, 0, r + 5, 0, Math.PI * 2); c.stroke();
+    }
+  }
+
+  c.restore();
+  return oc;
+};
+
+const getEnemySprite = (type, col, frame) => {
+  const key = `${type}_${col || 'def'}_${frame}`;
+  if (enemySpriteCache[key]) return enemySpriteCache[key];
+  const oc = renderEnemyFrameToCanvas(type, col, frame);
+  enemySpriteCache[key] = oc;
+  return oc;
+};
+
+export const drawEnemySprite = (ctx, e, runTime) => {
+  if (!e) return;
+  const isFrozen = (e.frozenTimer || 0) > 0 || (e.slow || 0) > 0;
+  const isBurning = (e.burnTimer || 0) > 0 || e.aura === 'fire';
+  const isShocked = e.aura === 'volt' || ((e.stunMob || 0) > 0 && !isFrozen);
+  const isPlasmaVuln = (e.plasmaVuln || 0) > 0;
+  const isWindup = !isFrozen && (e.atkCd || 1) < 0.34;
+
+  // Ground shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.48)';
+  ctx.beginPath();
+  ctx.ellipse(e.x, e.y + e.r * 0.52, Math.max(1, e.r * 0.92), Math.max(1, e.r * 0.44), 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Select cached frame: pause animation when frozen
+  let frame = 'walk0';
+  if (e.flash > 0) frame = 'hit';
+  else if (isWindup) frame = 'windup';
+  else if (!isFrozen) frame = (Math.floor(runTime * 6 + (e.x + e.y) * 0.02) % 2 === 0) ? 'walk0' : 'walk1';
+
+  const spr = getEnemySprite(e.type, e.col, frame);
+  const pulse = e.type === 'bomber' && !isFrozen ? Math.sin(runTime * 18) * 2.2 : 0;
+  const drawSize = spr.width + pulse * 2;
+  ctx.drawImage(spr, e.x - drawSize / 2, e.y - 10 - drawSize / 2, drawSize, drawSize);
+
+  // Windup warning additive glow
+  if (isWindup) {
+    drawGlowSprite(ctx, e.x, e.y - 10, e.r + 14, '#ffab00', 0.42, true);
+  }
+
+  // Directional riot shield arc
+  if (e.type === 'shield') {
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    safeArc(ctx, e.x, e.y - 10, e.r + 6, (e.ang || 0) - 1.0, (e.ang || 0) + 1.0);
+    ctx.stroke();
+  }
+
+  // Status 1: Burning — rising orange-red embers & warm additive glow
+  if (isBurning) {
+    drawGlowSprite(ctx, e.x, e.y - 10, e.r + 12, '#ff5722', 0.36, true);
+    ctx.fillStyle = '#ff6d00';
+    for (let i = 0; i < 4; i++) {
+      const phase = (runTime * 2.8 + i * 0.25) % 1;
+      const ex = e.x + Math.sin(runTime * 7 + i * 1.9) * (e.r * 0.72);
+      const ey = e.y + 4 - phase * (e.r * 1.9);
+      ctx.globalAlpha = 1 - phase;
+      ctx.beginPath();
+      safeArc(ctx, ex, ey, 2.8 * (1 - phase * 0.5));
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Status 2: Frozen — translucent crystalline ice shell polygon
+  if (isFrozen) {
+    ctx.save();
+    ctx.translate(e.x, e.y - 10);
+    ctx.fillStyle = 'rgba(124,232,255,0.34)';
+    ctx.strokeStyle = '#bae6fd';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    const ir = e.r + 5;
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI / 3) * i - Math.PI / 6;
+      const rad = ir * (i % 2 === 0 ? 1.08 : 0.92);
+      if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Specular ice facet line
+    ctx.strokeStyle = 'rgba(255,255,255,0.72)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-ir * 0.45, -ir * 0.35);
+    ctx.lineTo(0, -ir * 0.65);
+    ctx.lineTo(ir * 0.35, -ir * 0.15);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Status 3: Shocked — crackling gold-blue lightning arcs around body
+  if (isShocked) {
+    ctx.save();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2.0;
+    for (let j = 0; j < 2; j++) {
+      const a0 = runTime * 11 + j * Math.PI;
+      const r0 = e.r + 4;
+      ctx.beginPath();
+      ctx.moveTo(e.x + Math.cos(a0) * r0, e.y - 10 + Math.sin(a0) * r0);
+      ctx.lineTo(e.x + Math.cos(a0 + 0.6) * (r0 + 7), e.y - 10 + Math.sin(a0 + 0.6) * (r0 + 7));
+      ctx.lineTo(e.x + Math.cos(a0 + 1.2) * (r0 - 2), e.y - 10 + Math.sin(a0 + 1.2) * (r0 - 2));
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Status 4: Plasma Vulnerable — emerald lock-on crosshair above head
+  if (isPlasmaVuln) {
+    const mx = e.x;
+    const my = e.y - e.r - 28 + Math.sin(runTime * 10) * 2.5;
+    ctx.save();
+    ctx.strokeStyle = '#22ff66';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    safeArc(ctx, mx, my, 8);
+    ctx.moveTo(mx - 12, my); ctx.lineTo(mx - 5, my);
+    ctx.moveTo(mx + 5, my); ctx.lineTo(mx + 12, my);
+    ctx.moveTo(mx, my - 12); ctx.lineTo(mx, my - 5);
+    ctx.moveTo(mx, my + 5); ctx.lineTo(mx, my + 12);
+    ctx.stroke();
+    ctx.restore();
+  }
+};
+
+/* ==================== THREE-ACT INDUSTRIAL ENVIRONMENT TEXTURE CACHES (v6.6 Route B) ==================== */
+const actWallCache = {};
+const actSkyCache = {};
+
+export const getActNumber = (stageObj) => {
+  if (!stageObj) return 1;
+  if (stageObj.act) return stageObj.act;
+  if (stageObj.chapter) return stageObj.chapter;
+  const t = stageObj.theme || 'lava';
+  if (t === 'emp' || t === 'flesh' || t === 'orbital' || t === 'throne') return 2;
+  if (t === 'bone' || t === 'quantum' || t === 'bloodmoon' || t === 'omega') return 3;
+  return 1;
+};
+
+const getActWallTile = (act) => {
+  if (actWallCache[act]) return actWallCache[act];
+  const oc = createOffscreen(128, 64);
+  const c = oc.getContext('2d');
+
+  if (act === 1) {
+    // Act 1 (外圍煉獄鋼廠): Rusted heavy-industrial steel I-beam wall + yellow-black hazard stripes
+    c.fillStyle = '#272326';
+    c.fillRect(0, 0, 128, 64);
+    // Rusted steel plate seams & I-beam ribs
+    c.fillStyle = '#3a2b25';
+    c.fillRect(4, 4, 120, 40);
+    c.fillStyle = '#1b181b';
+    for (let x = 0; x < 128; x += 32) {
+      c.fillRect(x, 0, 6, 46);
+      c.fillStyle = '#5c3c2e';
+      c.fillRect(x + 6, 6, 4, 34);
+      c.fillStyle = '#1b181b';
+    }
+    // Yellow-black industrial hazard stripe along bottom border
+    c.fillStyle = '#facc15';
+    c.fillRect(0, 48, 128, 16);
+    c.fillStyle = '#18181b';
+    for (let x = -16; x < 144; x += 24) {
+      c.beginPath();
+      c.moveTo(x, 64); c.lineTo(x + 12, 64); c.lineTo(x + 24, 48); c.lineTo(x + 12, 48);
+      c.closePath();
+      c.fill();
+    }
+  } else if (act === 2) {
+    // Act 2 (熔岩核心爐): Obsidian masonry wall inlaid with glowing flowing lava conduits
+    c.fillStyle = '#140c10';
+    c.fillRect(0, 0, 128, 64);
+    c.fillStyle = '#23161c';
+    for (let row = 0; row < 2; row++) {
+      for (let col = 0; col < 4; col++) {
+        c.fillRect(col * 32 + (row ? 16 : 2), row * 28 + 2, 28, 24);
+      }
+    }
+    // Glowing molten lava conduit channel
+    c.fillStyle = '#ff4500';
+    c.fillRect(0, 28, 128, 8);
+    c.fillStyle = '#ffab00';
+    c.fillRect(0, 30, 128, 4);
+    c.fillStyle = '#fef08a';
+    for (let x = 8; x < 128; x += 32) c.fillRect(x, 31, 14, 2);
+  } else {
+    // Act 3 (深淵審判殿): Dark-gold & crimson Gothic heavy-industrial wall with glowing judgment runes
+    c.fillStyle = '#180c14';
+    c.fillRect(0, 0, 128, 64);
+    c.fillStyle = '#2a121d';
+    c.fillRect(4, 4, 120, 56);
+    // Ornate dark-gold Gothic arch ribs
+    c.strokeStyle = '#d97706';
+    c.lineWidth = 3;
+    c.strokeRect(2, 2, 124, 60);
+    c.beginPath();
+    c.arc(64, 48, 32, Math.PI, 0);
+    c.stroke();
+    // Glowing crimson-gold judgment rune
+    c.strokeStyle = '#fb7185';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.moveTo(64, 14); c.lineTo(54, 34); c.lineTo(74, 34); c.closePath();
+    c.moveTo(64, 10); c.lineTo(64, 46);
+    c.stroke();
+  }
+
+  actWallCache[act] = oc;
+  return oc;
+};
+
+const getActSkyboxCanvas = (act) => {
+  if (actSkyCache[act]) return actSkyCache[act];
+  const oc = createOffscreen(512, 140);
+  const c = oc.getContext('2d');
+
+  if (act === 1) {
+    // Smoky fiery industrial steel-foundry horizon
+    const g = c.createLinearGradient(0, 0, 0, 140);
+    g.addColorStop(0, '#0f1014');
+    g.addColorStop(0.55, '#2b1b18');
+    g.addColorStop(1, '#5c2614');
+    c.fillStyle = g;
+    c.fillRect(0, 0, 512, 140);
+    // Distant smokestacks & industrial towers
+    c.fillStyle = '#161316';
+    const stacks = [32, 96, 178, 260, 340, 420, 472];
+    for (const sx of stacks) {
+      c.fillRect(sx, 48, 18, 92);
+      c.fillRect(sx - 12, 82, 42, 58);
+      // Furnace fire glow at stack top
+      c.fillStyle = 'rgba(255,109,0,0.45)';
+      c.beginPath(); c.arc(sx + 9, 46, 14, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#161316';
+    }
+  } else if (act === 2) {
+    // Dark-red molten core furnace skybox with heatwave glow
+    const g = c.createLinearGradient(0, 0, 0, 140);
+    g.addColorStop(0, '#14060a');
+    g.addColorStop(0.5, '#3b0d10');
+    g.addColorStop(1, '#7c1d12');
+    c.fillStyle = g;
+    c.fillRect(0, 0, 512, 140);
+    // Vertical glowing magma conduits in distance
+    for (let x = 40; x < 512; x += 96) {
+      c.fillStyle = '#1c0c10';
+      c.fillRect(x - 14, 16, 28, 124);
+      c.fillStyle = 'rgba(255,69,0,0.55)';
+      c.fillRect(x - 4, 24, 8, 116);
+    }
+  } else {
+    // Abyssal rift skybox with crimson-gold Gothic spires
+    const g = c.createLinearGradient(0, 0, 0, 140);
+    g.addColorStop(0, '#090412');
+    g.addColorStop(0.5, '#240b24');
+    g.addColorStop(1, '#4c1124');
+    c.fillStyle = g;
+    c.fillRect(0, 0, 512, 140);
+    // Abyssal rift tear
+    c.strokeStyle = 'rgba(244,63,94,0.65)';
+    c.lineWidth = 4;
+    c.beginPath();
+    c.moveTo(140, 26); c.lineTo(220, 44); c.lineTo(280, 22); c.lineTo(360, 48);
+    c.stroke();
+    // Gothic cathedral spires
+    c.fillStyle = '#140812';
+    for (let x = 24; x < 512; x += 84) {
+      c.beginPath();
+      c.moveTo(x, 140); c.lineTo(x + 18, 34); c.lineTo(x + 36, 140);
+      c.closePath();
+      c.fill();
+    }
+  }
+
+  actSkyCache[act] = oc;
+  return oc;
+};
+
+export const drawActEnvironmentWalls = (ctx, worldW, worldH, stageObj, runTime) => {
+  const act = getActNumber(stageObj);
+  const wallTile = getActWallTile(act);
+  const sky = getActSkyboxCanvas(act);
+
+  // Top industrial skybox horizon strip above northern arena wall
+  ctx.drawImage(sky, 0, -92, worldW, 96);
+
+  // Tiled northern perimeter wall
+  for (let x = 0; x < worldW; x += 128) {
+    ctx.drawImage(wallTile, x, 0, Math.min(128, worldW - x), 42);
+  }
+  // Southern, western, eastern hazard/conduit border trim
+  ctx.strokeStyle = act === 1 ? '#facc15' : act === 2 ? '#ff5722' : '#d97706';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(4, 4, worldW - 8, worldH - 8);
+
+  // Subtle pulsing additive wall accents for Act 2 lava / Act 3 runes
+  if (act === 2) {
+    const pulse = 0.25 + Math.sin(runTime * 4) * 0.1;
+    drawGlowSprite(ctx, worldW * 0.25, 22, 68, '#ff4500', pulse, true);
+    drawGlowSprite(ctx, worldW * 0.75, 22, 68, '#ff4500', pulse, true);
+  } else if (act === 3) {
+    const pulse = 0.24 + Math.sin(runTime * 3.5) * 0.1;
+    drawGlowSprite(ctx, worldW * 0.5, 22, 82, '#f43f5e', pulse, true);
+  }
+};
+
+export const drawActPillar = (ctx, p, stageObj) => {
+  const act = getActNumber(stageObj);
+  // Ground shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.48)';
+  ctx.fillRect(p.x + 10, p.y + 12, p.w, p.h);
+
+  // Front vertical face
+  const fy = p.y + p.h - p.zH;
+  ctx.fillStyle = act === 1 ? '#272326' : act === 2 ? '#1c1015' : '#220e18';
+  ctx.fillRect(p.x, fy, p.w, p.zH);
+
+  // Act-specific pillar front detail
+  if (act === 1) {
+    // Rusted steel rivets + yellow-black hazard bar
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(p.x + 4, fy + p.zH - 12, p.w - 8, 8);
+    ctx.fillStyle = '#18181b';
+    for (let sx = p.x + 6; sx < p.x + p.w - 10; sx += 14) {
+      ctx.fillRect(sx, fy + p.zH - 12, 6, 8);
+    }
+  } else if (act === 2) {
+    // Obsidian pillar with glowing vertical magma conduit
+    ctx.fillStyle = '#ff4500';
+    ctx.fillRect(p.x + p.w * 0.5 - 4, fy + 6, 8, p.zH - 12);
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(p.x + p.w * 0.5 - 1.5, fy + 8, 3, p.zH - 16);
+  } else {
+    // Dark-gold & crimson Gothic industrial column with glowing rune
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(p.x + 3, fy + 3, p.w - 6, p.zH - 6);
+    ctx.fillStyle = '#fb7185';
+    ctx.fillRect(p.x + p.w * 0.5 - 3, fy + 10, 6, p.zH - 20);
+  }
+
+  // Top cap
+  ctx.fillStyle = act === 1 ? '#3b3336' : act === 2 ? '#2c1920' : '#351624';
+  ctx.fillRect(p.x, p.y - p.zH, p.w, p.h);
+  ctx.strokeStyle = act === 1 ? 'rgba(250,204,21,0.42)' : act === 2 ? 'rgba(255,109,0,0.48)' : 'rgba(217,119,6,0.65)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(p.x + 2, p.y - p.zH + 2, p.w - 4, p.h - 4);
+};
+
 
 
