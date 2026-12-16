@@ -1,10 +1,10 @@
-/* ==================== HELLBREAKER 2.5D v6.2 MAIN GAME ENGINE ==================== */
+/* ==================== HELLBREAKER 2.5D v6.4 MAIN GAME ENGINE ==================== */
 import {
   WORLD_W,
   WORLD_H,
   SAVE_KEY,
+  RUN_SAVE_KEY,
   ELEM_META,
-  WEAPONS,
   CHAPTERS,
   STAGES,
   ENDLESS_ARENA,
@@ -12,25 +12,33 @@ import {
   ARMORY_DEFS,
   STYLE_TIERS,
   ENEMY_CONFIGS,
-  WEAPON_MAX_LV,
-  WEAPON_AWAKENINGS,
-  DEFAULT_SUB1_ID,
-  DEFAULT_SUB2_ID,
-  SUB1_DEFS,
-  SUB2_DEFS,
-  DRONE_DEFS,
   INFERNO_AFFIXES,
   BOUNTY_BONUS_PER_UNLOCK,
   BOUNTY_ACHIEVEMENTS,
   DEFAULT_CLASS_ID,
   PLAYER_CLASSES,
-  isMasteryWeapon,
-  MASTERY_DMG_BONUS,
+  SUBWEAPONS,
+  DEFAULT_SUB_LOADOUT,
+  getClassById,
+  getSubweaponById,
+  getClassDefaultSubs,
+  getClassDefaultUlt,
+  isSubCompatible,
   DEFAULT_SETTINGS,
   createDefaultSave
 } from './config.js';
 import { AudioSys } from './audio.js';
-import { Vfx, buildFloorCache, safeArc, drawPlayerMech, drawHologramDecoy, drawSlashWave } from './vfx.js';
+import {
+  Vfx,
+  buildFloorCache,
+  safeArc,
+  drawPlayerMech,
+  drawHologramDecoy,
+  drawSlashWave,
+  drawFirstPersonWeaponOverlay,
+  drawSentryTurret,
+  drawSanctuaryField
+} from './vfx.js';
 import {
   createBossEntity,
   interruptBossSkill,
@@ -44,7 +52,7 @@ import {
   drawBespokeBoss
 } from './bosses.js';
 
-/* ==================== 1. SAVE STATE (BACKWARD-COMPATIBLE MIGRATION) ==================== */
+/* ==================== 1. SAVE STATE (BACKWARD-COMPATIBLE MIGRATION + SINGLE-RUN AUTO-SAVE) ==================== */
 const toFiniteInt = (val, fallback, min = 0, max = Infinity) => {
   if (val === null || val === undefined || val === '' || typeof val === 'boolean') return fallback;
   const n = typeof val === 'number' ? val : Number(val);
@@ -77,18 +85,7 @@ const normalizeSave = (rawObj) => {
   }
   merged.cleared = cleared;
 
-  // Sanitize unlocked weapon IDs (reject invalid/out-of-range IDs instead of clamping)
-  const unlockedSet = new Set([0]);
-  if (Array.isArray(p.unlocked)) {
-    for (const rawId of p.unlocked) {
-      if (rawId === null || rawId === undefined || rawId === '' || typeof rawId === 'boolean') continue;
-      const num = typeof rawId === 'number' ? rawId : Number(rawId);
-      if (Number.isInteger(num) && num >= 0 && num < WEAPONS.length) unlockedSet.add(num);
-    }
-  }
-  merged.unlocked = Array.from(unlockedSet).sort((a, b) => a - b);
-
-  // Sanitize armory upgrades (guard against NaN, negative, or out-of-range values)
+  // Sanitize permanent core upgrades
   const rawUpg = (p.upg && typeof p.upg === 'object' && !Array.isArray(p.upg)) ? p.upg : {};
   const upg = {};
   for (const u of ARMORY_DEFS) {
@@ -96,43 +93,39 @@ const normalizeSave = (rawObj) => {
   }
   merged.upg = upg;
 
-  merged.allUnlock = Boolean(p.allUnlock);
   merged.endlessBestTime = toFiniteInt(p.endlessBestTime, 0, 0, 9999999);
   merged.endlessBestKills = toFiniteInt(p.endlessBestKills, 0, 0, 9999999);
+  merged.difficulty = (p.difficulty === 1) ? 1 : 0;
 
-  // Drones migration
-  const rawDrones = (p.drones && typeof p.drones === 'object' && !Array.isArray(p.drones)) ? p.drones : {};
-  const rawLevels = (rawDrones.levels && typeof rawDrones.levels === 'object' && !Array.isArray(rawDrones.levels)) ? rawDrones.levels : {};
-  const validDroneIds = DRONE_DEFS.map(d => d.id);
-  const levels = {};
-  for (const d of DRONE_DEFS) {
-    levels[d.id] = toFiniteInt(rawLevels[d.id], 0, 0, d.maxLv);
+  // Playable Mech Class migration (supports legacy 'sniper' -> 'ghost', 'vanguard' -> 'tactician')
+  const rawClass = typeof p.playerClass === 'string' ? p.playerClass : DEFAULT_CLASS_ID;
+  const mappedClass = rawClass === 'sniper' ? 'ghost' : (rawClass === 'vanguard' ? 'tactician' : rawClass);
+  const validClassIds = new Set(PLAYER_CLASSES.map(c => c.id));
+  merged.playerClass = validClassIds.has(mappedClass) ? mappedClass : DEFAULT_CLASS_ID;
+
+  // 6-choose-2 Subweapon Loadout
+  const validSubIds = new Set(SUBWEAPONS.map(s => s.id));
+  const rawLoadout = Array.isArray(p.subLoadout) ? p.subLoadout.filter(id => typeof id === 'string' && validSubIds.has(id)) : [];
+  const uniqSubs = Array.from(new Set(rawLoadout)).slice(0, 2);
+  if (uniqSubs.length < 2) {
+    const defaults = getClassDefaultSubs(merged.playerClass);
+    for (const dId of defaults) {
+      if (uniqSubs.length >= 2) break;
+      if (!uniqSubs.includes(dId)) uniqSubs.push(dId);
+    }
   }
-  let equipped = validDroneIds.includes(rawDrones.equipped) ? rawDrones.equipped : null;
-  if (equipped && levels[equipped] <= 0) equipped = null;
-  merged.drones = { equipped, levels };
+  merged.subLoadout = uniqSubs.slice(0, 2);
 
-  // Customizable Subweapon Loadouts migration (v6.2, backward-compatible with legacy saves)
-  const rawSub = (p.subWeapons && typeof p.subWeapons === 'object' && !Array.isArray(p.subWeapons)) ? p.subWeapons : {};
-  const validSub1 = new Set(SUB1_DEFS.map(s => s.id));
-  const validSub2 = new Set(SUB2_DEFS.map(s => s.id));
-  merged.subWeapons = {
-    sub1: (typeof rawSub.sub1 === 'string' && validSub1.has(rawSub.sub1)) ? rawSub.sub1 : DEFAULT_SUB1_ID,
-    sub2: (typeof rawSub.sub2 === 'string' && validSub2.has(rawSub.sub2)) ? rawSub.sub2 : DEFAULT_SUB2_ID
-  };
-
-  // Weapon upgrades & A/B awakening branches migration
-  const rawWUpg = (p.weaponUpg && typeof p.weaponUpg === 'object' && !Array.isArray(p.weaponUpg)) ? p.weaponUpg : {};
-  const rawWBr = (p.weaponBranch && typeof p.weaponBranch === 'object' && !Array.isArray(p.weaponBranch)) ? p.weaponBranch : {};
-  const weaponUpg = {};
-  const weaponBranch = {};
-  for (const w of WEAPONS) {
-    weaponUpg[w.id] = toFiniteInt(rawWUpg[w.id], 0, 0, WEAPON_MAX_LV);
-    const br = rawWBr[w.id];
-    weaponBranch[w.id] = (typeof br === 'string' && br.toUpperCase() === 'B') ? 'B' : 'A';
+  // Per-class 2-choose-1 Ultimate selection
+  const rawUlt = (p.ultChoice && typeof p.ultChoice === 'object' && !Array.isArray(p.ultChoice)) ? p.ultChoice : {};
+  const ultChoice = {};
+  for (const cls of PLAYER_CLASSES) {
+    const validUlts = new Set(cls.ultimates.map(u => u.id));
+    ultChoice[cls.id] = (typeof rawUlt[cls.id] === 'string' && validUlts.has(rawUlt[cls.id]))
+      ? rawUlt[cls.id]
+      : cls.ultimates[0].id;
   }
-  merged.weaponUpg = weaponUpg;
-  merged.weaponBranch = weaponBranch;
+  merged.ultChoice = ultChoice;
 
   // Inferno affixes migration
   const validAffixIds = new Set(INFERNO_AFFIXES.map(a => a.id));
@@ -140,7 +133,7 @@ const normalizeSave = (rawObj) => {
     ? Array.from(new Set(p.affixes.filter(id => typeof id === 'string' && validAffixIds.has(id))))
     : [];
 
-  // Inferno Bounty Gallery migration (v5.6)
+  // Inferno Bounty Gallery migration
   const rawBounties = (p.bounties && typeof p.bounties === 'object' && !Array.isArray(p.bounties)) ? p.bounties : {};
   const rawProg = (rawBounties.progress && typeof rawBounties.progress === 'object' && !Array.isArray(rawBounties.progress)) ? rawBounties.progress : {};
   const validBountyIds = new Set(BOUNTY_ACHIEVEMENTS.map(b => b.id));
@@ -163,17 +156,11 @@ const normalizeSave = (rawObj) => {
     : null;
   merged.bounties = { progress: bountyProgress, unlocked: unlockedList, activeTitle };
 
-  // Mobile Feel & Graphics Quality Settings migration (v5.6)
+  // Mobile Feel & Graphics Quality Settings
   const rawSettings = (p.settings && typeof p.settings === 'object' && !Array.isArray(p.settings)) ? p.settings : {};
   const joySens = Math.round(toFiniteFloat(rawSettings.joySensitivity, DEFAULT_SETTINGS.joySensitivity, 0.6, 1.6) * 10) / 10;
   const dynamicLighting = (typeof rawSettings.dynamicLighting === 'boolean') ? rawSettings.dynamicLighting : DEFAULT_SETTINGS.dynamicLighting;
   merged.settings = { joySensitivity: joySens, dynamicLighting };
-
-  // Playable Mech Class migration (v6.0, backward-compatible with legacy saves)
-  const validClassIds = new Set(PLAYER_CLASSES.map(c => c.id));
-  merged.playerClass = (typeof p.playerClass === 'string' && validClassIds.has(p.playerClass))
-    ? p.playerClass
-    : DEFAULT_CLASS_ID;
 
   return merged;
 };
@@ -188,36 +175,68 @@ try {
 }
 const saveNow = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) {} };
 
-let selStage = 0, difficulty = 0, autoFire = true, bossRushMode = false;
+// Single-run auto-save helpers (Step 1 "繼續進度")
+const loadRunState = () => {
+  try {
+    const raw = localStorage.getItem(RUN_SAVE_KEY);
+    if (!raw) return null;
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== 'object' || !obj.playerClass) return null;
+    return obj;
+  } catch (e) {
+    return null;
+  }
+};
+const clearRunState = () => { try { localStorage.removeItem(RUN_SAVE_KEY); } catch (e) {} };
+const hasRunState = () => Boolean(loadRunState());
+
+let selStage = 0;
+let difficulty = save.difficulty || 0;
+let autoFire = true;
+let bossRushMode = false;
+let selectedMode = 'campaign'; // 'campaign' | 'endless'
+let lobbyStep = 1; // 1..4
+let portraitHintDismissed = false;
 
 /* ==================== 2. CANVAS & THEMED FLOOR PATTERN ==================== */
+let state = 'hub'; // hub, play, rune, pause, result
 const canvas = document.getElementById('gc');
 const ctx = canvas.getContext('2d');
 let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(window.devicePixelRatio || 1, 1.5);
 let floorPattern = null;
 
+const updatePortraitHintVisibility = () => {
+  const el = document.getElementById('portraitHintOverlay');
+  if (!el) return;
+  const isPortrait = window.innerHeight > window.innerWidth;
+  el.classList.toggle('hidden', !(state === 'play' && isPortrait && !portraitHintDismissed));
+};
+
 const resize = () => {
   W = window.innerWidth; H = window.innerHeight;
   canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  updatePortraitHintVisibility();
 };
 window.addEventListener('resize', resize);
 resize();
 
 /* ==================== 3. GAME STATE & SMOOTH CAMERA ==================== */
-let state = 'hub'; // hub, play, rune, pause, result
 let gameMode = 'campaign'; // 'campaign' | 'endless'
 let stageObj = STAGES[0], act = 1, actKills = 0, actQuota = 45, stageCoins = 0, kills = 0, runTime = 0;
 let endlessWave = 0, endlessBossTimer = 60, endlessBossKills = 0, pendingEndlessBoss = null;
 let hitStop = 0, bossWarnTimer = 0, eventBannerTimer = 0, activeEvent = null, bossKillSeq = null;
 let bossKillLocked = false, stageSettled = false;
 let styleTier = 0, styleMeter = 0, barrelTimer = 5, supplyCrateTimer = 9, altarTimer = 16, spawnTimer = 0;
+let autoSaveTimer = 0;
+let avatarHitTimer = 0;
+let ultCutinTimer = 0;
 let cam = { x: 0, y: 0 };
 let player, enemies = [], bullets = [], eBullets = [], pickups = [];
 let zones = [], pillars = [], barrels = [], supplyCrates = [], mines = [], altar = null;
-let droneState = null;
+let turrets = [], sanctuaryFields = [], tacticianDrones = [];
+let tacticianFocusTarget = null;
 let hologram = null;
-let droneState2 = null;
 let huntTimer = 0, orbitalStrikes = [], orbitalCd = 0;
 let slashWaves = [];
 let runRunes = {};
@@ -227,7 +246,6 @@ const MAX_BULLETS = 150;
 const MAX_EBULLETS = 180;
 const MAX_ZONES = 24;
 const MAX_PICKUPS = 90;
-const MAX_AFTERIMAGES = 16;
 const MAX_SLASH_WAVES = 20;
 
 const pushZone = (z) => {
@@ -251,35 +269,54 @@ const pushPickup = (pk) => {
 
 const keys = {};
 let joy = { active: false, id: null, sx: 0, sy: 0, cx: 0, cy: 0, dx: 0, dy: 0 };
+let lookTouch = { active: false, id: null, lastX: 0, lastY: 0, manualTimer: 0 };
 let firing = false, mouse = { x: W / 2, y: H / 2, down: false, active: false };
 
 const fmtTime = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const toast = (msg) => {
   const el = document.getElementById('toast');
+  if (!el) return;
   el.textContent = msg; el.classList.add('show');
   clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('show'), 2200);
 };
 const showBanner = (txt, dur = 3.2) => {
   const el = document.getElementById('eventBanner');
+  if (!el) return;
   el.textContent = txt; el.classList.remove('hidden');
   eventBannerTimer = dur;
 };
-const getUnlockedWeapons = () => save.allUnlock ? WEAPONS.map(w => w.id) : save.unlocked;
 const hasAffix = (id) => Array.isArray(save.affixes) && save.affixes.includes(id);
 const getAffixCoinBonus = () => INFERNO_AFFIXES.reduce((acc, a) => acc + (hasAffix(a.id) ? a.coinBonus : 0), 0);
-const getWeaponLv = (wId) => Math.max(0, Math.min(WEAPON_MAX_LV, (save.weaponUpg && save.weaponUpg[wId]) || 0));
-const getWeaponBranch = (wId) => (getWeaponLv(wId) >= WEAPON_MAX_LV ? ((save.weaponBranch && save.weaponBranch[wId]) || 'A') : null);
-const getWeaponAwakeningId = (wId) => {
-  const br = getWeaponBranch(wId);
-  return br && WEAPON_AWAKENINGS[wId] && WEAPON_AWAKENINGS[wId][br] ? WEAPON_AWAKENINGS[wId][br].id : null;
+
+const saveRunState = () => {
+  if (!player || state === 'hub' || state === 'result' || stageSettled) return;
+  try {
+    const payload = {
+      mode: gameMode,
+      stageIdx: stageObj ? stageObj.id : selStage,
+      act,
+      actKills,
+      actQuota,
+      stageCoins,
+      kills,
+      runTime,
+      endlessWave,
+      endlessBossTimer,
+      endlessBossKills,
+      difficulty,
+      playerClass: player.classId,
+      subLoadout: [...player.subLoadout],
+      ultId: player.ultId,
+      hp: Math.max(1, Math.round(player.hp)),
+      maxHp: player.maxHp,
+      shield: Math.round(player.shield || 0),
+      maxShield: player.maxShield || 0,
+      runRunes: { ...runRunes }
+    };
+    localStorage.setItem(RUN_SAVE_KEY, JSON.stringify(payload));
+  } catch (e) {}
 };
-const getEquippedDrone = () => {
-  if (!save.drones || !save.drones.equipped) return null;
-  const def = DRONE_DEFS.find(d => d.id === save.drones.equipped);
-  if (!def) return null;
-  const lv = (save.drones.levels && save.drones.levels[def.id]) || 0;
-  return lv > 0 ? { def, lv } : null;
-};
+
 /* ==================== 2.5 INFERNO BOUNTY GALLERY & PERMANENT STAT BONUSES ==================== */
 const getBountyBonus = () => {
   const count = (save.bounties && Array.isArray(save.bounties.unlocked)) ? save.bounties.unlocked.length : 0;
@@ -346,24 +383,19 @@ const recordBountyProgress = (id, value, mode = 'add', persistNow = false) => {
 };
 
 const syncCollectionBounties = () => {
-  const awakenedCount = WEAPONS.filter(w => getWeaponLv(w.id) >= WEAPON_MAX_LV).length;
-  recordBountyProgress('allAwaken', awakenedCount, 'max', true);
+  const totalUpg = Object.values(save.upg || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+  recordBountyProgress('coreMax', totalUpg, 'max', true);
   const clearedCount = Object.keys(save.cleared || {}).length;
   recordBountyProgress('campaignClear', clearedCount, 'max', true);
   if (save.endlessBestTime > 0) recordBountyProgress('endlessSurvive', save.endlessBestTime, 'max', false);
 };
 
-const getPlayerClass = () => PLAYER_CLASSES.find(c => c.id === (player && player.classId ? player.classId : save.playerClass)) || PLAYER_CLASSES[0];
+const getPlayerClass = () => getClassById(player && player.classId ? player.classId : save.playerClass);
 const getCdrMult = () => Math.max(0.36, (1 - save.upg.cdr * 0.06) * (runRunes.cdr ? 0.8 : 1) * getPlayerClass().cdrMult);
 const getDmgMult = () => (1 + save.upg.dmg * 0.12 + getBountyBonus().dmg) * (runRunes.dmg ? 1.22 : 1) * (hasAffix('glassCannon') ? 2.0 : 1) * (player && player.frenzyTime > 0 ? 1.3 : 1) * getPlayerClass().dmgMult;
 const getShredMult = () => (runRunes.shred ? 1.45 : 1) * getPlayerClass().shredMult;
 const getStyle = () => STYLE_TIERS[styleTier];
-const isMastery = (wId) => Boolean(player) && isMasteryWeapon(getPlayerClass(), wId);
-const getMasteryDmgMult = (wId) => (isMastery(wId) ? 1 + MASTERY_DMG_BONUS : 1);
-const getElemComboMult = () => {
-  const c = getPlayerClass();
-  return c.elemComboMult * (c.masteryElemBonus && player && isMasteryWeapon(c, player.wIdx) ? 1 + c.masteryElemBonus : 1);
-};
+const getElemComboMult = () => 1.0;
 const getRampBonus = () => (player && player.classId === 'berserker' ? Math.min(0.40, (player.killStacks || 0) * 0.08) : 0);
 
 // Hunter's Mark (Ghost Sniper): lock the highest-HP enemy; marked hits always crit and pierce
@@ -376,22 +408,10 @@ const applyHuntMark = () => {
   }
   if (best) {
     best.huntMark = true;
-    Vfx.addText(best.x, best.y - 40, '🎯 獵殺標記', '#ff5252', 14);
-    Vfx.addShockwave(best.x, best.y, best.r + 26, '#ff5252', { lineWidth: 3, life: 0.3 });
+    Vfx.addText(best.x, best.y - 40, '🎯 獵殺標記', '#22ff66', 14);
+    Vfx.addShockwave(best.x, best.y, best.r + 26, '#22ff66', { lineWidth: 3, life: 0.3 });
   }
   return best;
-};
-
-// Aegis Tactician: Orbital Laser Bombardment (delayed strike with ground warning ring)
-const triggerOrbitalLaser = (tx, ty, force = false) => {
-  if (!player || player.classId !== 'vanguard') return false;
-  if (!force && orbitalCd > 0) return false;
-  if (orbitalStrikes.length >= 4) return false;
-  orbitalCd = 2.5;
-  orbitalStrikes.push({ x: tx, y: ty, t: 0.55, r: 115, dmg: 150 * getDmgMult() });
-  Vfx.addShockwave(tx, ty, 115, '#34d399', { lineWidth: 3, life: 0.55 });
-  Vfx.addText(tx, ty - 34, '🛰️ 軌道雷射轟炸！', '#6ee7b7', 14);
-  return true;
 };
 
 const addStyle = (pts) => {
@@ -400,7 +420,7 @@ const addStyle = (pts) => {
     styleMeter = Math.min(99, styleMeter - 100);
     styleTier++;
     const el = document.getElementById('styleRank');
-    el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop');
+    if (el) { el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); }
   }
   if (styleTier === 5) {
     styleMeter = Math.min(100, styleMeter);
@@ -409,92 +429,76 @@ const addStyle = (pts) => {
   AudioSys.setTempoBoost(styleTier >= 5 ? 1.22 : styleTier >= 4 ? 1.12 : 1.0);
 };
 
-const initDroneForRun = () => {
-  droneState2 = null;
-  let eq = getEquippedDrone();
-  const isTactician = Boolean(player) && player.classId === 'vanguard';
-  // Aegis Tactician always deploys 2 drones: main selected drone (fallback Vulcan Lv.1) + Prism sub-drone
-  if (isTactician) {
-    droneState2 = { id: 'prism', x: player.x + 42, y: player.y - 24, ang: 0, fireCd: 0.5, muzzle: 0, overloadTimer: 0 };
-    if (!eq) eq = { def: DRONE_DEFS.find(d => d.id === 'vulcan'), lv: 1 };
+// Tactician Winged Drones (2 permanent + 4 extra during Swarm Protocol = 6 total)
+const syncTacticianDrones = () => {
+  if (!player || player.classId !== 'tactician') {
+    tacticianDrones = [];
+    return;
   }
-  if (!eq) { droneState = null; return; }
-  const { def, lv } = eq;
-  if (def.id === 'vulcan') {
-    droneState = { id: 'vulcan', def, lv, x: player.x - 42, y: player.y - 24, ang: player.ang, fireCd: 0.4, muzzle: 0, overloadTimer: 0, overloadPulseCd: 0 };
-  } else if (def.id === 'medic') {
-    const cdMax = Math.max(8, 15 - (lv - 1) * 1.2);
-    droneState = { id: 'medic', def, lv, x: player.x - 42, y: player.y - 24, ang: 0, cdMax, cd: cdMax, overloadTimer: 0, overloadPulseCd: 0 };
-  } else if (def.id === 'aegis') {
-    const cdMax = Math.max(9, 18 - (lv - 1) * 1.5);
-    droneState = { id: 'aegis', def, lv, x: player.x - 42, y: player.y - 24, ang: 0, cdMax, cd: 0, shieldReady: true, overloadTimer: 0, overloadPulseCd: 0 };
-  } else {
-    droneState = null;
+  const desired = (player.swarmTimer || 0) > 0 ? 6 : 2;
+  while (tacticianDrones.length < desired) {
+    const idx = tacticianDrones.length;
+    tacticianDrones.push({
+      id: idx,
+      x: player.x + Math.cos(idx * 1.2) * 44,
+      y: player.y + Math.sin(idx * 1.2) * 36,
+      ang: player.ang,
+      fireCd: 0.18 + (idx % 3) * 0.08,
+      muzzle: 0,
+      extra: idx >= 2
+    });
+  }
+  if (tacticianDrones.length > desired) {
+    tacticianDrones.length = desired;
   }
 };
 
-const fireAegisEmpWave = () => {
-  if (!player || !droneState) return 0;
-  const empR = 175 + (droneState.lv - 1) * 12;
-  let clearedBullets = 0;
-  for (let i = eBullets.length - 1; i >= 0; i--) {
-    const eb = eBullets[i];
-    if (Math.hypot(eb.x - player.x, eb.y - player.y) <= empR) {
-      Vfx.addBurst(eb.x, eb.y, '#00e5ff', 3, 120);
-      eBullets.splice(i, 1);
-      clearedBullets++;
-    }
-  }
-  const empDmg = (22 + (droneState.lv - 1) * 8) * getDmgMult();
-  for (const e of [...enemies]) {
-    const dist = Math.hypot(e.x - player.x, e.y - player.y);
-    if (dist <= empR + e.r) {
-      if (e.type !== 'boss') {
-        const ang = Math.atan2(e.y - player.y, e.x - player.x);
-        moveWithWallSlide(e, Math.cos(ang) * 42, Math.sin(ang) * 42);
-      }
-      damageEnemy(e, empDmg, -1, 'drone', 2.0, null, null, 'volt');
-    }
-  }
-  Vfx.addShockwave(player.x, player.y, empR, '#00e5ff', { lineWidth: 5, life: 0.3 });
-  Vfx.addExplosionGlow(player.x, player.y, '#00e5ff', empR * 0.85, 0.2);
-  return clearedBullets;
+// HUD Helmet Avatar & 0.4s Ultimate Cut-in
+const syncHudAvatarStyle = (cls) => {
+  const av = document.getElementById('hudAvatar');
+  if (!av || !cls) return;
+  av.style.backgroundImage = `url('${cls.portrait}')`;
+  av.style.backgroundPosition = cls.avatarPos || '46% 24%';
+  av.style.backgroundSize = cls.avatarSize || '420%';
+  av.style.borderColor = cls.col;
+  av.classList.remove('hit', 'low-hp', 'ult-ready');
 };
 
-const triggerDroneOverload = () => {
-  if (!droneState || !player) return false;
-  const ovDur = Math.round(4.0 * getPlayerClass().droneOverloadMult * 10) / 10;
-  droneState.overloadTimer = ovDur;
-  droneState.overloadPulseCd = 0;
-  if (droneState2) droneState2.overloadTimer = ovDur;
-  recordBountyProgress('droneOverload', 1, 'add', true);
-  if (droneState.id === 'vulcan') {
-    droneState.fireCd = 0;
-    Vfx.addShockwave(droneState.x, droneState.y, 92, '#ff9100', { lineWidth: 4.5, life: 0.28 });
-    Vfx.addText(droneState.x, droneState.y - 26, `🔥 火神狂暴超載 ${ovDur}s!`, '#ffe600', 14);
-  } else if (droneState.id === 'medic') {
-    Vfx.addShockwave(player.x, player.y, 115, '#4ade80', { lineWidth: 4.5, life: 0.32 });
-    Vfx.addText(droneState.x, droneState.y - 26, `💚 持續回血光環 ${ovDur}s!`, '#4ade80', 14);
-  } else if (droneState.id === 'aegis') {
-    fireAegisEmpWave();
-    droneState.overloadPulseCd = 0.85;
-    Vfx.addText(droneState.x, droneState.y - 26, `🛡️ 電磁衝擊波 ${ovDur}s!`, '#00e5ff', 14);
-  }
-  return true;
+const triggerUltCutin = (cls, ultDef) => {
+  const wrap = document.getElementById('ultCutin');
+  const img = document.getElementById('ultCutinImg');
+  const nameEl = document.getElementById('ultCutinName');
+  if (!wrap || !img || !nameEl) return;
+  wrap.style.setProperty('--cutin-col', (ultDef && ultDef.col) || cls.col);
+  img.style.backgroundImage = `url('${cls.portrait}')`;
+  img.style.backgroundPosition = cls.cutinPos || '46% 25%';
+  nameEl.textContent = `${ultDef ? ultDef.ico + ' ' + ultDef.name : cls.name}`;
+  wrap.classList.remove('hidden');
+  wrap.style.animation = 'none';
+  void wrap.offsetWidth;
+  wrap.style.animation = '';
+  ultCutinTimer = 0.42;
 };
 
-const getSub1Def = () => {
-  const id = (save.subWeapons && save.subWeapons.sub1) || DEFAULT_SUB1_ID;
-  return SUB1_DEFS.find(s => s.id === id) || SUB1_DEFS[0];
+const getSubDefForSlot = (slotIdx) => {
+  const list = (player && player.subLoadout) ? player.subLoadout : (save.subLoadout || DEFAULT_SUB_LOADOUT);
+  return getSubweaponById(list[slotIdx] || DEFAULT_SUB_LOADOUT[slotIdx]);
 };
-const getSub2Def = () => {
-  const id = (save.subWeapons && save.subWeapons.sub2) || DEFAULT_SUB2_ID;
-  return SUB2_DEFS.find(s => s.id === id) || SUB2_DEFS[0];
+
+const getActiveUltDef = (cls, ultIdOverride = null) => {
+  const c = cls || getPlayerClass();
+  const id = ultIdOverride || (player && player.ultId) || (save.ultChoice && save.ultChoice[c.id]) || getClassDefaultUlt(c.id);
+  return c.ultimates.find(u => u.id === id) || c.ultimates[0];
 };
-const syncSubBtnLabels = () => {
-  const s1 = getSub1Def(), s2 = getSub2Def();
+
+const syncCombatBtnLabels = () => {
+  const s1 = getSubDefForSlot(0);
+  const s2 = getSubDefForSlot(1);
+  const cls = getPlayerClass();
+  const ult = getActiveUltDef(cls);
   const b1 = document.getElementById('btnSub1');
   const b2 = document.getElementById('btnSub2');
+  const bUlt = document.getElementById('btnUlt');
   if (b1) {
     const lbl = b1.querySelector('.lbl');
     if (lbl) lbl.innerHTML = s1.btnLabel;
@@ -505,69 +509,114 @@ const syncSubBtnLabels = () => {
     if (lbl) lbl.innerHTML = s2.btnLabel;
     b2.style.borderColor = s2.col;
   }
+  if (bUlt) {
+    const lbl = bUlt.querySelector('.lbl');
+    if (lbl) lbl.innerHTML = `${ult.ico}<br>大絕`;
+    bUlt.style.borderColor = ult.col || cls.col;
+  }
 };
 
-const startGame = (mode, idx = 0) => {
+const startGame = (mode, idx = 0, restoredRun = null) => {
   AudioSys.init();
-  gameMode = mode;
-  stageObj = mode === 'endless' ? ENDLESS_ARENA : STAGES[idx];
-  if (mode === 'campaign') selStage = idx;
+  gameMode = restoredRun ? restoredRun.mode : mode;
+  const stageIdx = restoredRun ? (restoredRun.stageIdx || 0) : idx;
+  stageObj = gameMode === 'endless' ? ENDLESS_ARENA : (STAGES[stageIdx] || STAGES[0]);
+  if (gameMode === 'campaign') selStage = stageObj.id;
+  if (restoredRun && typeof restoredRun.difficulty === 'number') difficulty = restoredRun.difficulty;
+
   floorPattern = buildFloorCache(ctx, stageObj);
   pillars = stageObj.obs.map(o => ({ x: o[0], y: o[1], w: o[2], h: o[3], zH: 38 }));
-  const cls = PLAYER_CLASSES.find(c => c.id === save.playerClass) || PLAYER_CLASSES[0];
+
+  const cls = getClassById(restoredRun ? restoredRun.playerClass : save.playerClass);
+  const subLoadout = restoredRun && Array.isArray(restoredRun.subLoadout) && restoredRun.subLoadout.length === 2
+    ? [...restoredRun.subLoadout]
+    : [...(save.subLoadout || getClassDefaultSubs(cls.id))];
+  const ultId = (restoredRun && restoredRun.ultId)
+    || (save.ultChoice && save.ultChoice[cls.id])
+    || getClassDefaultUlt(cls.id);
+
   const baseMaxHp = 120 + save.upg.tier * 25 + getBountyBonus().hp;
-  const maxHp = Math.max(40, Math.round(baseMaxHp * cls.hpMult));
-  const maxShield = cls.shieldRatio > 0 ? Math.round(maxHp * cls.shieldRatio) : (cls.id === 'berserker' ? Math.round(maxHp * 0.25) : 0);
+  const maxHp = restoredRun ? Math.max(40, restoredRun.maxHp || Math.round(baseMaxHp * cls.hpMult)) : Math.max(40, Math.round(baseMaxHp * cls.hpMult));
+  const maxShield = cls.shieldRatio > 0 ? Math.round(maxHp * cls.shieldRatio) : 0;
+
   player = {
     x: WORLD_W / 2, y: WORLD_H - 200, r: 18, vx: 0, vy: 0, ang: -Math.PI / 2,
-    classId: cls.id, hp: maxHp, maxHp,
-    shield: cls.id === 'berserker' ? 0 : maxShield, maxShield, shieldDelay: 0, shieldRecharging: false,
-    noShieldRegen: cls.id === 'berserker', killStacks: 0, stackTimer: 0, meteors: 0,
-    wIdx: getUnlockedWeapons()[0] || 0, quickDrawTimer: 0, gatlingSpin: 0,
+    classId: cls.id,
+    subLoadout,
+    ultId,
+    hp: restoredRun ? Math.min(maxHp, Math.max(1, restoredRun.hp || maxHp)) : maxHp,
+    maxHp,
+    shield: restoredRun ? Math.min(maxShield, restoredRun.shield || 0) : maxShield,
+    maxShield,
+    shieldDelay: 0, shieldRecharging: false,
+    killStacks: 0, stackTimer: 0, meteors: 0,
+    shotCounter: 0,
     fireCd: 0, bladeCd: 0, bladeSwing: 0,
-    dashCd: 0, dashMax: 1.8 * cls.cdrMult, dashTime: 0, dashHitSet: new Set(), invuln: 0, grazeCd: 0,
-    sub1Cd: 0, sub1Max: 4.0 * cls.cdrMult, sub2Cd: 0, sub2Max: 12.0 * cls.cdrMult, ultCd: 8.0 * cls.cdrMult, ultMax: 40.0 * cls.cdrMult,
-    ovTime: 0, berserk: 0, frenzyTime: 0, muzzle: 0, webSlow: 0, afterimages: [], inAltar: false
+    dashCd: 0, dashMax: 2.5 * getCdrMult(), dashTime: 0, dashHitSet: new Set(), invuln: 0, grazeCd: 0,
+    sub1Cd: 0, sub1Max: getSubweaponById(subLoadout[0]).cd * getCdrMult(),
+    sub2Cd: 0, sub2Max: getSubweaponById(subLoadout[1]).cd * getCdrMult(),
+    ultCd: 10.0 * getCdrMult(), ultMax: 38.0 * getCdrMult(),
+    ovTime: 0, whirlwindTimer: 0, whirlwindTick: 0, bloodrageTimer: 0, swarmTimer: 0,
+    berserk: 0, frenzyTime: 0, muzzle: 0, webSlow: 0, afterimages: [], inAltar: false
   };
   cam.x = Math.max(0, Math.min(WORLD_W - W, player.x - W / 2));
   cam.y = Math.max(0, Math.min(WORLD_H - H, player.y - H / 2));
   joy.active = false; joy.id = null; joy.dx = 0; joy.dy = 0;
+  lookTouch.active = false; lookTouch.id = null; lookTouch.manualTimer = 0;
   firing = false; mouse.down = false;
 
   enemies = []; bullets = []; eBullets = []; pickups = [];
   zones = []; barrels = []; supplyCrates = []; mines = []; altar = null;
+  turrets = []; sanctuaryFields = []; tacticianDrones = []; tacticianFocusTarget = null;
   hologram = null; slashWaves = [];
   huntTimer = cls.huntMarkInterval || 0; orbitalStrikes = []; orbitalCd = 0;
-  initDroneForRun();
+  syncTacticianDrones();
   Vfx.reset();
   Vfx.initAmbient(stageObj.theme, W, H);
-  runRunes = {}; act = 1; actKills = 0; actQuota = 45; stageCoins = 0; kills = 0; runTime = 0;
-  endlessWave = 0; endlessBossTimer = 60; endlessBossKills = 0; pendingEndlessBoss = null;
+
+  runRunes = restoredRun && restoredRun.runRunes ? { ...restoredRun.runRunes } : {};
+  act = restoredRun ? (restoredRun.act || 1) : 1;
+  actKills = restoredRun ? (restoredRun.actKills || 0) : 0;
+  actQuota = restoredRun ? (restoredRun.actQuota || 45) : 45;
+  stageCoins = restoredRun ? (restoredRun.stageCoins || 0) : 0;
+  kills = restoredRun ? (restoredRun.kills || 0) : 0;
+  runTime = restoredRun ? (restoredRun.runTime || 0) : 0;
+  endlessWave = restoredRun ? (restoredRun.endlessWave || 0) : 0;
+  endlessBossTimer = restoredRun ? (restoredRun.endlessBossTimer || 60) : 60;
+  endlessBossKills = restoredRun ? (restoredRun.endlessBossKills || 0) : 0;
+  pendingEndlessBoss = null;
+
   hitStop = 0; bossWarnTimer = 0; activeEvent = null; eventBannerTimer = 0; bossKillSeq = null;
   bossKillLocked = false; stageSettled = false; lastBountySaveKills = 0;
+  avatarHitTimer = 0; ultCutinTimer = 0; autoSaveTimer = 2.0;
   styleTier = 0; styleMeter = 0; barrelTimer = 4; supplyCrateTimer = 14; altarTimer = 14; spawnTimer = 0;
   state = 'play';
 
   document.getElementById('hubOverlay').classList.add('hidden');
+  document.getElementById('armoryOverlay').classList.add('hidden');
   document.getElementById('pauseOverlay').classList.add('hidden');
   document.getElementById('resultOverlay').classList.add('hidden');
   document.getElementById('hud').classList.remove('hidden');
   document.getElementById('bossBarWrap').classList.add('hidden');
   document.getElementById('bossWarning').classList.add('hidden');
+  document.getElementById('ultCutin').classList.add('hidden');
+
   const clsTag = document.getElementById('hudClassTag');
   if (clsTag) {
-    clsTag.textContent = `${cls.ico} ${cls.name}（${cls.role}）`;
+    clsTag.textContent = `${cls.ico} ${cls.name}`;
     clsTag.style.borderColor = cls.col;
     clsTag.style.color = cls.col;
   }
-  syncSubBtnLabels();
-  renderWeaponBar();
+  syncHudAvatarStyle(cls);
+  syncCombatBtnLabels();
+  updatePortraitHintVisibility();
   updateHUD();
   spawnBarrel(); spawnBarrel();
   spawnSupplyCrate();
+  saveRunState();
 
   // Boss Rush Direct Trial Mode!
-  if (mode === 'campaign' && bossRushMode) {
+  if (gameMode === 'campaign' && bossRushMode && !restoredRun) {
     act = 4; updateActLabel();
     bossWarnTimer = 1.6;
     document.getElementById('bossWarnTitle').textContent = '⚠ BOSS WARNING ⚠';
@@ -579,8 +628,10 @@ const startGame = (mode, idx = 0) => {
     spawnPortalPack(hasAffix('doubleHorde') ? 12 : 10);
     AudioSys.setTempoBoost(1.0);
     const battleTracks = [1, 3, 4, 5, 1, 4, 3, 5, 4, 3, 5, 1];
-    AudioSys.setTrack(mode === 'endless' ? 3 : (battleTracks[stageObj.id] ?? 1));
-    if (save.affixes && save.affixes.length > 0) {
+    AudioSys.setTrack(gameMode === 'endless' ? 3 : (battleTracks[stageObj.id] ?? 1));
+    if (restoredRun) {
+      showBanner(`▶ 已恢復進度：${stageObj.name}（階段 ${act}/4）`, 2.8);
+    } else if (save.affixes && save.affixes.length > 0) {
       const pct = Math.round(getAffixCoinBonus() * 100);
       showBanner(`🔥 煉獄詞綴已啟動（${save.affixes.length} 項 ｜ 魂幣 +${pct}%）`, 3.0);
     }
@@ -749,241 +800,166 @@ const findNearestEnemy = (maxD = 820) => {
   return best;
 };
 
-const switchWeapon = (idx) => {
-  if (!player || player.wIdx === idx) return;
-  player.wIdx = idx;
-  player.quickDrawTimer = 2.0;
-  player.gatlingSpin = 0;
-  AudioSys.sfx('swap'); addStyle(5);
-  const qdPct = Math.round((0.35 + getPlayerClass().quickDrawExtra) * 100);
-  Vfx.addText(player.x, player.y - 34, `⚡快拔 +${qdPct}%!`, '#ffe600', 15);
-  Vfx.addBurst(player.x, player.y, '#ffd000', 8, 150);
-  renderWeaponBar();
-  if (player.classId === 'vanguard') {
-    const tg = findNearestEnemy(900);
-    triggerOrbitalLaser(tg ? tg.x : player.x + Math.cos(player.ang) * 260, tg ? tg.y : player.y + Math.sin(player.ang) * 260);
-  }
-};
-
-const cycleWeapon = () => {
-  const unlocked = getUnlockedWeapons();
-  if (unlocked.length <= 1) { toast('解鎖更多武器（或至軍械庫點全解鎖）即可觸發快拔連攜！'); return; }
-  const curPos = unlocked.indexOf(player.wIdx);
-  switchWeapon(unlocked[(curPos + 1) % unlocked.length]);
-};
-
+// Fixed Signature Primary Weapon per Class (主武器全程不下場)
 const firePrimary = () => {
-  if (bullets.length >= 150) return;
-  const w = WEAPONS[player.wIdx];
+  if (!player || bullets.length >= MAX_BULLETS) return;
   const cls = getPlayerClass();
-  const ov = player.ovTime > 0;
-  const wLv = getWeaponLv(w.id);
-  const awk = getWeaponAwakeningId(w.id);
+  const pri = cls.primary;
   const hpRatio = player.hp / Math.max(1, player.maxHp);
   const bloodBonus = runRunes.bloodRage ? (1 - hpRatio) * 0.6 : 0;
   const rofBonus = 1 + getStyle().rof + bloodBonus + (player.inAltar ? 0.5 : 0);
   const rampBonus = getRampBonus();
-  let cdMult = (runRunes.rof ? 0.75 : 1) / (1 + rampBonus) * (player.berserk > 0 ? 0.58 : 1) * (player.frenzyTime > 0 ? 0.52 : 1) * (ov ? 0.72 : 1) / rofBonus;
-  if (w.spinup) {
-    const spinStep = awk === 'twinRotary' ? 0.16 : 0.12;
-    player.gatlingSpin = Math.min(1.0, (player.gatlingSpin || 0) + spinStep);
-    const spinBoost = awk === 'twinRotary' ? 1.45 : 1.20;
-    cdMult /= (1 + player.gatlingSpin * spinBoost);
-  }
-  if (awk === 'homingNeedles') cdMult *= 0.85;
-  else if (awk === 'railSniper') cdMult *= 1.15;
-  else if (awk === 'megaOrb') cdMult *= 1.35;
-  else if (awk === 'binaryCollapse') cdMult *= 0.78;
-  else if (awk === 'chronoPulse') cdMult *= 0.78;
-  player.fireCd = Math.max(0.04, w.cd * cdMult);
-  player.muzzle = 0.06;
+  const ovGhost = cls.id === 'ghost' && player.ovTime > 0;
+  const bloodrage = cls.id === 'berserker' && player.bloodrageTimer > 0;
 
-  const qdBonus = 0.35 + cls.quickDrawExtra;
-  const qdMult = player.quickDrawTimer > 0 ? (1 + qdBonus) : 1.0;
-  const wLvMult = 1 + wLv * 0.10;
-  const masteryMult = getMasteryDmgMult(w.id);
-  let dmg = w.dmg * wLvMult * getDmgMult() * (ov ? 1.42 : 1) * qdMult * masteryMult;
-  let count = (ov && w.id === 0 ? 8 : w.pellets) + (ov && w.id !== 0 && w.pellets === 1 ? 1 : 0);
-  const projMastery = (cls.masteryProjBonus && masteryMult > 1) ? 1 + cls.masteryProjBonus : 1;
-  let spd = w.spd * cls.projSpdMult * projMastery;
-  let range = w.range * cls.rangeMult * projMastery;
-  let spread = (ov && count > 1 ? Math.max(0.18, w.spread * 1.2) : w.spread);
-  let col = ov ? '#ffe600' : w.col;
-  let r = w.bfg ? (ov ? 20 : 15) : w.bladeWave ? (ov ? 22 : 18) : w.gravityCannon ? (ov ? 15 : 12) : (w.pierce ? (ov ? 9 : 6) : 5);
-  let pierce = (w.pierce || (ov && (w.id === 1 || w.id === 2 || w.id === 4)) ? 8 : 0);
-  let blast = w.blast || (ov && w.id === 0 ? 55 : 0);
-  let slow = w.slow || 0;
-  let pool = Boolean(w.pool);
-  let bfg = Boolean(w.bfg);
-  let kb = w.kb || 0;
-  let homing = Boolean(w.swarm);
-  let swarm = Boolean(w.swarm);
-  let bladeWave = Boolean(w.bladeWave);
-  let sliceBullets = Boolean(w.sliceBullets);
-  let sliceRadius = w.bladeWave ? 38 : 0;
-  let gravityCannon = Boolean(w.gravityCannon);
-  let collapseR = w.gravityCannon ? 148 : 0;
-  let collapseDmgMult = w.gravityCannon ? 1.1 : 0;
-  let collapseCryo = false;
-  let shieldMult = 1.0;
-  let ignoreBlock = false;
-  let extraCrit = 0;
-  let firePool = false;
-  let shatter = false;
-  let cluster = false;
-  let chainArc = 0;
-  let gravityWell = false;
-  let sniperBlast = 0;
-  let poolR = ov ? 110 : 68;
-  let poolLife = 3.2;
-  let poolDmgMult = 0.55;
-  let parallelOffsets = null;
+  let cdMult = (runRunes.rof ? 0.75 : 1) / (1 + rampBonus)
+    * (player.berserk > 0 ? 0.58 : 1)
+    * (player.frenzyTime > 0 ? 0.52 : 1)
+    * (ovGhost ? 0.58 : 1)
+    * (bloodrage ? 0.50 : 1)
+    / rofBonus;
+  player.fireCd = Math.max(0.06, pri.cd * cdMult);
+  player.muzzle = 0.07;
 
-  // Apply 12 Weapons x A / B Awakening Branches
-  if (awk === 'dragonsBreath') {
-    count = ov ? 10 : 8; spread = 0.48; firePool = true; col = '#ff7043';
-  } else if (awk === 'heavySlug') {
-    count = 1; dmg *= 3.6; spd *= 1.45; range *= 1.65; spread = 0.01;
-    pierce = Math.max(pierce, 2); r = 9; shieldMult = 2.4; ignoreBlock = true; col = '#ffab00';
-  } else if (awk === 'burstVolley') {
-    count = ov ? 4 : 3; spread = 0.22; dmg *= 0.72;
-  } else if (awk === 'homingNeedles') {
-    dmg *= 1.45; homing = true; shieldMult = 1.45; col = '#67e8f9';
-  } else if (awk === 'frostShatter') {
-    shatter = true; col = '#a5f3fc';
-  } else if (awk === 'cryoLance') {
-    count = 1; dmg *= 2.2; spd *= 1.4; range *= 1.5; pierce = Math.max(pierce, 6); slow = 4.5; r = 8; spread = 0.01; col = '#38bdf8';
-  } else if (awk === 'acidDeluge') {
-    pool = true; poolR = ov ? 150 : 112; poolLife = 5.5; poolDmgMult = 0.78;
-  } else if (awk === 'corrosiveNova') {
-    pool = false; blast = 118; dmg *= 1.75; shieldMult = 1.9; r = 8; col = '#a3e635';
-  } else if (awk === 'twinRail') {
-    count = 2; dmg *= 0.72; pierce = 10; parallelOffsets = [-14, 14]; spread = 0; col = '#a855f7';
-  } else if (awk === 'railSniper') {
-    count = 1; dmg *= 1.85; extraCrit = 0.35; sniperBlast = 110; r = 9; col = '#f0abfc';
-  } else if (awk === 'clusterRocket') {
-    cluster = true;
-  } else if (awk === 'thermobaric') {
-    blast = 175; dmg *= 1.55; firePool = true; r = 8; col = '#ff5722';
-  } else if (awk === 'chainArc') {
-    chainArc = 3; col = '#00e5ff';
-  } else if (awk === 'megaOrb') {
-    count = 1; spd *= 0.68; r = 16; blast = 155; dmg *= 2.1; col = '#7dd3fc';
-  } else if (awk === 'gravityWell') {
-    gravityWell = true; r = ov ? 22 : 17;
-  } else if (awk === 'binaryCollapse') {
-    count = 2; spd *= 1.75; dmg *= 0.75; blast = 125; r = 11; spread = 0; col = '#f0abfc';
-  } else if (awk === 'incendiaryBelt') {
-    dmg *= 1.28; shieldMult = 1.35; firePool = (player.gatlingSpin || 0) >= 0.45; col = '#ff5722';
-  } else if (awk === 'twinRotary') {
-    count = 2; parallelOffsets = [-9, 9]; dmg *= 0.72; spread = 0.06; col = '#ffd000';
-  } else if (awk === 'phantomCrescent') {
-    count = 3; spread = 0.36; dmg *= 0.76; sliceRadius = 46; col = '#67e8f9';
-  } else if (awk === 'voidCleaver') {
-    count = 1; dmg *= 1.85; range *= 1.45; r = 26; sliceRadius = 56; shieldMult = 2.0; ignoreBlock = true; col = '#e879f9';
-  } else if (awk === 'hiveBarrage') {
-    count = 7; spread = 0.96; dmg *= 0.85; col = '#fde047';
-  } else if (awk === 'empTorpedo') {
-    count = 3; dmg *= 1.9; blast = 96; shieldMult = 2.2; chainArc = 2; r = 8; col = '#38bdf8';
-  } else if (awk === 'eventHorizon') {
-    collapseR = 210; dmg *= 1.55; collapseDmgMult = 1.45; collapseCryo = true; r = 15; col = '#c084fc';
-  } else if (awk === 'chronoPulse') {
-    blast = 92; collapseR = 160; collapseDmgMult = 1.35; shieldMult = 2.0; col = '#7ce8ff';
-  }
+  const baseDmg = pri.dmg * getDmgMult();
 
-  AudioSys.sfx('shoot', w.id);
-  Vfx.addShake(w.id === 0 || w.id === 4 || w.id === 5 || w.id === 7 || w.id === 11 ? 3.5 : 1.2);
-  const shellCol = (w.id === 0 || w.id === 5 || w.id === 8) ? '#facc15' : (ov ? '#ffe600' : w.col);
-  Vfx.addShell(player.x, player.y, player.ang, shellCol, w.id === 0 ? 2 : 1);
-
-  const perpX = -Math.sin(player.ang), perpY = Math.cos(player.ang);
-  if (awk === 'cryoLance') {
-    Vfx.addBeam(player.x + Math.cos(player.ang) * 20, player.y + Math.sin(player.ang) * 20, player.x + Math.cos(player.ang) * 260, player.y + Math.sin(player.ang) * 260, '#38bdf8', 7, 0.12);
-  } else if (awk === 'twinRail') {
-    for (const lat of parallelOffsets) {
-      const sx = player.x + Math.cos(player.ang) * 20 + perpX * lat;
-      const sy = player.y + Math.sin(player.ang) * 20 + perpY * lat;
-      Vfx.addBeam(sx, sy, sx + Math.cos(player.ang) * 320, sy + Math.sin(player.ang) * 320, '#c084fc', 5, 0.12);
+  // 1. GHOST SNIPER: High-Energy Green Plasma Sniper Cannon (貫穿電漿彈 + 蓄力重砲)
+  if (cls.id === 'ghost') {
+    player.shotCounter = (player.shotCounter || 0) + 1;
+    const isCharged = ovGhost || (player.shotCounter % (pri.chargeEvery || 3) === 0);
+    const dmg = baseDmg * (isCharged ? 2.15 : 1.0);
+    const col = isCharged ? '#86efac' : '#22ff66';
+    const r = isCharged ? 10 : 6.5;
+    AudioSys.sfx('shoot', isCharged ? 4 : 6);
+    Vfx.addShake(isCharged ? 4.2 : 1.6);
+    Vfx.addShell(player.x, player.y, player.ang, '#22ff66', 1);
+    if (isCharged) {
+      const bx = player.x + Math.cos(player.ang) * 26;
+      const by = player.y + Math.sin(player.ang) * 26;
+      Vfx.addBeam(bx, by, bx + Math.cos(player.ang) * 320, by + Math.sin(player.ang) * 320, '#22ff66', 10, 0.14);
     }
-  } else if (awk === 'railSniper') {
-    Vfx.addBeam(player.x + Math.cos(player.ang) * 20, player.y + Math.sin(player.ang) * 20, player.x + Math.cos(player.ang) * 380, player.y + Math.sin(player.ang) * 380, '#f0abfc', 9, 0.15);
+    bullets.push({
+      x: player.x + Math.cos(player.ang) * 24,
+      y: player.y + Math.sin(player.ang) * 24,
+      vx: Math.cos(player.ang) * pri.spd,
+      vy: Math.sin(player.ang) * pri.spd,
+      dmg, col, wId: 4, elem: 'toxic', src: 'pri', ov: ovGhost, r,
+      life: pri.range / pri.spd,
+      pierce: isCharged ? 10 : pri.pierce,
+      bounces: (runRunes.ricochet ? 2 : 0) + (ovGhost ? 2 : 0),
+      blast: isCharged ? 82 : 0,
+      shieldMult: isCharged ? 2.0 : 1.35,
+      extraCrit: isCharged ? 0.20 : 0,
+      plasmaCritBounce: ovGhost,
+      hitSet: new Set()
+    });
+    return;
   }
 
-  // Inferno Berserker: Emit forward crimson plasma greatblade wave (damages enemies & slices enemy bullets)
-  if (cls.id === 'berserker' && player.bladeCd <= 0) {
-    player.bladeCd = 0.12;
+  // 2. INFERNO BERSERKER: Double-Headed Flame Skull Battleaxe (近身橫掃 + 中距離火焰斬擊波 + 擊殺回血)
+  if (cls.id === 'berserker') {
     player.bladeSwing = 0.18;
+    AudioSys.sfx('shoot', 9);
+    Vfx.addShake(bloodrage ? 3.8 : 2.4);
+    const cleaveR = (pri.cleaveR || 138) * (bloodrage ? 1.25 : 1.0);
+    const halfArc = bloodrage ? 1.65 : 1.25;
+    // Close-range melee cleave
+    for (const e of [...enemies]) {
+      if (e.dying) continue;
+      const dist = Math.hypot(e.x - player.x, e.y - player.y);
+      if (dist <= cleaveR + e.r) {
+        let diff = Math.abs(Math.atan2(e.y - player.y, e.x - player.x) - player.ang);
+        if (diff > Math.PI) diff = Math.PI * 2 - diff;
+        if (diff <= halfArc || dist < 68) {
+          damageEnemy(e, baseDmg * 1.15, 9, 'pri', 1.5, e.x, e.y, 'fire');
+          // Synergy with compatible homing_missiles: melee axe detonates burn!
+          if ((e.burnTimer || 0) > 0) {
+            e.burnTimer = 0;
+            Vfx.addShockwave(e.x, e.y, 96, '#ff6d00', { lineWidth: 5, life: 0.26 });
+            Vfx.addText(e.x, e.y - 34, '💥 爆燃引爆!', '#ffab40', 15);
+            explodeAt(e.x, e.y, 96, baseDmg * 0.85, -1, 'sub1', 1.6, 'fire');
+          }
+        }
+      }
+    }
+    // Mid-range flame slash wave (slices enemy bullets!)
     if (slashWaves.length >= MAX_SLASH_WAVES) slashWaves.shift();
     slashWaves.push({
       x: player.x + Math.cos(player.ang) * 26,
       y: player.y + Math.sin(player.ang) * 26,
-      vx: Math.cos(player.ang) * 520,
-      vy: Math.sin(player.ang) * 520,
+      vx: Math.cos(player.ang) * pri.spd,
+      vy: Math.sin(player.ang) * pri.spd,
       ang: player.ang,
-      r: 84,
-      arc: Math.PI * 160 / 180,
-      convert: true,
-      dmg: 38 * getDmgMult() * (ov ? 1.35 : 1) * qdMult * masteryMult,
-      life: 0.28,
-      maxLife: 0.28,
+      r: bloodrage ? 136 : 86,
+      arc: bloodrage ? Math.PI * 210 / 180 : Math.PI * 155 / 180,
+      convert: false,
+      detonateBurn: true,
+      dmg: baseDmg * 0.88,
+      life: 0.34,
+      maxLife: 0.34,
       hitSet: new Set()
     });
+    return;
   }
 
-  // Pre-sort alive enemies by distance for multi-target Swarm missiles
-  let swarmTargets = null;
-  if (swarm && enemies.length > 0) {
-    swarmTargets = enemies
-      .filter(en => !en.dying)
-      .sort((a, b) => Math.hypot(a.x - player.x, a.y - player.y) - Math.hypot(b.x - player.x, b.y - player.y));
-  }
-
-  for (let i = 0; i < count; i++) {
-    if (bullets.length >= 150) break;
-    let ang = player.ang + (Math.random() - 0.5) * spread;
-    if ((awk === 'burstVolley' || awk === 'phantomCrescent' || swarm) && count > 1) {
-      ang = player.ang + ((i - (count - 1) / 2) * (swarm ? 0.22 : 0.16));
+  // 3. AEGIS TACTICIAN: Thunder Warhammer + Energy Shield + Twin Drones (近距雷擊暈眩 + 電弧震波)
+  player.bladeSwing = 0.18;
+  AudioSys.sfx('shoot', 1);
+  Vfx.addShake(2.2);
+  const hammerR = 132;
+  for (const e of [...enemies]) {
+    if (e.dying) continue;
+    const dist = Math.hypot(e.x - player.x, e.y - player.y);
+    if (dist <= hammerR + e.r) {
+      let diff = Math.abs(Math.atan2(e.y - player.y, e.x - player.x) - player.ang);
+      if (diff > Math.PI) diff = Math.PI * 2 - diff;
+      if (diff <= 1.15 || dist < 64) {
+        if (e.type !== 'boss') e.stunMob = Math.max(e.stunMob || 0, pri.stunDur || 0.75);
+        damageEnemy(e, baseDmg * 1.1, 1, 'pri', 1.45, e.x, e.y, 'volt');
+        Vfx.addBeam(player.x, player.y - 10, e.x, e.y - 10, '#38bdf8', 7, 0.14);
+      }
     }
-    if (awk === 'binaryCollapse') ang = player.ang + (i === 0 ? -0.14 : 0.14);
-    const lat = parallelOffsets ? (parallelOffsets[i] || 0) : 0;
-    const targetRef = (swarmTargets && swarmTargets.length > 0) ? swarmTargets[i % swarmTargets.length] : null;
-    bullets.push({
-      x: player.x + Math.cos(player.ang) * 24 + perpX * lat,
-      y: player.y + Math.sin(player.ang) * 24 + perpY * lat,
-      vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
-      dmg, col, wId: w.id, elem: w.elem, src: 'pri', ov, r, awk,
-      life: range / Math.max(1, spd),
-      pierce, bounces: runRunes.ricochet ? 2 : 0,
-      blast, slow, pool, bfg, kb, homing, swarm, targetRef,
-      bladeWave, sliceBullets, sliceRadius,
-      gravityCannon, collapseR, collapseDmgMult, collapseCryo, collapseSpawned: false,
-      shieldMult, ignoreBlock, extraCrit, firePool, shatter, cluster, chainArc, gravityWell, sniperBlast,
-      poolR, poolLife, poolDmgMult,
-      hitSet: new Set()
-    });
   }
+  // Forward thunder-arc wave projectile
+  bullets.push({
+    x: player.x + Math.cos(player.ang) * 24,
+    y: player.y + Math.sin(player.ang) * 24,
+    vx: Math.cos(player.ang) * pri.spd,
+    vy: Math.sin(player.ang) * pri.spd,
+    dmg: baseDmg * 0.92, col: '#38bdf8', wId: 1, elem: 'volt', src: 'pri', ov: false, r: 8,
+    life: pri.range / pri.spd,
+    pierce: 2, bounces: runRunes.ricochet ? 2 : 0,
+    blast: 48, chainArc: 2, shieldMult: 1.4,
+    hitSet: new Set()
+  });
 };
 
+// Dash (標配 ~2.5s 冷卻, 0.25s 無敵幀 + AudioSys.sfx('dash'))
 const doDash = () => {
-  if (player.dashCd > 0) return;
+  if (!player || state !== 'play') return;
+  const freeDash = player.classId === 'tactician' && (player.swarmTimer || 0) > 0;
+  if (player.dashCd > 0 && !freeDash) return;
   const cls = getPlayerClass();
   player.dashTime = cls.dashDur;
-  player.invuln = Math.max(0.25, cls.dashDur + 0.10);
-  player.dashMax = 1.8 * getCdrMult();
-  player.dashCd = player.dashMax;
+  player.invuln = Math.max(player.invuln || 0, 0.25);
+  player.dashMax = 2.5 * getCdrMult();
+  player.dashCd = freeDash ? 0 : player.dashMax;
   player.dashHitSet = new Set();
   AudioSys.sfx('dash');
   if (runRunes.dashMine) mines.push({ x: player.x, y: player.y, t: 0.75, maxT: 0.75, r: 120, dmg: 135 * getDmgMult(), kind: 'dash' });
 
-  // Ghost Sniper: leave a 2.0s holographic decoy at origin that attracts enemies
-  if (cls.id === 'sniper') {
+  if (cls.id === 'ghost') {
     const dl = cls.decoyLife || 3.0;
     hologram = { x: player.x, y: player.y, r: 22, life: dl, maxLife: dl, aggro: true };
-    Vfx.addShockwave(player.x, player.y, 74, '#00e5ff', { lineWidth: 3.5, life: 0.28 });
-    Vfx.addText(player.x, player.y - 32, `🎯 高仇恨誘餌 ${dl}s!`, '#67e8f9', 14);
+    Vfx.addShockwave(player.x, player.y, 74, '#22ff66', { lineWidth: 3.5, life: 0.28 });
+    Vfx.addText(player.x, player.y - 32, `🎯 幽影誘餌 ${dl}s!`, '#86efac', 14);
   } else if (cls.id === 'berserker') {
-    Vfx.addBurst(player.x, player.y, '#ff3d00', 14, 210);
-    Vfx.addShockwave(player.x, player.y, 72, '#ff6d00', { lineWidth: 4, life: 0.26 });
+    Vfx.addBurst(player.x, player.y, '#ff4500', 14, 210);
+    Vfx.addShockwave(player.x, player.y, 76, '#ff9100', { lineWidth: 4, life: 0.26 });
+  } else if (cls.id === 'tactician') {
+    // Shield Bash Dash: brief golden-blue shockwave & shield counter
+    Vfx.addShockwave(player.x, player.y, 92, '#38bdf8', { lineWidth: 5, life: 0.26 });
+    Vfx.addText(player.x, player.y - 32, '🛡️ 舉盾衝撞!', '#facc15', 14);
   }
 
   const kbX = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
@@ -997,215 +973,238 @@ const doDash = () => {
   Vfx.addBurst(player.x, player.y, cls.col, 8, 150);
 };
 
-const fireSub1Volley = () => {
-  const sub1 = getSub1Def();
-  if (sub1.id === 'chainsaw') {
-    // 鏈鋸衝擊波: forward wide fan high-damage cone + bullet slicing + direct lifesteal
-    const dmg = 118 * getDmgMult();
-    const coneR = 220;
-    const halfAng = 0.82;
-    Vfx.addShockwave(player.x + Math.cos(player.ang) * 40, player.y + Math.sin(player.ang) * 40, coneR * 0.72, '#ff1744', { lineWidth: 6.5, life: 0.30 });
-    Vfx.addBurst(player.x + Math.cos(player.ang) * 36, player.y + Math.sin(player.ang) * 36, '#ff1744', 14, 230);
-    // Emit 3 visual chainsaw crescent waves
-    for (const off of [-0.36, 0, 0.36]) {
-      const a = player.ang + off;
-      if (slashWaves.length >= MAX_SLASH_WAVES) slashWaves.shift();
-      slashWaves.push({
-        x: player.x + Math.cos(a) * 28, y: player.y + Math.sin(a) * 28,
-        vx: Math.cos(a) * 560, vy: Math.sin(a) * 560,
-        ang: a, r: 52, dmg: dmg * 0.45, life: 0.24, maxLife: 0.24, hitSet: new Set()
-      });
+// 6 Universal Instant-Cooldown Subweapons (with Class Synergy Bonus)
+const executeSubweapon = (subId, slotTag = 'sub1') => {
+  const sub = getSubweaponById(subId);
+  const compat = isSubCompatible(subId, player.classId);
+  const dmgMult = getDmgMult();
+  recordBountyProgress('subMaster', 1, 'add', false);
+
+  if (subId === 'plasma_grenade') {
+    // 1. 電漿集束手雷: parabolic AoE cluster split explosion; Ghost synergy -> plasmaVuln (+15% primary dmg)
+    const tx = Math.max(70, Math.min(WORLD_W - 70, player.x + Math.cos(player.ang) * 260));
+    const ty = Math.max(70, Math.min(WORLD_H - 70, player.y + Math.sin(player.ang) * 260));
+    const mainDmg = 132 * dmgMult;
+    Vfx.addBeam(player.x, player.y - 10, tx, ty - 10, '#22ff66', 6, 0.16);
+    Vfx.addShockwave(tx, ty, 138, '#22ff66', { lineWidth: 6, life: 0.34 });
+    Vfx.addExplosionGlow(tx, ty, '#22ff66', 145, 0.3);
+    explodeAt(tx, ty, 128, mainDmg, -1, slotTag, 2.0, 'toxic');
+    // 4 cluster sub-explosions
+    for (let i = 0; i < 4; i++) {
+      const ca = (Math.PI / 2) * i + 0.4;
+      const cx = Math.max(60, Math.min(WORLD_W - 60, tx + Math.cos(ca) * 78));
+      const cy = Math.max(60, Math.min(WORLD_H - 60, ty + Math.sin(ca) * 78));
+      Vfx.addShockwave(cx, cy, 74, '#86efac', { lineWidth: 3.5, life: 0.28 });
+      explodeAt(cx, cy, 72, mainDmg * 0.48, -1, slotTag, 1.5, 'toxic');
     }
-    // Slice enemy bullets inside cone
-    for (let bi = eBullets.length - 1; bi >= 0; bi--) {
-      const eb = eBullets[bi];
-      const dist = Math.hypot(eb.x - player.x, eb.y - player.y);
-      if (dist <= coneR) {
-        let diff = Math.abs(Math.atan2(eb.y - player.y, eb.x - player.x) - player.ang);
-        if (diff > Math.PI) diff = Math.PI * 2 - diff;
-        if (diff <= halfAng) {
-          Vfx.addBurst(eb.x, eb.y, '#ff6d00', 3, 120);
-          eBullets.splice(bi, 1);
+    if (compat) {
+      for (const e of enemies) {
+        if (!e.dying && Math.hypot(e.x - tx, e.y - ty) <= 175 + e.r) {
+          e.plasmaVuln = 5.5;
         }
       }
+      Vfx.addText(tx, ty - 34, '★ 相容易傷 +15%!', '#22ff66', 14);
     }
-    let hits = 0;
+    return;
+  }
+
+  if (subId === 'rail_dart') {
+    // 2. 高壓磁軌穿甲針: ultra-fast straight-line armor-ignoring piercing; Ghost synergy -> +20% crit, -1s CD
+    const dmg = 165 * dmgMult;
+    const tx = player.x + Math.cos(player.ang) * 920;
+    const ty = player.y + Math.sin(player.ang) * 920;
+    Vfx.addBeam(player.x, player.y - 10, tx, ty - 10, compat ? '#22ff66' : '#38bdf8', 16, 0.24);
+    Vfx.addShockwave(player.x, player.y, 76, '#38bdf8', { lineWidth: 4, life: 0.22 });
+    const extraCrit = compat ? 0.20 : 0;
+    for (const e of [...enemies]) {
+      if (e.dying) continue;
+      if (pointToSegDist(e.x, e.y, player.x, player.y, tx, ty) < e.r + 22) {
+        damageEnemy(e, dmg, -1, slotTag, 3.2, e.x, e.y, 'volt', extraCrit, true);
+        Vfx.addBurst(e.x, e.y, '#38bdf8', 8, 220);
+      }
+    }
+    if (compat) Vfx.addText(player.x, player.y - 34, '⚡ 相容穿甲 暴擊+20%!', '#86efac', 13);
+    return;
+  }
+
+  if (subId === 'homing_missiles') {
+    // 3. 追蹤微型飛彈: auto-lock 3 forward targets; Berserker synergy -> applies burnTimer for axe combustive detonation
+    const dmg = 72 * dmgMult;
+    const alive = enemies
+      .filter(e => !e.dying)
+      .sort((a, b) => Math.hypot(a.x - player.x, a.y - player.y) - Math.hypot(b.x - player.x, b.y - player.y));
+    Vfx.addBurst(player.x, player.y, '#ff9100', 10, 190);
+    for (let i = 0; i < 3; i++) {
+      const a = player.ang + (i - 1) * 0.28;
+      const targetRef = alive.length > 0 ? alive[i % alive.length] : null;
+      bullets.push({
+        x: player.x + Math.cos(a) * 18, y: player.y + Math.sin(a) * 18,
+        vx: Math.cos(a) * 580, vy: Math.sin(a) * 580,
+        dmg, col: '#ff9100', wId: -1, elem: 'fire', src: slotTag, r: 7, life: 2.0,
+        homing: true, targetRef, blast: 68, shieldMult: 1.6, pierce: 0, bounces: 0,
+        applyBurn: compat ? 5.0 : 0,
+        hitSet: new Set()
+      });
+    }
+    if (compat) Vfx.addText(player.x, player.y - 34, '🔥 相容灼燒飛彈!', '#ff9100', 13);
+    return;
+  }
+
+  if (subId === 'lava_mine') {
+    // 4. 燃燒熔岩地雷: persistent fire wall; Berserker synergy -> radius +25% & standing inside heals HP/sec
+    const mx = Math.max(80, Math.min(WORLD_W - 80, player.x + Math.cos(player.ang) * 165));
+    const my = Math.max(80, Math.min(WORLD_H - 80, player.y + Math.sin(player.ang) * 165));
+    const rad = compat ? 132 : 105;
+    pushZone({
+      x: mx, y: my, r: rad, life: 6.5, tick: 0.1,
+      dmg: 36 * dmgMult, elem: 'fire', hostile: false,
+      healBerserker: compat
+    });
+    Vfx.addShockwave(mx, my, rad, '#ff4500', { lineWidth: 5, life: 0.34 });
+    Vfx.addExplosionGlow(mx, my, '#ff5722', rad * 1.1, 0.3);
+    Vfx.addText(mx, my - 30, compat ? '🌋 強化火牆 (+25%＋回血)!' : '🌋 熔岩火牆展開!', '#ff9100', 14);
+    return;
+  }
+
+  if (subId === 'sentry_turret') {
+    // 5. 自動機槍砲台: 10s ground auto-turret; Tactician synergy -> +3s (13s) & prioritizes drone target
+    const tx = Math.max(70, Math.min(WORLD_W - 70, player.x + Math.cos(player.ang) * 90));
+    const ty = Math.max(70, Math.min(WORLD_H - 70, player.y + Math.sin(player.ang) * 90));
+    const dur = compat ? 13.0 : 10.0;
+    if (turrets.length >= 2) turrets.shift();
+    turrets.push({
+      x: tx, y: ty, ang: player.ang,
+      life: dur, maxLife: dur,
+      fireCd: 0.12, muzzle: 0,
+      dmg: 26 * dmgMult,
+      compat
+    });
+    Vfx.addShockwave(tx, ty, 84, compat ? '#38bdf8' : '#facc15', { lineWidth: 4, life: 0.28 });
+    Vfx.addText(tx, ty - 28, compat ? '🤖 相容砲台 13s!' : '🤖 自動砲台 10s!', '#facc15', 14);
+    return;
+  }
+
+  if (subId === 'cryo_wave') {
+    // 6. 極凍震盪波: close-range cone freeze + knockback; Tactician synergy -> +0.8s freeze & restores 15% shield
+    const coneR = 230;
+    const halfArc = 1.15;
+    const freezeDur = compat ? 2.6 : 1.8;
+    const dmg = 96 * dmgMult;
+    Vfx.addShockwave(player.x + Math.cos(player.ang) * 35, player.y + Math.sin(player.ang) * 35, coneR * 0.78, '#7ce8ff', { lineWidth: 6.5, life: 0.34 });
+    Vfx.addBurst(player.x + Math.cos(player.ang) * 30, player.y + Math.sin(player.ang) * 30, '#7ce8ff', 14, 240);
     for (const e of [...enemies]) {
       if (e.dying) continue;
       const dist = Math.hypot(e.x - player.x, e.y - player.y);
       if (dist <= coneR + e.r) {
         let diff = Math.abs(Math.atan2(e.y - player.y, e.x - player.x) - player.ang);
         if (diff > Math.PI) diff = Math.PI * 2 - diff;
-        if (diff <= halfAng || dist < 90) {
-          hits++;
-          damageEnemy(e, dmg, -1, 'sub1', 1.9, e.x, e.y, 'fire', 0.15, true);
-          Vfx.addBurst(e.x, e.y, '#ff1744', 7, 190);
+        if (diff <= halfArc || dist < 95) {
+          e.slow = Math.max(e.slow || 0, freezeDur + 1.2);
+          if (e.type !== 'boss') {
+            e.stunMob = Math.max(e.stunMob || 0, freezeDur);
+            const ka = Math.atan2(e.y - player.y, e.x - player.x);
+            moveWithWallSlide(e, Math.cos(ka) * 75, Math.sin(ka) * 75);
+          }
+          damageEnemy(e, dmg, -1, slotTag, 1.8, e.x, e.y, 'ice');
         }
       }
     }
-    if (hits > 0 && player.hp > 0) {
-      const healPct = Math.min(0.15, hits * 0.05);
-      const before = player.hp;
-      player.hp = Math.min(player.maxHp, player.hp + Math.round(player.maxHp * healPct));
-      if (player.hp > before) {
-        Vfx.addText(player.x, player.y - 34, `+${Math.round(player.hp - before)} 🪚吸血!`, '#ff6b6b', 14);
-      }
+    if (compat && player.maxShield > 0) {
+      const rec = Math.round(player.maxShield * 0.15);
+      player.shield = Math.min(player.maxShield, player.shield + rec);
+      Vfx.addText(player.x, player.y - 36, `❄️ +${rec} 護盾 & 延長凍結!`, '#7ce8ff', 14);
     }
-    return;
-  }
-
-  if (sub1.id === 'arcChain') {
-    // 閃電弧光鎖鏈: jumps across up to 6 targets, paralyzes non-bosses, kills drop HP orbs (src: 'sub1')
-    const dmg = 92 * getDmgMult();
-    const visited = new Set();
-    let ox = player.x, oy = player.y;
-    let jumps = 0;
-    for (let k = 0; k < 6; k++) {
-      let best = null, bestD = 360;
-      for (const e of enemies) {
-        if (e.dying || visited.has(e)) continue;
-        const d = Math.hypot(e.x - ox, e.y - oy);
-        if (d < bestD) { bestD = d; best = e; }
-      }
-      if (!best) break;
-      visited.add(best);
-      jumps++;
-      Vfx.addBeam(ox, oy - 10, best.x, best.y - 10, '#00e5ff', 9, 0.24);
-      Vfx.addBurst(best.x, best.y, '#00e5ff', 8, 180);
-      if (best.type !== 'boss') best.stunMob = Math.max(best.stunMob || 0, 1.2);
-      damageEnemy(best, dmg * Math.pow(0.92, k), -1, 'sub1', 1.8, best.x, best.y, 'volt');
-      ox = best.x; oy = best.y;
-    }
-    if (jumps === 0) {
-      const tx = player.x + Math.cos(player.ang) * 280;
-      const ty = player.y + Math.sin(player.ang) * 280;
-      Vfx.addBeam(player.x, player.y - 10, tx, ty - 10, '#00e5ff', 9, 0.22);
-    }
-    return;
-  }
-
-  // Default: 追蹤微飛彈 (original)
-  const count = 5, dmg = 44 * getDmgMult();
-  Vfx.addBurst(player.x, player.y, '#ff9100', 12, 200);
-  for (const e of [...enemies]) {
-    if (Math.hypot(e.x - player.x, e.y - player.y) < 125) damageEnemy(e, dmg * 0.7, -1, 'sub1', 1.6, null, null, 'fire');
-  }
-  for (let i = 0; i < count; i++) {
-    const a = player.ang + ((i - (count - 1) / 2) * 0.25);
-    bullets.push({
-      x: player.x, y: player.y, vx: Math.cos(a) * 530, vy: Math.sin(a) * 530,
-      dmg, col: '#ff9100', wId: -1, elem: 'fire', src: 'sub1', r: 6.5, life: 1.8,
-      homing: true, blast: 65, pierce: 0, bounces: 0, hitSet: new Set()
-    });
   }
 };
 
-const doSub1 = () => {
-  if (player.sub1Cd > 0) return;
-  const sub1 = getSub1Def();
-  player.sub1Max = 4.0 * getCdrMult(); player.sub1Cd = player.sub1Max;
-  AudioSys.sfx('sub1', sub1.id); Vfx.addShake(5.0); addStyle(8);
-  fireSub1Volley();
-};
-
-const doSub2 = () => {
-  if (player.sub2Cd > 0) return;
-  const sub2 = getSub2Def();
-  player.sub2Max = 12.0 * getCdrMult(); player.sub2Cd = player.sub2Max;
-  AudioSys.sfx('sub2', sub2.id); Vfx.addShake(10); addStyle(14);
-  Vfx.triggerChromatic(0.12, 0.95);
-
-  if (sub2.id === 'singularityMine') {
-    // 奇點黑洞雷: deploy black-hole gravity mine that pulls mobs for 1.2s then detonates
-    const mx = Math.max(90, Math.min(WORLD_W - 90, player.x + Math.cos(player.ang) * 230));
-    const my = Math.max(90, Math.min(WORLD_H - 90, player.y + Math.sin(player.ang) * 230));
-    mines.push({
-      kind: 'singularity', x: mx, y: my, t: 1.2, maxT: 1.2,
-      pullR: 290, r: 185, dmg: 235 * getDmgMult(), shieldMult: 3.2
-    });
-    Vfx.addBeam(player.x, player.y - 10, mx, my - 10, '#a855f7', 8, 0.22);
-    Vfx.addShockwave(mx, my, 120, '#a855f7', { lineWidth: 5, life: 0.32 });
-    Vfx.addText(mx, my - 28, '🌌 奇點黑洞展開!', '#e0aaff', 14);
-  } else if (sub2.id === 'orbitalBarrage') {
-    // 軌道高爆霰彈幕: wide fan armor-shredding bombardment
-    const dmg = 82 * getDmgMult();
-    const shells = 9;
-    Vfx.addShockwave(player.x, player.y, 110, '#ff5722', { lineWidth: 5, life: 0.28 });
-    for (let i = 0; i < shells; i++) {
-      if (bullets.length >= 150) break;
-      const a = player.ang + ((i - (shells - 1) / 2) * 0.14);
-      bullets.push({
-        x: player.x + Math.cos(a) * 24, y: player.y + Math.sin(a) * 24,
-        vx: Math.cos(a) * 760, vy: Math.sin(a) * 760,
-        dmg, col: '#ff5722', wId: -1, elem: 'fire', src: 'sub2', r: 8, life: 0.95,
-        blast: 96, shieldMult: 2.8, pierce: 0, bounces: 0, hitSet: new Set()
-      });
-    }
-    for (const off of [-0.32, 0, 0.32]) {
-      const bx = Math.max(80, Math.min(WORLD_W - 80, player.x + Math.cos(player.ang + off) * 270));
-      const by = Math.max(80, Math.min(WORLD_H - 80, player.y + Math.sin(player.ang + off) * 270));
-      Vfx.addShockwave(bx, by, 130, '#ff6d00', { lineWidth: 5, life: 0.30 });
-      explodeAt(bx, by, 115, dmg * 0.85, -1, 'sub2', 2.8, 'fire');
-    }
-  } else {
-    // Default: 貫穿電漿砲 (original)
-    const dmg = 165 * getDmgMult();
-    const tx = player.x + Math.cos(player.ang) * 780, ty = player.y + Math.sin(player.ang) * 780;
-    Vfx.addBeam(player.x, player.y, tx, ty, '#c47aff', 22, 0.28);
-    Vfx.addShockwave(player.x, player.y, 82, '#00e5ff', { lineWidth: 4, life: 0.24, innerRing: false });
-    let detX = player.x + Math.cos(player.ang) * 380, detY = player.y + Math.sin(player.ang) * 380;
-    for (const e of [...enemies]) {
-      if (pointToSegDist(e.x, e.y, player.x, player.y, tx, ty) < e.r + 24) {
-        detX = e.x; detY = e.y; e.slow = 1.4;
-        damageEnemy(e, dmg, -1, 'sub2', 3.4, null, null, 'volt');
-      }
-    }
-    const bossForSub2 = enemies.find(e => e.type === 'boss' && !e.dying);
-    if (bossForSub2) {
-      for (const c of [...getBossConstructs(bossForSub2)]) {
-        if (pointToSegDist(c.x, c.y, player.x, player.y, tx, ty) < c.r + 24) {
-          detX = c.x; detY = c.y;
-          damageBossConstruct(bossForSub2, c, dmg, bossConstructHooks);
-        }
-      }
-    }
-    for (let si = supplyCrates.length - 1; si >= 0; si--) {
-      const sc = supplyCrates[si];
-      if (pointToSegDist(sc.x, sc.y, player.x, player.y, tx, ty) < sc.r + 24) {
-        sc.hp -= dmg; sc.flash = 0.08;
-        if (sc.hp <= 0) destroySupplyCrate(si);
-      }
-    }
-    Vfx.addShockwave(detX, detY, 175, '#c47aff', { lineWidth: 6.5, life: 0.36 });
-    Vfx.addExplosionGlow(detX, detY, '#c47aff', 180, 0.32);
-    explodeAt(detX, detY, 138, dmg * 0.65, -1, 'sub2', 2.6, 'volt');
+const castSubSlot = (slotIdx) => {
+  if (!player || state !== 'play') return false;
+  const cdKey = slotIdx === 0 ? 'sub1Cd' : 'sub2Cd';
+  const maxKey = slotIdx === 0 ? 'sub1Max' : 'sub2Max';
+  if (player[cdKey] > 0) return false;
+  const sub = getSubDefForSlot(slotIdx);
+  const compat = isSubCompatible(sub.id, player.classId);
+  const baseCd = Math.max(1.5, sub.cd - (sub.id === 'rail_dart' && compat ? 1.0 : 0));
+  player[maxKey] = baseCd * getCdrMult();
+  player[cdKey] = player[maxKey];
+  AudioSys.sfx(slotIdx === 0 ? 'sub1' : 'sub2');
+  Vfx.addShake(slotIdx === 0 ? 5.5 : 7.5);
+  addStyle(10);
+  executeSubweapon(sub.id, slotIdx === 0 ? 'sub1' : 'sub2');
+  if (slotIdx === 1 && runRunes.dualSub) {
+    executeSubweapon(getSubDefForSlot(0).id, 'sub1');
   }
-
-  if (runRunes.dualSub) fireSub1Volley();
-  triggerDroneOverload();
+  return true;
 };
 
+const doSub1 = () => castSubSlot(0);
+const doSub2 = () => castSubSlot(1);
+
+// 6 Exclusive Class Ultimates (2-choose-1 per class) + 0.4s Cut-in
 const doUlt = () => {
-  if (player.ultCd > 0) return;
-  player.ultMax = 40.0 * getCdrMult(); player.ultCd = player.ultMax;
-  player.ovTime = 5.0;
-  AudioSys.sfx('ult'); Vfx.setShake(16); addStyle(20);
+  if (!player || state !== 'play' || player.ultCd > 0) return false;
+  const cls = getPlayerClass();
+  const ultDef = getActiveUltDef(cls);
+  player.ultMax = 38.0 * getCdrMult();
+  player.ultCd = player.ultMax;
+  AudioSys.sfx('ult');
+  Vfx.setShake(16);
+  addStyle(22);
   Vfx.triggerChromatic(0.12, 1.25);
-  Vfx.triggerScreenFlash('#fff4b8', 0.14, 0.28);
-  showBanner('☄️ 軌道煉獄殲滅砲＋5秒主武覺醒超載！', 3.0);
-  const dmg = 260 * getDmgMult();
+  Vfx.triggerScreenFlash(ultDef.col || '#fff4b8', 0.14, 0.28);
+  triggerUltCutin(cls, ultDef);
+  showBanner(`${ultDef.ico} ${ultDef.name} 發動！`, 2.6);
+
+  const dmgMult = getDmgMult();
   const boss = enemies.find(e => e.type === 'boss');
   if (boss) boss._ultDmgTaken = 0;
-  for (let k = 0; k < 6; k++) {
-    const tgt = enemies[k % Math.max(1, enemies.length)];
-    const bx = tgt ? tgt.x + (Math.random() - 0.5) * 40 : player.x + (Math.random() - 0.5) * 420;
-    const by = tgt ? tgt.y + (Math.random() - 0.5) * 40 : player.y + (Math.random() - 0.5) * 320;
-    Vfx.addBeam(bx, by - 650, bx, by, '#ffe600', 36, 0.45);
-    Vfx.addShockwave(bx, by, 185, '#ffe600', { lineWidth: 6, life: 0.38 });
-    Vfx.addExplosionGlow(bx, by, '#ffe600', 195, 0.36);
-    explodeAt(bx, by, 145, dmg, -1, 'ult', 2.2, 'fire');
+
+  if (ultDef.id === 'orbital_plasma') {
+    // Ghost 1: Full-arena piercing green plasma torrent
+    const tx = player.x + Math.cos(player.ang) * 1400;
+    const ty = player.y + Math.sin(player.ang) * 1400;
+    Vfx.addBeam(player.x, player.y - 10, tx, ty - 10, '#22ff66', 44, 0.55);
+    Vfx.addShockwave(player.x, player.y, 180, '#22ff66', { lineWidth: 7, life: 0.4 });
+    const dmg = 420 * dmgMult;
+    for (const e of [...enemies]) {
+      if (e.dying) continue;
+      if (pointToSegDist(e.x, e.y, player.x, player.y, tx, ty) < e.r + 54) {
+        damageEnemy(e, dmg, -1, 'ult', 3.5, e.x, e.y, 'toxic', 0.35, true);
+        Vfx.addExplosionGlow(e.x, e.y, '#22ff66', 140, 0.35);
+      }
+    }
+  } else if (ultDef.id === 'phantom_overdrive') {
+    // Ghost 2: 8s zero-charge rapid fire + speed boost + crit plasma ricochet
+    player.ovTime = 8.0;
+    Vfx.addShockwave(player.x, player.y, 160, '#4ade80', { lineWidth: 6, life: 0.36 });
+  } else if (ultDef.id === 'flame_whirlwind') {
+    // Berserker 1: 2.4s 360° high-speed lava whirlwind + super armor + heavy lifesteal
+    player.whirlwindTimer = 2.4;
+    player.whirlwindTick = 0;
+    player.invuln = Math.max(player.invuln || 0, 0.6);
+    Vfx.addShockwave(player.x, player.y, 210, '#ff5722', { lineWidth: 8, life: 0.4 });
+    explodeAt(player.x, player.y, 195, 220 * dmgMult, -1, 'ult', 2.4, 'fire');
+  } else if (ultDef.id === 'bloodrage_avatar') {
+    // Berserker 2: 8s doubled wave width & attack speed, move speed surge, 1 HP death lock
+    player.bloodrageTimer = 8.0;
+    Vfx.addShockwave(player.x, player.y, 180, '#ff1744', { lineWidth: 7, life: 0.38 });
+  } else if (ultDef.id === 'swarm_protocol') {
+    // Tactician 1: 10s +4 extra light-wing drones (6 total) + 0 CD shield bash dash
+    player.swarmTimer = 10.0;
+    player.dashCd = 0;
+    syncTacticianDrones();
+    Vfx.addShockwave(player.x, player.y, 170, '#38bdf8', { lineWidth: 6, life: 0.36 });
+  } else if (ultDef.id === 'sanctuary_field') {
+    // Tactician 2: 8s large gold-blue sanctuary field slowing enemies, calling lightning, healing HP & shield
+    sanctuaryFields.push({
+      x: player.x, y: player.y, r: 225,
+      life: 8.0, maxLife: 8.0,
+      boltCd: 0.35, healCd: 0.5,
+      dmg: 145 * dmgMult
+    });
+    Vfx.addShockwave(player.x, player.y, 225, '#facc15', { lineWidth: 7, life: 0.42 });
   }
-  triggerDroneOverload();
+  return true;
 };
 
 const pointToSegDist = (px, py, x1, y1, x2, y2) => {
@@ -1250,7 +1249,6 @@ const applyElementAndReact = (e, elem, baseDmg) => {
       }
     }
     if (reacted) {
-      triggerOrbitalLaser(e.x, e.y);
       recordBountyProgress('elemMaster', 1, 'add', false);
       addResonance(e, 30);
       return;
@@ -1460,6 +1458,11 @@ const damageEnemy = (e, dmg, wId, src, shieldMult = 1.0, hitX = null, hitY = nul
     }
   }
 
+  // Ghost Sniper + plasma_grenade synergy: +15% primary weapon damage on marked targets
+  if (src === 'pri' && (e.plasmaVuln || 0) > 0) {
+    dmg *= 1.15;
+  }
+
   e.hp -= dmg; e.flash = 0.07;
   if (src === 'pri' && player.ultCd > 0) player.ultCd = Math.max(0, player.ultCd - 0.15);
 
@@ -1469,15 +1472,28 @@ const damageEnemy = (e, dmg, wId, src, shieldMult = 1.0, hitX = null, hitY = nul
   else if (crit) Vfx.addText(e.x, e.y - 24, `暴擊! ${Math.round(dmg)}`, '#ffe600', 13);
   else if (e.type === 'boss' || e.type === 'miniboss') Vfx.addText(e.x + (Math.random() - 0.5) * 18, e.y - 22, `${Math.round(dmg)}`, '#fff', 12);
 
+  // Ghost Sniper phantom_overdrive: crits trigger plasma ricochet bounce!
+  if (crit && src === 'pri' && player && player.classId === 'ghost' && player.ovTime > 0 && !isTrueDmg) {
+    let nxt = null, nd = 300;
+    for (const oe of enemies) {
+      if (oe !== e && !oe.dying && !oe._killed) {
+        const dd = Math.hypot(oe.x - e.x, oe.y - e.y);
+        if (dd < nd) { nd = dd; nxt = oe; }
+      }
+    }
+    if (nxt) {
+      Vfx.addBeam(e.x, e.y - 10, nxt.x, nxt.y - 10, '#22ff66', 5, 0.14);
+      damageEnemy(nxt, dmg * 0.55, -1, 'combo', 1.2, nxt.x, nxt.y, 'toxic');
+    }
+  }
+
   // Accumulate Armor-Break Resonance on sustained hits (elemental combos add extra +30)
   if (!isTrueDmg && e.hp > 0 && !e.dying && !e._killLocked) {
     let resGain = 6;
-    if (src === 'pri') {
-      const wRef = wId >= 0 ? WEAPONS[wId] : null;
-      resGain = wRef ? Math.min(18, Math.max(5, Math.round(wRef.cd * 26))) : 8;
-    } else if (src === 'sub1') resGain = 11;
-    else if (src === 'sub2') resGain = 20;
-    else if (src === 'ult') resGain = 14;
+    if (src === 'pri') resGain = 9;
+    else if (src === 'sub1') resGain = 12;
+    else if (src === 'sub2') resGain = 15;
+    else if (src === 'ult') resGain = 18;
     else if (src === 'blade' || src === 'dash') resGain = 10;
     addResonance(e, resGain);
   }
@@ -1510,24 +1526,21 @@ const killEnemy = (e, src) => {
     AudioSys.sfx('boom'); Vfx.addText(e.x, e.y - 26, '連鎖爆破!', '#ff6d00', 15);
     explodeAt(e.x, e.y, 125, 110 * getDmgMult(), -1, 'chain', 1.8, 'fire');
   }
-  if (src === 'sub1' && runRunes.chainSub1) {
+  if ((src === 'sub1' || src === 'sub2') && runRunes.chainSub1) {
     explodeAt(e.x, e.y, 95, 75 * getDmgMult(), -1, 'chain', 1.4, 'fire');
   }
-  // Inferno Berserker: close-range kill restores 3% max HP
+  // Inferno Berserker: kill restores 5% max HP & builds melee frenzy stacks
   if (player && player.classId === 'berserker' && player.hp > 0) {
-    const kDist = Math.hypot(e.x - player.x, e.y - player.y);
-    if (kDist <= 220 || src === 'blade' || src === 'dash') {
-      const kcls = getPlayerClass();
-      const lifesteal = 0.03 + (isMasteryWeapon(kcls, player.wIdx) ? (kcls.masteryLifesteal || 0) : 0);
-      player.killStacks = Math.min(5, (player.killStacks || 0) + 1);
-      player.stackTimer = 4.0;
-      if (player.killStacks >= 5) Vfx.addText(player.x, player.y - 46, '🔥 血怒 MAX +40%', '#ff9100', 13);
-      const healAmt = Math.max(1, Math.round(player.maxHp * lifesteal));
-      const beforeHp = player.hp;
-      player.hp = Math.min(player.maxHp, player.hp + healAmt);
-      if (player.hp > beforeHp) {
-        Vfx.addText(player.x, player.y - 28, `+${Math.round(player.hp - beforeHp)} 🩸`, '#ff6b6b', 12);
-      }
+    const kcls = getPlayerClass();
+    const lifesteal = (kcls.primary && kcls.primary.lifestealKill) || 0.05;
+    player.killStacks = Math.min(5, (player.killStacks || 0) + 1);
+    player.stackTimer = 4.0;
+    if (player.killStacks >= 5) Vfx.addText(player.x, player.y - 46, '🔥 血怒 MAX +40%', '#ff9100', 13);
+    const healAmt = Math.max(1, Math.round(player.maxHp * lifesteal));
+    const beforeHp = player.hp;
+    player.hp = Math.min(player.maxHp, player.hp + healAmt);
+    if (player.hp > beforeHp) {
+      Vfx.addText(player.x, player.y - 28, `+${Math.round(player.hp - beforeHp)} 🩸`, '#ff6b6b', 12);
     }
   }
 
@@ -1621,69 +1634,68 @@ const destroySupplyCrate = (idx) => {
 
 const hitPlayer = (dmg) => {
   if (bossKillSeq || bossKillLocked || stageSettled || state !== 'play') return;
-  // Aegis Electromagnetic Shield Drone auto-block!
-  if (droneState && droneState.id === 'aegis' && droneState.shieldReady) {
-    droneState.shieldReady = false;
-    droneState.cd = droneState.cdMax;
-    player.invuln = Math.max(player.invuln, 1.2 + (droneState.lv - 1) * 0.15);
-    AudioSys.sfx('graze');
-    Vfx.setShake(6);
-    Vfx.addShockwave(player.x, player.y, 155, '#00e5ff', { lineWidth: 6, life: 0.36 });
-    Vfx.addBurst(player.x, player.y, '#00e5ff', 16, 230);
-    Vfx.addText(player.x, player.y - 38, '🛡️ 電磁護盾抵擋！', '#00e5ff', 16);
-    for (const e of enemies) {
-      if (!e.dying && e.type !== 'boss' && Math.hypot(e.x - player.x, e.y - player.y) < 155) {
-        e.stunMob = Math.max(e.stunMob || 0, 0.9);
-      }
-    }
-    return;
-  }
   const cls = getPlayerClass();
-  const red = (1 - save.upg.tier * 0.06) * cls.dmgTakenMult;
+  const superArmorMult = (player.whirlwindTimer > 0) ? 0.45 : (cls.id === 'tactician' && player.dashTime > 0 ? 0.35 : 1.0);
+  const red = (1 - save.upg.tier * 0.06) * cls.dmgTakenMult * superArmorMult;
   const glassMult = hasAffix('glassCannon') ? 2.0 : 1;
   let d = Math.max(4, Math.round(dmg * red * (difficulty ? 1.25 : 1) * glassMult));
   player.invuln = 0.48;
   player.shieldDelay = 6.0;
   player.shieldRecharging = false;
 
-  // Aegis Vanguard: Personal Energy Shield absorbs damage first
+  // Trigger HUD Dynamic Helmet Avatar red flash & shake
+  avatarHitTimer = 0.28;
+  const av = document.getElementById('hudAvatar');
+  if (av) { av.classList.remove('hit'); void av.offsetWidth; av.classList.add('hit'); }
+
+  // Aegis Tactician: Personal Energy Shield absorbs damage first + reflects counter-lightning
   if (player.maxShield > 0 && player.shield > 0) {
     const absorbed = Math.min(player.shield, d);
     player.shield = Math.max(0, player.shield - absorbed);
     d -= absorbed;
-    if (cls.id === 'vanguard') {
-      // Hex reflective shield: bounce a portion of absorbed damage back to the nearest enemy
-      let rt = null, rd = 340;
+    if (cls.id === 'tactician') {
+      let rt = null, rd = 360;
       for (const en of enemies) {
         if (en.dying || en._killed) continue;
         const dd = Math.hypot(en.x - player.x, en.y - player.y);
         if (dd < rd) { rd = dd; rt = en; }
       }
       if (rt) {
-        Vfx.addBeam(player.x, player.y - 10, rt.x, rt.y - 10, '#34d399', 5, 0.16);
-        damageEnemy(rt, Math.max(24, absorbed * 2.5) * getDmgMult(), -1, 'reflect', 1.0, rt.x, rt.y, null);
+        Vfx.addBeam(player.x, player.y - 10, rt.x, rt.y - 10, '#38bdf8', 6, 0.16);
+        damageEnemy(rt, Math.max(28, absorbed * 2.5) * getDmgMult(), -1, 'reflect', 1.2, rt.x, rt.y, 'volt');
         player.reflects = (player.reflects || 0) + 1;
       }
     }
     Vfx.setShake(5.5);
-    Vfx.addBurst(player.x, player.y, '#34d399', 10, 180);
+    Vfx.addBurst(player.x, player.y, '#38bdf8', 10, 180);
     if (player.shield <= 0) {
-      Vfx.addShockwave(player.x, player.y, 110, '#34d399', { lineWidth: 5, life: 0.3 });
-      Vfx.addText(player.x, player.y - 34, '🛡️ 能量護盾破裂！', '#6ee7b7', 14);
+      Vfx.addShockwave(player.x, player.y, 110, '#38bdf8', { lineWidth: 5, life: 0.3 });
+      Vfx.addText(player.x, player.y - 34, '🛡️ 光能大盾破裂！', '#7dd3fc', 14);
     } else if (d <= 0) {
-      Vfx.addText(player.x, player.y - 30, `🛡️ -${Math.round(absorbed)}`, '#6ee7b7', 13);
+      Vfx.addText(player.x, player.y - 30, `🛡️ -${Math.round(absorbed)}`, '#7dd3fc', 13);
       return;
     }
   }
 
-  Vfx.setShake(8.5); player.hp -= d;
+  Vfx.setShake(8.5);
+  player.hp -= d;
   if (styleTier > 0) { styleTier--; styleMeter = 40; AudioSys.setTempoBoost(styleTier >= 4 ? 1.12 : 1.0); }
   Vfx.addBurst(player.x, player.y, '#ff1744', 9, 170);
+
+  // Berserker Bloodrage Avatar: fatal damage locks HP at 1 HP!
+  if (player.hp <= 0 && player.bloodrageTimer > 0) {
+    player.hp = 1;
+    Vfx.addText(player.x, player.y - 38, '🩸 血怒鎖血 1 HP！', '#ff1744', 15);
+    Vfx.addShockwave(player.x, player.y, 90, '#ff1744', { lineWidth: 4, life: 0.25 });
+    return;
+  }
+
   if (player.hp <= 0) { player.hp = 0; finishStage(false); }
 };
 
 const openRuneChoice = () => {
   state = 'rune';
+  saveRunState();
   const golds = RUNES.filter(r => r.gold && !runRunes[r.id]).sort(() => Math.random() - 0.5);
   const stds = RUNES.filter(r => !r.gold).sort(() => Math.random() - 0.5);
   const pool = [...golds.slice(0, 2), ...stds.slice(0, 3)].slice(0, 3).sort(() => Math.random() - 0.5);
@@ -1700,6 +1712,7 @@ const openRuneChoice = () => {
     AudioSys.sfx('rune');
     document.getElementById('runeOverlay').classList.add('hidden');
     state = 'play';
+    saveRunState();
     toast(`已啟用符文：${RUNES.find(x => x.id === id).name}`);
   });
   document.getElementById('runeOverlay').classList.remove('hidden');
@@ -1708,6 +1721,7 @@ const openRuneChoice = () => {
 const finishStage = (win) => {
   if (stageSettled || state === 'result') return;
   stageSettled = true;
+  clearRunState();
   state = 'result'; AudioSys.setTempoBoost(1.0); AudioSys.setTrack(0);
   const affixMult = 1 + getAffixCoinBonus();
   const affixNote = save.affixes && save.affixes.length > 0
@@ -1736,20 +1750,15 @@ const finishStage = (win) => {
   const bonus = win ? Math.round((140 + stageObj.id * 45) * mult) : 0;
   const totalCoins = stageCoins + bonus;
   save.coins += totalCoins;
-  let unlockMsg = '';
   const rank = !win ? 'F' : (player.hp / Math.max(1, player.maxHp) > 0.65 ? 'S' : player.hp / Math.max(1, player.maxHp) > 0.35 ? 'A' : 'B');
   if (win) {
     save.cleared[stageObj.id] = rank;
-    if (stageObj.rewardW >= 0 && !save.unlocked.includes(stageObj.rewardW)) {
-      save.unlocked.push(stageObj.rewardW);
-      unlockMsg = `<br><b style="color:#00e5ff">🔓 解鎖魔王武器：${WEAPONS[stageObj.rewardW].name}！</b>`;
-    }
     recordBountyProgress('campaignClear', Object.keys(save.cleared).length, 'max', false);
   }
   saveNow();
   document.getElementById('resTitle').textContent = win ? '🔥 史詩魔王討伐成功！' : '💀 獵手隕落';
   document.getElementById('resRank').textContent = rank;
-  document.getElementById('resBody').innerHTML = `關卡：${stageObj.name} ｜ 時間：${fmtTime(runTime)}<br>擊殺數：${kills} ｜ 最高評級：${getStyle().name} ｜ 魂幣：🪙 ${totalCoins}${affixNote}${unlockMsg}`;
+  document.getElementById('resBody').innerHTML = `關卡：${stageObj.name} ｜ 時間：${fmtTime(runTime)}<br>擊殺數：${kills} ｜ 最高評級：${getStyle().name} ｜ 魂幣：🪙 ${totalCoins}${affixNote}`;
   document.getElementById('resultOverlay').classList.remove('hidden');
 };
 
@@ -1964,6 +1973,27 @@ const update = (rawDt) => {
     else if (act === 2 && actKills >= actQuota && (!activeEvent || activeEvent.type === 'berserk')) advanceAct(3);
   }
 
+  // RawDt UI feedback timers (0.4s Ult Cut-in & HUD Avatar Hit Flash — never stall)
+  if (ultCutinTimer > 0) {
+    ultCutinTimer -= rawDt;
+    if (ultCutinTimer <= 0) {
+      const ci = document.getElementById('ultCutin');
+      if (ci) ci.classList.add('hidden');
+    }
+  }
+  if (avatarHitTimer > 0) {
+    avatarHitTimer -= rawDt;
+    if (avatarHitTimer <= 0) {
+      const av = document.getElementById('hudAvatar');
+      if (av) av.classList.remove('hit');
+    }
+  }
+  autoSaveTimer -= rawDt;
+  if (autoSaveTimer <= 0) {
+    autoSaveTimer = 5.0;
+    saveRunState();
+  }
+
   // Player Timers & Silky Frame-Rate Independent Velocity Smoothing
   if (player.fireCd > 0) player.fireCd -= simDt;
   if (player.bladeCd > 0) player.bladeCd = Math.max(0, player.bladeCd - simDt);
@@ -1972,17 +2002,50 @@ const update = (rawDt) => {
   if (player.sub1Cd > 0) player.sub1Cd = Math.max(0, player.sub1Cd - simDt);
   if (player.sub2Cd > 0) player.sub2Cd = Math.max(0, player.sub2Cd - simDt);
   if (player.ultCd > 0) player.ultCd = Math.max(0, player.ultCd - simDt);
-  if (player.quickDrawTimer > 0) player.quickDrawTimer = Math.max(0, player.quickDrawTimer - simDt);
   if (player.invuln > 0) player.invuln -= simDt;
   if (player.grazeCd > 0) player.grazeCd -= simDt;
   if (player.muzzle > 0) player.muzzle -= simDt;
   if (player.ovTime > 0) player.ovTime = Math.max(0, player.ovTime - simDt);
+  if (player.bloodrageTimer > 0) player.bloodrageTimer = Math.max(0, player.bloodrageTimer - simDt);
+  if (player.swarmTimer > 0) {
+    player.swarmTimer = Math.max(0, player.swarmTimer - simDt);
+    player.dashCd = 0; // Swarm Protocol: 0 CD shield bash dash
+    if (player.swarmTimer <= 0) syncTacticianDrones();
+  }
   if (player.berserk > 0) player.berserk = Math.max(0, player.berserk - simDt);
   if (player.frenzyTime > 0) player.frenzyTime = Math.max(0, player.frenzyTime - simDt);
   if (player.webSlow > 0) player.webSlow = Math.max(0, player.webSlow - simDt);
 
-  // Aegis Vanguard: Auto-regenerating Personal Energy Shield (recharges after 6s without taking damage)
-  if (player.maxShield > 0 && !player.noShieldRegen && player.shield < player.maxShield) {
+  // Enemy status timers (plasmaVuln, burnTimer)
+  for (const e of enemies) {
+    if ((e.plasmaVuln || 0) > 0) e.plasmaVuln = Math.max(0, e.plasmaVuln - simDt);
+    if ((e.burnTimer || 0) > 0) e.burnTimer = Math.max(0, e.burnTimer - simDt);
+  }
+
+  // Berserker Ultimate 1: Flame Whirlwind (360° rapid lava slashes + heavy lifesteal)
+  if ((player.whirlwindTimer || 0) > 0) {
+    player.whirlwindTimer = Math.max(0, player.whirlwindTimer - simDt);
+    player.whirlwindTick = (player.whirlwindTick || 0) - simDt;
+    if (player.whirlwindTick <= 0 && !bossKillSeq) {
+      player.whirlwindTick = 0.24;
+      const wDmg = 92 * getDmgMult();
+      Vfx.addShockwave(player.x, player.y, 175, '#ff5722', { lineWidth: 5, life: 0.24 });
+      let hitCnt = 0;
+      for (const e of [...enemies]) {
+        if (!e.dying && Math.hypot(e.x - player.x, e.y - player.y) <= 185 + e.r) {
+          hitCnt++;
+          damageEnemy(e, wDmg, -1, 'ult', 1.8, e.x, e.y, 'fire');
+        }
+      }
+      if (hitCnt > 0) {
+        const heal = Math.round(player.maxHp * Math.min(0.08, hitCnt * 0.025));
+        player.hp = Math.min(player.maxHp, player.hp + heal);
+      }
+    }
+  }
+
+  // Aegis Tactician: Auto-regenerating Personal Energy Shield (recharges after 6s without taking damage)
+  if (player.maxShield > 0 && player.shield < player.maxShield) {
     if (player.shieldDelay > 0) {
       player.shieldDelay = Math.max(0, player.shieldDelay - simDt);
       player.shieldRecharging = false;
@@ -1999,9 +2062,8 @@ const update = (rawDt) => {
   if (hologram) {
     hologram.life -= simDt;
     if (hologram.life <= 0) {
-      // Decoy self-destructs: flashbang blinds nearby enemies
-      Vfx.addBurst(hologram.x, hologram.y, '#00e5ff', 18, 260);
-      Vfx.addShockwave(hologram.x, hologram.y, 170, '#e0f7ff', { lineWidth: 6, life: 0.34 });
+      Vfx.addBurst(hologram.x, hologram.y, '#22ff66', 18, 260);
+      Vfx.addShockwave(hologram.x, hologram.y, 170, '#86efac', { lineWidth: 6, life: 0.34 });
       Vfx.addExplosionGlow(hologram.x, hologram.y, '#ffffff', 170, 0.3);
       for (const be of enemies) {
         if (be.dying || be._killed || be.type === 'boss') continue;
@@ -2010,13 +2072,13 @@ const update = (rawDt) => {
           be.blindAng = Math.random() * Math.PI * 2;
         }
       }
-      Vfx.addText(hologram.x, hologram.y - 34, '💥 誘餌自爆致盲！', '#e0f7ff', 14);
+      Vfx.addText(hologram.x, hologram.y - 34, '💥 誘餌自爆致盲！', '#86efac', 14);
       hologram = null;
     }
   }
 
   // Ghost Sniper: Hunter's Mark every 4s on highest-HP target
-  if (player.classId === 'sniper' && !bossKillSeq) {
+  if (player.classId === 'ghost' && !bossKillSeq) {
     huntTimer -= simDt;
     if (huntTimer <= 0) { huntTimer = getPlayerClass().huntMarkInterval || 4.0; applyHuntMark(); }
   }
@@ -2025,25 +2087,10 @@ const update = (rawDt) => {
     player.stackTimer -= simDt;
     if (player.stackTimer <= 0) { player.killStacks = 0; player.stackTimer = 0; }
   }
-  // Aegis Tactician: Orbital laser strikes
-  if (orbitalCd > 0) orbitalCd = Math.max(0, orbitalCd - simDt);
-  for (let oi = orbitalStrikes.length - 1; oi >= 0; oi--) {
-    const os = orbitalStrikes[oi];
-    os.t -= simDt;
-    if (os.t <= 0) {
-      Vfx.addBeam(os.x, os.y - 560, os.x, os.y, '#6ee7b7', 16, 0.28);
-      Vfx.addExplosionGlow(os.x, os.y, '#34d399', os.r * 1.4, 0.3);
-      Vfx.addShake(6);
-      explodeAt(os.x, os.y, os.r, os.dmg, -1, 'orbital', 1.8, 'volt');
-      orbitalStrikes.splice(oi, 1);
-      player.orbitalHits = (player.orbitalHits || 0) + 1;
-    }
-  }
 
   if (player.dashTime > 0) {
     player.dashTime -= simDt;
     if (player.dashTime <= 0 && player.classId === 'berserker') {
-      // Flame Meteor impact at dash end
       player.meteors = (player.meteors || 0) + 1;
       Vfx.addShockwave(player.x, player.y, 120, '#ff6d00', { lineWidth: 7, life: 0.32 });
       Vfx.addExplosionGlow(player.x, player.y, '#ff5722', 130, 0.3);
@@ -2051,19 +2098,21 @@ const update = (rawDt) => {
       explodeAt(player.x, player.y, 115, 110 * getDmgMult(), -1, 'dash', 2.0, 'fire');
     }
     player.afterimages.push({ x: player.x, y: player.y, life: 0.16 });
-    // Inferno Berserker: Flame Ram dash collides & scorches enemies in path
-    if (player.classId === 'berserker' && !bossKillSeq) {
+    // Berserker Flame Ram & Tactician Shield Bash during Dash
+    if ((player.classId === 'berserker' || player.classId === 'tactician') && !bossKillSeq) {
       for (const e of [...enemies]) {
         if (e.dying || (player.dashHitSet && player.dashHitSet.has(e))) continue;
-        if (Math.hypot(e.x - player.x, e.y - player.y) < e.r + player.r + 22) {
+        if (Math.hypot(e.x - player.x, e.y - player.y) < e.r + player.r + 24) {
           if (player.dashHitSet) player.dashHitSet.add(e);
-          const ramDmg = 95 * getDmgMult();
-          damageEnemy(e, ramDmg, -1, 'dash', 2.0, e.x, e.y, 'fire');
-          Vfx.addBurst(e.x, e.y, '#ff5722', 10, 220);
-          Vfx.addText(e.x, e.y - 30, '🔥 烈焰撞擊!', '#ff9100', 15);
+          const isTac = player.classId === 'tactician';
+          const ramDmg = (isTac ? 85 : 95) * getDmgMult();
+          damageEnemy(e, ramDmg, -1, 'dash', 2.0, e.x, e.y, isTac ? 'volt' : 'fire');
+          Vfx.addBurst(e.x, e.y, isTac ? '#38bdf8' : '#ff5722', 10, 220);
+          Vfx.addText(e.x, e.y - 30, isTac ? '🛡️ 舉盾反擊!' : '🔥 烈焰撞擊!', isTac ? '#facc15' : '#ff9100', 15);
           if (e.type !== 'boss' && e.type !== 'miniboss') {
+            if (isTac) e.stunMob = Math.max(e.stunMob || 0, 1.0);
             const ka = Math.atan2(e.y - player.y, e.x - player.x);
-            moveWithWallSlide(e, Math.cos(ka) * 40, Math.sin(ka) * 40);
+            moveWithWallSlide(e, Math.cos(ka) * 48, Math.sin(ka) * 48);
           }
         }
       }
@@ -2078,7 +2127,8 @@ const update = (rawDt) => {
     const spd = 278 * getPlayerClass().spdMult * (1 + getRampBonus()) * (1 + save.upg.spd * 0.06 + getStyle().spd + getBountyBonus().spd)
       * (player.berserk > 0 ? 1.25 : 1)
       * (player.frenzyTime > 0 ? 1.2 : 1)
-      * (player.ovTime > 0 ? 1.12 : 1)
+      * (player.ovTime > 0 ? 1.28 : 1)
+      * (player.bloodrageTimer > 0 ? 1.30 : 1)
       * (hasAffix('turbo') ? 1.3 : 1)
       * (player.webSlow > 0 ? 0.48 : 1);
     const smooth = 1 - Math.exp(-18 * rawDt);
@@ -2091,117 +2141,104 @@ const update = (rawDt) => {
     recordBountyProgress('endlessSurvive', Math.floor(runTime), 'max', false);
   }
 
-  // Tactical Drone Update (Vulcan / Medic / Aegis + 4s Skill Synergy Overload)
-  if (droneState) {
-    if (droneState.overloadTimer > 0) {
-      droneState.overloadTimer = Math.max(0, droneState.overloadTimer - simDt);
-    }
-    const isOverloaded = droneState.overloadTimer > 0;
-    const orbitAng = runTime * (isOverloaded ? 3.8 : 2.2);
-    const tx = player.x + Math.cos(orbitAng) * 44;
-    const ty = player.y - 12 + Math.sin(orbitAng) * 34;
+  // Tactician Winged Drones Update (2 permanent + 4 extra during Swarm Protocol = 6 total)
+  tacticianFocusTarget = null;
+  if (tacticianDrones.length > 0) {
+    const dtgt = findNearestEnemy(620);
+    tacticianFocusTarget = dtgt;
     const dLerp = 1 - Math.exp(-10 * rawDt);
-    droneState.x += (tx - droneState.x) * dLerp;
-    droneState.y += (ty - droneState.y) * dLerp;
-
-    if (droneState.id === 'vulcan') {
-      if (droneState.muzzle > 0) droneState.muzzle -= simDt;
-      droneState.fireCd -= simDt;
-      const dtgt = findNearestEnemy(560);
+    const cnt = tacticianDrones.length;
+    for (let di = 0; di < cnt; di++) {
+      const d = tacticianDrones[di];
+      const orbitAng = runTime * (player.swarmTimer > 0 ? 3.4 : 2.1) + (Math.PI * 2 * di) / cnt;
+      const rad = d.extra ? 62 : 44;
+      const tx = player.x + Math.cos(orbitAng) * rad;
+      const ty = player.y - 12 + Math.sin(orbitAng) * (rad * 0.78);
+      d.x += (tx - d.x) * dLerp;
+      d.y += (ty - d.y) * dLerp;
+      if (d.muzzle > 0) d.muzzle -= simDt;
+      d.fireCd -= simDt;
       if (dtgt) {
-        droneState.ang = Math.atan2(dtgt.y - droneState.y, dtgt.x - droneState.x);
-        if (!bossKillSeq && droneState.fireCd <= 0 && bullets.length < 142) {
-          const baseCd = Math.max(0.16, 0.38 - (droneState.lv - 1) * 0.045);
-          droneState.fireCd = isOverloaded ? baseCd * 0.5 : baseCd;
-          droneState.muzzle = 0.05;
-          const dDmg = (12 + (droneState.lv - 1) * 5) * getDmgMult() * (isOverloaded ? 1.15 : 1);
-          const shots = (droneState.lv >= 4 ? 2 : 1) + (isOverloaded ? 1 : 0);
-          for (let s = 0; s < shots; s++) {
-            if (bullets.length >= MAX_BULLETS) break;
-            const spreadOffset = shots > 1 ? ((s - (shots - 1) / 2) * 0.09) : 0;
-            const a = droneState.ang + spreadOffset;
-            bullets.push({
-              x: droneState.x + Math.cos(a) * 12, y: droneState.y + Math.sin(a) * 12,
-              vx: Math.cos(a) * (isOverloaded ? 960 : 860), vy: Math.sin(a) * (isOverloaded ? 960 : 860),
-              dmg: dDmg, col: isOverloaded ? '#ffe600' : '#ffab40', wId: -1, elem: 'fire', src: 'drone', ov: isOverloaded,
-              r: isOverloaded ? 4.8 : 4, life: 0.72, pierce: 0, bounces: 0, blast: 0, slow: 0, pool: false, bfg: false, kb: 0,
-              hitSet: new Set()
-            });
-          }
-        }
-      }
-    } else if (droneState.id === 'medic') {
-      droneState.cd -= simDt;
-      if (droneState.cd <= 0) {
-        droneState.cd = droneState.cdMax;
-        const healVal = 24 + (droneState.lv - 1) * 6;
-        pushPickup({ x: droneState.x, y: droneState.y + 8, type: 'hp', val: healVal, life: 18 });
-        Vfx.addBurst(droneState.x, droneState.y, '#4ade80', 10, 140);
-        Vfx.addText(droneState.x, droneState.y - 22, '💚 奈米補血球!', '#4ade80', 13);
-      }
-      if (isOverloaded) {
-        droneState.overloadPulseCd -= simDt;
-        if (droneState.overloadPulseCd <= 0) {
-          droneState.overloadPulseCd = 0.5;
-          const auraHeal = Math.round(5 + droneState.lv * 2);
-          const beforeHp = player.hp;
-          player.hp = Math.min(player.maxHp, player.hp + auraHeal);
-          Vfx.addBurst(player.x, player.y - 8, '#4ade80', 6, 110);
-          if (player.hp > beforeHp) {
-            Vfx.addText(player.x, player.y - 34, `+${Math.round(player.hp - beforeHp)} 💚`, '#4ade80', 12);
-          }
-        }
-      }
-    } else if (droneState.id === 'aegis') {
-      if (!droneState.shieldReady) {
-        droneState.cd -= simDt;
-        if (droneState.cd <= 0) {
-          droneState.cd = 0;
-          droneState.shieldReady = true;
-          Vfx.addShockwave(player.x, player.y, 70, '#00e5ff', { lineWidth: 3.5, life: 0.28 });
-          Vfx.addText(player.x, player.y - 34, '🛡️ 電磁護盾就緒!', '#00e5ff', 13);
-        }
-      }
-      if (isOverloaded) {
-        droneState.overloadPulseCd -= simDt;
-        if (droneState.overloadPulseCd <= 0) {
-          droneState.overloadPulseCd = 0.85;
-          fireAegisEmpWave();
-        }
-      }
-    }
-  }
-
-  // Aegis Tactician: Prism sub-drone (light-prism bolts, shares overload timer)
-  if (droneState2) {
-    const d2 = droneState2;
-    if (d2.overloadTimer > 0) d2.overloadTimer = Math.max(0, d2.overloadTimer - simDt);
-    const ov2 = d2.overloadTimer > 0;
-    const oa2 = runTime * (ov2 ? 3.8 : 2.2) + Math.PI;
-    const l2 = 1 - Math.exp(-10 * rawDt);
-    d2.x += (player.x + Math.cos(oa2) * 44 - d2.x) * l2;
-    d2.y += (player.y - 12 + Math.sin(oa2) * 34 - d2.y) * l2;
-    if (d2.muzzle > 0) d2.muzzle -= simDt;
-    d2.fireCd -= simDt;
-    const t2 = findNearestEnemy(560);
-    if (t2) {
-      d2.ang = Math.atan2(t2.y - d2.y, t2.x - d2.x);
-      if (!bossKillSeq && d2.fireCd <= 0 && bullets.length < 142) {
-        d2.fireCd = ov2 ? 0.26 : 0.55;
-        d2.muzzle = 0.06;
-        d2.shots = (d2.shots || 0) + 1;
-        for (const off of (ov2 ? [-0.14, 0, 0.14] : [0])) {
-          const a = d2.ang + off;
+        d.ang = Math.atan2(dtgt.y - d.y, dtgt.x - d.x);
+        if (!bossKillSeq && d.fireCd <= 0 && bullets.length < MAX_BULLETS - 6) {
+          d.fireCd = player.swarmTimer > 0 ? 0.28 : 0.42;
+          d.muzzle = 0.05;
           bullets.push({
-            x: d2.x + Math.cos(a) * 12, y: d2.y + Math.sin(a) * 12,
-            vx: Math.cos(a) * 880, vy: Math.sin(a) * 880,
-            dmg: 11 * getDmgMult() * (ov2 ? 1.2 : 1), col: '#a7f3d0', wId: -1, elem: 'volt', src: 'drone', ov: ov2,
-            r: 4.5, life: 0.7, pierce: ov2 ? 2 : 1, bounces: 0, blast: 0, slow: 0, pool: false, bfg: false, kb: 0,
+            x: d.x + Math.cos(d.ang) * 12, y: d.y + Math.sin(d.ang) * 12,
+            vx: Math.cos(d.ang) * 900, vy: Math.sin(d.ang) * 900,
+            dmg: 14 * getDmgMult(), col: d.extra ? '#facc15' : '#38bdf8',
+            wId: -1, elem: 'volt', src: 'drone', ov: player.swarmTimer > 0,
+            r: 4.5, life: 0.72, pierce: 1, bounces: 0, blast: 0, slow: 0,
             hitSet: new Set()
           });
         }
       }
     }
+  }
+
+  // Sentry Turrets Update (sentry_turret subweapon; Tactician synergy prioritizes drone focus target)
+  for (let ti = turrets.length - 1; ti >= 0; ti--) {
+    const tr = turrets[ti];
+    tr.life -= simDt;
+    if (tr.muzzle > 0) tr.muzzle -= simDt;
+    tr.fireCd -= simDt;
+    let tgtT = (tr.compat && tacticianFocusTarget && !tacticianFocusTarget.dying) ? tacticianFocusTarget : null;
+    if (!tgtT) {
+      let bd = 540;
+      for (const e of enemies) {
+        if (e.dying) continue;
+        const dd = Math.hypot(e.x - tr.x, e.y - tr.y);
+        if (dd < bd) { bd = dd; tgtT = e; }
+      }
+    }
+    if (tgtT) {
+      tr.ang = Math.atan2(tgtT.y - tr.y, tgtT.x - tr.x);
+      if (!bossKillSeq && tr.fireCd <= 0 && bullets.length < MAX_BULLETS - 4) {
+        tr.fireCd = 0.24;
+        tr.muzzle = 0.05;
+        bullets.push({
+          x: tr.x + Math.cos(tr.ang) * 18, y: tr.y + Math.sin(tr.ang) * 18,
+          vx: Math.cos(tr.ang) * 920, vy: Math.sin(tr.ang) * 920,
+          dmg: tr.dmg, col: tr.compat ? '#38bdf8' : '#facc15',
+          wId: -1, elem: 'volt', src: 'sub1', r: 4.5, life: 0.7,
+          pierce: 0, bounces: 0, hitSet: new Set()
+        });
+      }
+    }
+    if (tr.life <= 0) turrets.splice(ti, 1);
+  }
+
+  // Tactician Sanctuary Field Update (sanctuary_field ultimate: slow + periodic lightning + HP/shield regen)
+  for (let fi = sanctuaryFields.length - 1; fi >= 0; fi--) {
+    const sf = sanctuaryFields[fi];
+    sf.life -= simDt;
+    sf.boltCd -= simDt;
+    sf.healCd -= simDt;
+    for (const e of enemies) {
+      if (!e.dying && Math.hypot(e.x - sf.x, e.y - sf.y) <= sf.r + e.r) {
+        e.slow = Math.max(e.slow || 0, 0.6);
+      }
+    }
+    if (sf.boltCd <= 0 && !bossKillSeq) {
+      sf.boltCd = 0.55;
+      const inField = enemies.filter(e => !e.dying && Math.hypot(e.x - sf.x, e.y - sf.y) <= sf.r + e.r);
+      if (inField.length > 0) {
+        const strikeT = inField[Math.floor(Math.random() * inField.length)];
+        Vfx.addBeam(strikeT.x, strikeT.y - 380, strikeT.x, strikeT.y, '#facc15', 14, 0.22);
+        Vfx.addShockwave(strikeT.x, strikeT.y, 72, '#38bdf8', { lineWidth: 4, life: 0.24 });
+        damageEnemy(strikeT, sf.dmg, -1, 'ult', 1.8, strikeT.x, strikeT.y, 'volt');
+      }
+    }
+    if (sf.healCd <= 0 && Math.hypot(player.x - sf.x, player.y - sf.y) <= sf.r) {
+      sf.healCd = 1.0;
+      const hpGain = Math.round(player.maxHp * 0.06);
+      player.hp = Math.min(player.maxHp, player.hp + hpGain);
+      if (player.maxShield > 0) {
+        player.shield = Math.min(player.maxShield, player.shield + Math.round(player.maxShield * 0.14));
+      }
+      Vfx.addText(player.x, player.y - 34, `⚜️ +${hpGain} 回血回盾`, '#facc15', 13);
+    }
+    if (sf.life <= 0) sanctuaryFields.splice(fi, 1);
   }
 
   // Smooth Frame-Rate Independent Camera Follow + Parallax Ambient Particles
@@ -2216,25 +2253,36 @@ const update = (rawDt) => {
   player.afterimages = player.afterimages.filter(a => (a.life -= simDt) > 0);
   Vfx.updatePortals(simDt);
 
-  // Semi-Auto Aim (never affects 360-degree movement direction)
+  // Right-Half View Swipe + Aim Assist Magnetism + Auto-Fire
+  if (lookTouch.manualTimer > 0) lookTouch.manualTimer = Math.max(0, lookTouch.manualTimer - rawDt);
   const target = findNearestEnemy();
-  let desiredAng = player.ang;
-  if (target) desiredAng = Math.atan2(target.y - player.y, target.x - player.x);
-  else if (mouse.active) desiredAng = Math.atan2(mouse.y + cam.y - player.y, mouse.x + cam.x - player.x);
-  else if (Math.hypot(player.vx, player.vy) > 15) desiredAng = Math.atan2(player.vy, player.vx);
-  let angDiff = desiredAng - player.ang;
-  while (angDiff > Math.PI) angDiff -= Math.PI * 2;
-  while (angDiff < -Math.PI) angDiff += Math.PI * 2;
-  player.ang += angDiff * (1 - Math.exp(-22 * rawDt));
+  if (lookTouch.manualTimer > 0) {
+    // Subtle horizontal/angular Aim Assist magnetism toward enemies near crosshair cone
+    let assistT = null, bestDiff = 0.34;
+    for (const e of enemies) {
+      if (e.dying) continue;
+      if (Math.hypot(e.x - player.x, e.y - player.y) > 840) continue;
+      let diff = Math.atan2(e.y - player.y, e.x - player.x) - player.ang;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      if (Math.abs(diff) < bestDiff) { bestDiff = Math.abs(diff); assistT = diff; }
+    }
+    if (assistT !== null) {
+      player.ang += assistT * (1 - Math.exp(-7 * rawDt));
+    }
+  } else {
+    let desiredAng = player.ang;
+    if (target) desiredAng = Math.atan2(target.y - player.y, target.x - player.x);
+    else if (mouse.active) desiredAng = Math.atan2(mouse.y + cam.y - player.y, mouse.x + cam.x - player.x);
+    else if (Math.hypot(player.vx, player.vy) > 15) desiredAng = Math.atan2(player.vy, player.vx);
+    let angDiff = desiredAng - player.ang;
+    while (angDiff > Math.PI) angDiff -= Math.PI * 2;
+    while (angDiff < -Math.PI) angDiff += Math.PI * 2;
+    player.ang += angDiff * (1 - Math.exp(-22 * rawDt));
+  }
 
-  const curWeaponObj = WEAPONS[player.wIdx] || WEAPONS[0];
   const wantFire = !bossKillSeq && (firing || mouse.down || keys.Space || (autoFire && target));
   if (wantFire && player.fireCd <= 0) firePrimary();
-  if (!curWeaponObj.spinup) {
-    player.gatlingSpin = 0;
-  } else if (!wantFire) {
-    player.gatlingSpin = Math.max(0, (player.gatlingSpin || 0) - simDt * 0.85);
-  }
 
   // Mines (Dash Mine, Sub2 Singularity Black-Hole Mine, Weapon 11 Spatial Collapse)
   for (let i = mines.length - 1; i >= 0; i--) {
@@ -2464,6 +2512,7 @@ const update = (rawDt) => {
         damageEnemy(e, b.dmg, b.wId, b.src, bShieldMult, b.x, b.y, b.elem, b.extraCrit || 0, Boolean(b.ignoreBlock));
         if (e.huntMark && b.src === 'pri' && b.pierce < 1) b.pierce = 1;
         Vfx.addBurst(b.x, b.y, b.col, 3, 120);
+        if (b.applyBurn) e.burnTimer = Math.max(e.burnTimer || 0, b.applyBurn);
         if (b.gravityCannon) spawnSpatialCollapse(b, e.x, e.y);
         if (b.blast) {
           explodeAt(b.x, b.y, b.blast, b.dmg * 0.65, b.wId, b.src, bShieldMult, b.elem);
@@ -2475,7 +2524,7 @@ const update = (rawDt) => {
         if (b.pool) pushZone({ x: b.x, y: b.y, r: b.poolR || (b.ov ? 110 : 68), dmg: b.dmg * (b.poolDmgMult || 0.55), life: b.poolLife || 3.2, tick: 0, hostile: false, elem: 'toxic' });
         if (b.firePool) pushZone({ x: b.x, y: b.y, r: b.blast ? 86 : 52, dmg: b.dmg * 0.45, life: 3.0, tick: 0, hostile: false, elem: 'fire' });
 
-        // Frost Shatter (Weapon 2 Branch A): burst 3 ice shards
+        // Frost Shatter
         if (b.shatter && bullets.length < MAX_BULLETS - 6) {
           for (let k = 0; k < 3; k++) {
             const sa = Math.atan2(b.vy, b.vx) + (k - 1) * 0.65;
@@ -2488,7 +2537,7 @@ const update = (rawDt) => {
           }
         }
 
-        // Chain Arc (Weapon 6 Branch A): jump lightning to up to 3 nearby enemies
+        // Chain Arc
         if (b.chainArc > 0) {
           let prev = e;
           const chained = new Set([e]);
@@ -2496,7 +2545,7 @@ const update = (rawDt) => {
             const nxt = enemies.find(ne => !ne.dying && !chained.has(ne) && Math.hypot(ne.x - prev.x, ne.y - prev.y) < 230);
             if (!nxt) break;
             chained.add(nxt);
-            Vfx.addBeam(prev.x, prev.y - 10, nxt.x, nxt.y - 10, '#00e5ff', 6, 0.16);
+            Vfx.addBeam(prev.x, prev.y - 10, nxt.x, nxt.y - 10, '#38bdf8', 6, 0.16);
             damageEnemy(nxt, b.dmg * 0.68, b.wId, 'pri', 1.2, nxt.x, nxt.y, 'volt');
             prev = nxt;
           }
@@ -2516,13 +2565,12 @@ const update = (rawDt) => {
     }
   }
 
-  // Inferno Berserker: Crimson Plasma Greatblade Waves (damage enemies & slice enemy bullets)
+  // Inferno Berserker: Flame Skull Axe Waves (damage enemies, slice enemy bullets, detonate burn)
   for (let i = slashWaves.length - 1; i >= 0; i--) {
     const sw = slashWaves[i];
     sw.x += sw.vx * simDt;
     sw.y += sw.vy * simDt;
     sw.life -= simDt;
-    // Slice enemy bullets in wave radius
     const inArc = (tx, ty, tr) => {
       const dd = Math.hypot(tx - sw.x, ty - sw.y);
       if (dd >= sw.r + tr) return false;
@@ -2537,23 +2585,22 @@ const update = (rawDt) => {
         Vfx.addBurst(eb.x, eb.y, '#ff6d00', 3, 130);
         eBullets.splice(bi, 1);
         addStyle(2);
-        // Crimson blade converts sliced bullets into personal shield
-        if (sw.convert && player && player.maxShield > 0) {
-          player.shield = Math.min(player.maxShield, player.shield + Math.max(3, (eb.dmg || 10) * 0.8));
-          player.slicedConverted = (player.slicedConverted || 0) + 1;
-        }
       }
     }
-    // Damage enemies in wave radius (once per wave)
     for (const e of [...enemies]) {
       if (e.dying || sw.hitSet.has(e)) continue;
       if (inArc(e.x, e.y, e.r)) {
         sw.hitSet.add(e);
         damageEnemy(e, sw.dmg, -1, 'blade', 1.6, sw.x, sw.y, 'fire');
-        Vfx.addBurst(e.x, e.y, '#ff1744', 5, 160);
+        if (sw.detonateBurn && (e.burnTimer || 0) > 0) {
+          e.burnTimer = 0;
+          Vfx.addShockwave(e.x, e.y, 92, '#ff6d00', { lineWidth: 5, life: 0.26 });
+          Vfx.addText(e.x, e.y - 34, '💥 爆燃引爆!', '#ffab40', 15);
+          explodeAt(e.x, e.y, 92, sw.dmg * 0.85, -1, 'sub1', 1.6, 'fire');
+        }
+        Vfx.addBurst(e.x, e.y, '#ff4500', 5, 160);
       }
     }
-    // Damage boss constructs, barrels, and supply crates
     const bossForWave = enemies.find(e => e.type === 'boss' && !e.dying);
     if (bossForWave) {
       for (const c of [...getBossConstructs(bossForWave)]) {
@@ -2600,6 +2647,11 @@ const update = (rawDt) => {
             damageEnemy(e, z.dmg, zWId, 'pri', 1.0, null, null, zElem);
           }
         }
+        // Berserker lava_mine synergy: standing inside own fire wall regenerates HP
+        if (z.healBerserker && player && player.classId === 'berserker' && Math.hypot(player.x - z.x, player.y - z.y) <= z.r) {
+          const healTick = Math.max(1, Math.round(player.maxHp * 0.015));
+          player.hp = Math.min(player.maxHp, player.hp + healTick);
+        }
       }
     }
     if (z.life <= 0) zones.splice(i, 1);
@@ -2609,7 +2661,7 @@ const update = (rawDt) => {
   // Enforce hard caps on dynamic combat arrays (Double Horde / Endless 60 FPS guarantee)
   if (eBullets.length > MAX_EBULLETS) eBullets.splice(0, eBullets.length - MAX_EBULLETS);
   if (zones.length > MAX_ZONES) zones.splice(0, zones.length - MAX_ZONES);
-  if (player.afterimages.length > MAX_AFTERIMAGES) player.afterimages.splice(0, player.afterimages.length - MAX_AFTERIMAGES);
+  if (player.afterimages.length > 16) player.afterimages.splice(0, player.afterimages.length - 16);
 
   // Enemies AI
   const bossAiHooks = {
@@ -2780,11 +2832,21 @@ const setBtnCd = (id, cd, max) => {
 };
 
 const updateHUD = () => {
-  document.getElementById('hpFill').style.width = (player.hp / Math.max(1, player.maxHp) * 100) + '%';
+  if (!player) return;
+  const hpRatio = player.hp / Math.max(1, player.maxHp);
+  document.getElementById('hpFill').style.width = Math.max(0, Math.min(100, hpRatio * 100)) + '%';
   document.getElementById('hpTxt').textContent = Math.ceil(player.hp);
+
+  // Dynamic Helmet Avatar states: low-HP crack filter & ult-ready gold/green border glow
+  const av = document.getElementById('hudAvatar');
+  if (av) {
+    av.classList.toggle('low-hp', hpRatio <= 0.30);
+    av.classList.toggle('ult-ready', player.ultCd <= 0.05);
+  }
+
   const shRow = document.getElementById('hudShieldRow');
   if (shRow) {
-    const hasSh = player.maxShield > 0 && (player.classId !== 'berserker' || player.shield > 0);
+    const hasSh = player.maxShield > 0;
     shRow.classList.toggle('hidden', !hasSh);
     if (hasSh) {
       const shFill = document.getElementById('shFill');
@@ -2796,12 +2858,30 @@ const updateHUD = () => {
       if (shTxt) shTxt.textContent = Math.ceil(player.shield);
     }
   }
-  document.getElementById('ovFill').style.width = (player.ovTime / 5.0 * 100) + '%';
-  document.getElementById('ovTxt').textContent = player.ovTime > 0 ? `${player.ovTime.toFixed(1)}s` : '待命';
-  document.getElementById('qdBuff').classList.toggle('hidden', player.quickDrawTimer <= 0);
-  if (player.quickDrawTimer > 0) {
-    const qdPct = Math.round((0.35 + getPlayerClass().quickDrawExtra) * 100);
-    document.getElementById('qdBuff').textContent = `⚡ 快拔 +${qdPct}% (${player.quickDrawTimer.toFixed(1)}s)`;
+
+  const ultPct = Math.round(Math.max(0, Math.min(100, (1 - player.ultCd / Math.max(0.1, player.ultMax)) * 100)));
+  const ubFill = document.getElementById('ultBarFill');
+  const ubTxt = document.getElementById('ultBarTxt');
+  if (ubFill) ubFill.style.width = ultPct + '%';
+  if (ubTxt) ubTxt.textContent = ultPct >= 100 ? '就緒!' : `${ultPct}%`;
+
+  const pBuff = document.getElementById('primaryBuff');
+  if (pBuff) {
+    if (player.ovTime > 0) {
+      pBuff.classList.remove('hidden');
+      pBuff.textContent = `👻 幽影超載 (${player.ovTime.toFixed(1)}s)`;
+    } else if (player.bloodrageTimer > 0) {
+      pBuff.classList.remove('hidden');
+      pBuff.textContent = `🩸 血怒鎖血 (${player.bloodrageTimer.toFixed(1)}s)`;
+    } else if (player.whirlwindTimer > 0) {
+      pBuff.classList.remove('hidden');
+      pBuff.textContent = `🌪️ 烈焰旋風 (${player.whirlwindTimer.toFixed(1)}s)`;
+    } else if (player.swarmTimer > 0) {
+      pBuff.classList.remove('hidden');
+      pBuff.textContent = `🛸 蜂群6機 (${player.swarmTimer.toFixed(1)}s)`;
+    } else {
+      pBuff.classList.add('hidden');
+    }
   }
 
   const fEl = document.getElementById('frenzyBuff');
@@ -2812,21 +2892,11 @@ const updateHUD = () => {
 
   const dEl = document.getElementById('droneHud');
   if (dEl) {
-    dEl.classList.toggle('hidden', !droneState);
-    if (droneState) {
-      const ov = droneState.overloadTimer > 0;
-      dEl.classList.toggle('overload', ov);
-      if (ov) {
-        const t = droneState.overloadTimer.toFixed(1);
-        if (droneState.id === 'vulcan') dEl.textContent = `⚡ 火神狂暴超載 ${t}s`;
-        else if (droneState.id === 'medic') dEl.textContent = `💚 持續回血光環 ${t}s`;
-        else if (droneState.id === 'aegis') dEl.textContent = `🛡️ 電磁衝擊波 ${t}s`;
-      } else {
-        if (droneState.id === 'vulcan') dEl.textContent = `🔫 火神僚機 Lv.${droneState.lv}`;
-        else if (droneState.id === 'medic') dEl.textContent = `💚 醫療補球 ${Math.max(0, droneState.cd).toFixed(1)}s`;
-        else if (droneState.id === 'aegis') dEl.textContent = droneState.shieldReady ? `🛡️ 電磁護盾就緒` : `🛡️ 護盾充能 ${Math.max(0, droneState.cd).toFixed(1)}s`;
-      }
-      if (droneState2) dEl.textContent += ' ＋ 💎光稜子機';
+    dEl.classList.toggle('hidden', tacticianDrones.length === 0);
+    if (tacticianDrones.length > 0) {
+      dEl.textContent = player.swarmTimer > 0
+        ? `🛸 光翼蜂群 x${tacticianDrones.length} (${player.swarmTimer.toFixed(1)}s)`
+        : `🛸 浮游無人機 x${tacticianDrones.length}`;
     }
   }
 
@@ -3005,13 +3075,36 @@ const drawOrbitalWarning = (os) => {
   ctx.restore();
 };
 
+const drawTacticianDrone = (d) => {
+  const bob = Math.sin(runTime * 7 + d.id * 1.4) * 4;
+  const dy = d.y - 20 + bob;
+  const col = d.extra ? '#facc15' : '#38bdf8';
+  ctx.fillStyle = 'rgba(0,0,0,0.32)';
+  ctx.beginPath(); ctx.ellipse(d.x, d.y + 12, 9, 4, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.save();
+  ctx.translate(d.x, dy);
+  ctx.rotate(d.ang);
+  ctx.fillStyle = '#1e293b';
+  ctx.strokeStyle = col; ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(12, 0); ctx.lineTo(-8, -9); ctx.lineTo(-4, 0); ctx.lineTo(-8, 9);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); safeArc(ctx, 2, 0, 3); ctx.fill();
+  if (d.muzzle > 0) {
+    ctx.fillStyle = col;
+    ctx.beginPath(); safeArc(ctx, 14, 0, 5); ctx.fill();
+  }
+  ctx.restore();
+};
+
 const drawSlayer = (p) => {
+  const cls = getClassById(p.classId || save.playerClass);
   drawPlayerMech(ctx, p, {
-    classId: p.classId || save.playerClass,
+    classId: cls.id,
     armorTier: save.upg.tier,
-    weaponCol: (WEAPONS[p.wIdx] && WEAPONS[p.wIdx].col) || '#ff6d3d',
-    runTime,
-    droneState
+    weaponCol: cls.primary.col,
+    runTime
   });
 };
 
@@ -3051,9 +3144,9 @@ const drawEnemy = (e) => {
       }
     }
   }
-  if ((e.vulnTimer || 0) > 0) {
+  if ((e.vulnTimer || 0) > 0 || (e.plasmaVuln || 0) > 0) {
     ctx.save();
-    ctx.strokeStyle = 'rgba(255,171,64,0.85)';
+    ctx.strokeStyle = (e.plasmaVuln || 0) > 0 ? 'rgba(34,255,102,0.88)' : 'rgba(255,171,64,0.85)';
     ctx.lineWidth = 2.5;
     ctx.setLineDash([6, 4]);
     ctx.beginPath(); safeArc(ctx, e.x, e.y - 10, e.r + 10 + Math.sin(runTime * 14) * 2); ctx.stroke();
@@ -3081,9 +3174,10 @@ const render = () => {
   ctx.strokeStyle = stageObj.pal[2]; ctx.lineWidth = 6; ctx.strokeRect(4, 4, WORLD_W - 8, WORLD_H - 8);
 
   Vfx.renderDecals(ctx);
+  for (const sf of sanctuaryFields) drawSanctuaryField(ctx, sf, runTime);
   for (const z of zones) {
     ctx.fillStyle = z.hostile ? 'rgba(255,60,0,0.28)'
-      : z.elem === 'fire' ? 'rgba(255,95,20,0.32)'
+      : z.elem === 'fire' ? 'rgba(255,95,20,0.34)'
       : z.elem === 'ice' ? 'rgba(56,189,248,0.26)'
       : 'rgba(118,255,3,0.26)';
     ctx.beginPath(); safeArc(ctx, z.x, z.y, z.r); ctx.fill();
@@ -3111,24 +3205,8 @@ const render = () => {
 
   for (const m of mines) {
     const frac = Math.max(0.05, Math.min(1, 1 - m.t / Math.max(0.1, m.maxT || 1)));
-    if (m.kind === 'singularity') {
-      ctx.fillStyle = 'rgba(168,85,247,0.14)';
-      ctx.beginPath(); safeArc(ctx, m.x, m.y, (m.pullR || 260) * (1 - frac * 0.35)); ctx.fill();
-      ctx.strokeStyle = '#c084fc'; ctx.lineWidth = 2.5;
-      ctx.beginPath(); safeArc(ctx, m.x, m.y, m.r * (1.05 - frac * 0.65)); ctx.stroke();
-      ctx.fillStyle = '#140624'; ctx.beginPath(); safeArc(ctx, m.x, m.y, 16 + Math.sin(runTime * 22) * 3); ctx.fill();
-      ctx.strokeStyle = '#e879f9'; ctx.lineWidth = 3;
-      ctx.beginPath(); safeArc(ctx, m.x, m.y, 20 + Math.sin(runTime * 18) * 2); ctx.stroke();
-    } else if (m.kind === 'collapse') {
-      ctx.fillStyle = 'rgba(139,92,246,0.18)';
-      ctx.beginPath(); safeArc(ctx, m.x, m.y, m.r * (1 - frac * 0.55)); ctx.fill();
-      ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 3;
-      ctx.beginPath(); safeArc(ctx, m.x, m.y, m.r * (1 - frac * 0.72)); ctx.stroke();
-      ctx.fillStyle = '#e879f9'; ctx.beginPath(); safeArc(ctx, m.x, m.y, 10 + frac * 6); ctx.fill();
-    } else {
-      ctx.fillStyle = '#ff3d00'; ctx.beginPath(); safeArc(ctx, m.x, m.y, 9); ctx.fill();
-      ctx.strokeStyle = '#ffe600'; ctx.lineWidth = 2; ctx.beginPath(); safeArc(ctx, m.x, m.y, m.r * frac); ctx.stroke();
-    }
+    ctx.fillStyle = '#ff3d00'; ctx.beginPath(); safeArc(ctx, m.x, m.y, 9); ctx.fill();
+    ctx.strokeStyle = '#ffe600'; ctx.lineWidth = 2; ctx.beginPath(); safeArc(ctx, m.x, m.y, m.r * frac); ctx.stroke();
   }
   for (const p of pickups) {
     if (p.type === 'ultOrb' || p.type === 'frenzy') {
@@ -3157,14 +3235,13 @@ const render = () => {
     ...pillars.map(p => ({ y: p.y + p.h, fn: () => drawPillar(p) })),
     ...barrels.map(b => ({ y: b.y, fn: () => drawBarrel(b) })),
     ...supplyCrates.map(sc => ({ y: sc.y, fn: () => drawSupplyCrate(sc) })),
+    ...turrets.map(tr => ({ y: tr.y, fn: () => drawSentryTurret(ctx, tr, runTime) })),
     ...enemies.map(e => ({ y: e.y, fn: () => drawEnemy(e) })),
     { y: player.y, fn: () => drawSlayer(player) }
   ];
   if (hologram) drawList.push({ y: hologram.y, fn: () => drawHologramDecoy(ctx, hologram, runTime) });
-  if (droneState) drawList.push({ y: droneState.y + 1, fn: () => drawDrone(droneState) });
-  if (droneState2) drawList.push({ y: droneState2.y + 1, fn: () => drawPrismDrone(droneState2) });
+  for (const td of tacticianDrones) drawList.push({ y: td.y + 1, fn: () => drawTacticianDrone(td) });
   for (const e of enemies) if (e.huntMark && !e.dying) drawList.push({ y: e.y + 2, fn: () => drawHuntMark(e) });
-  for (const os of orbitalStrikes) drawList.push({ y: os.y, fn: () => drawOrbitalWarning(os) });
   drawList.sort((a, b) => a.y - b.y);
   for (const item of drawList) item.fn();
   renderBossConstructs(ctx, boss, runTime);
@@ -3173,33 +3250,7 @@ const render = () => {
   for (const sw of slashWaves) drawSlashWave(ctx, sw);
 
   for (const b of bullets) {
-    if (b.bladeWave) {
-      const ang = Math.atan2(b.vy, b.vx);
-      const rad = Math.max(22, b.r * 2.1);
-      ctx.save();
-      ctx.translate(b.x, b.y - 10);
-      ctx.rotate(ang);
-      ctx.strokeStyle = b.col;
-      ctx.lineWidth = 7;
-      ctx.lineCap = 'round';
-      ctx.beginPath(); safeArc(ctx, -rad * 0.28, 0, rad, -0.95, 0.95); ctx.stroke();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 3;
-      ctx.beginPath(); safeArc(ctx, -rad * 0.24, 0, rad * 0.95, -0.78, 0.78); ctx.stroke();
-      ctx.restore();
-    } else if (b.gravityCannon) {
-      const pulse = Math.sin(runTime * 18) * 2.5;
-      ctx.strokeStyle = 'rgba(168,85,247,0.75)';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r + 12 + pulse); ctx.stroke();
-      ctx.fillStyle = '#1e1038';
-      ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r); ctx.fill();
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 3;
-      ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r * 0.72); ctx.stroke();
-    } else {
-      ctx.fillStyle = b.col; ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r); ctx.fill();
-    }
+    ctx.fillStyle = b.col; ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r); ctx.fill();
   }
   for (const b of eBullets) {
     if (b.shape === 'bat') {
@@ -3208,12 +3259,8 @@ const render = () => {
       ctx.rotate(Math.atan2(b.vy, b.vx));
       ctx.fillStyle = b.col;
       ctx.beginPath();
-      ctx.moveTo(b.r * 1.2, 0);
-      ctx.lineTo(-b.r * 0.4, -b.r * 1.35);
-      ctx.lineTo(-b.r * 0.1, 0);
-      ctx.lineTo(-b.r * 0.4, b.r * 1.35);
-      ctx.closePath();
-      ctx.fill();
+      ctx.moveTo(b.r * 1.2, 0); ctx.lineTo(-b.r * 0.4, -b.r * 1.35); ctx.lineTo(-b.r * 0.1, 0); ctx.lineTo(-b.r * 0.4, b.r * 1.35);
+      ctx.closePath(); ctx.fill();
       ctx.restore();
     } else if (b.lifesteal) {
       ctx.fillStyle = b.col;
@@ -3238,13 +3285,13 @@ const render = () => {
   Vfx.renderParticlesAndTexts(ctx);
   ctx.restore();
 
-  // Dynamic Environmental Vignette + 8-Stage Ambient Particles (skipped in Power-Saving Mode)
   if (highLighting) {
     Vfx.renderEnvironmentLayer(ctx, W, H, stageObj.theme, runTime);
   }
-
-  // Screen-space 0.12s Chromatic Aberration & White Impact/Finisher Flash
   Vfx.renderScreenFx(ctx, W, H);
+
+  // First-person lower-edge gauntlet & signature weapon palette alignment
+  drawFirstPersonWeaponOverlay(ctx, W, H, player, runTime);
 
   // Off-screen Directional Arrow
   const arrowTarget = activeEvent ? (activeEvent.type === 'golden' ? enemies.find(e => e.type === 'golden') : activeEvent) : enemies.find(e => !e.dying);
@@ -3268,7 +3315,7 @@ const render = () => {
   }
 };
 
-/* ==================== 9. UI & ISOLATED MULTI-TOUCH CONTROLS ==================== */
+/* ==================== 9. 4-STEP PROGRESSIVE LOBBY, MODALS & ISOLATED MULTI-TOUCH CONTROLS (v6.4) ==================== */
 const renderAffixes = () => {
   const grid = document.getElementById('affixGrid');
   const sum = document.getElementById('affixSummary');
@@ -3382,60 +3429,36 @@ const renderPauseBuild = () => {
     const cls = getPlayerClass();
     cEl.innerHTML = `
       <div><b style="color:${cls.col}">${cls.ico} ${cls.name}</b>（${cls.role}）</div>
-      <div style="font-size:11px;color:#e5d8d0;margin-top:3px">${cls.tags.join(' ｜ ')}</div>
+      <div style="font-size:11.5px;color:#ffe082;margin-top:3px">🔒 固定主武：<b>${cls.primary.name}</b> — ${cls.primary.desc}</div>
       <div style="font-size:11px;color:var(--muted);margin-top:3px">${cls.desc}</div>
     `;
   }
-
-  const wEl = document.getElementById('pauseWeapon');
-  if (wEl && player) {
-    const w = WEAPONS[player.wIdx] || WEAPONS[0];
-    const lv = getWeaponLv(w.id);
-    const br = getWeaponBranch(w.id);
-    const awkInfo = br && WEAPON_AWAKENINGS[w.id] && WEAPON_AWAKENINGS[w.id][br];
-    const unlockedAwk = WEAPONS.filter(item => getWeaponLv(item.id) >= WEAPON_MAX_LV).map(item => {
-      const b = getWeaponBranch(item.id);
-      const info = WEAPON_AWAKENINGS[item.id][b];
-      return `${ELEM_META[item.elem].ico}${item.short}[${b}:${info.name}]`;
-    });
-    const sub1 = getSub1Def();
-    const sub2 = getSub2Def();
-    wEl.innerHTML = `
-      <div><b>${ELEM_META[w.elem].ico} ${w.name}</b>（Lv.${lv}/${WEAPON_MAX_LV} ｜ 基礎傷害 +${lv * 10}%）</div>
-      ${awkInfo
-        ? `<div style="color:#ffe082;margin-top:3px">★ 覺醒分支 ${br}：<b>${awkInfo.name}</b> — ${awkInfo.desc}</div>`
-        : `<div style="color:var(--muted);margin-top:3px">尚未達滿級（滿級 Lv.5 解鎖 A / B 雙分支覺醒改造）</div>`}
-      <div style="font-size:11px;color:#7dd3fc;margin-top:4px">副武裝配：<b>#1 ${sub1.ico}${sub1.name}</b> ｜ <b>#2 ${sub2.ico}${sub2.name}</b></div>
-      ${unlockedAwk.length > 0 ? `<div style="font-size:11px;color:#c4b5fd;margin-top:4px">已覺醒軍武：${unlockedAwk.join(' ｜ ')}</div>` : ''}
+  const lEl = document.getElementById('pauseLoadout');
+  if (lEl && player) {
+    const s1 = getSubDefForSlot(0);
+    const s2 = getSubDefForSlot(1);
+    const ult = getActiveUltDef(getPlayerClass());
+    const c1 = isSubCompatible(s1.id, player.classId);
+    const c2 = isSubCompatible(s2.id, player.classId);
+    lEl.innerHTML = `
+      <div><b>副武器 1：</b>${s1.ico} ${s1.name} ${c1 ? '<span class="compat-badge">★ 相容強化</span>' : ''}</div>
+      <div><b>副武器 2：</b>${s2.ico} ${s2.name} ${c2 ? '<span class="compat-badge">★ 相容強化</span>' : ''}</div>
+      <div style="margin-top:3px;color:#ffe082"><b>專屬大絕：</b>${ult.ico} ${ult.name} — ${ult.desc}</div>
     `;
   }
-
-  const dEl = document.getElementById('pauseDrone');
-  if (dEl) {
-    if (droneState) {
-      dEl.innerHTML = `
-        <div><b>${droneState.def.ico} ${droneState.def.name}</b>（Lv.${droneState.lv}/${droneState.def.maxLv}）</div>
-        <div style="color:#80f0ff;margin-top:3px">⚡ 連攜超載（#2 / 大絕招觸發）：${droneState.def.overloadDesc}</div>
-      `;
-    } else {
-      dEl.innerHTML = `<div class="pause-empty">尚未裝備戰術無人機（可於大廳軍械庫解鎖並出戰）</div>`;
-    }
-  }
-
   const rEl = document.getElementById('pauseRunes');
   if (rEl) {
     const activeRunes = RUNES.filter(r => runRunes[r.id]);
     rEl.innerHTML = activeRunes.length > 0
       ? activeRunes.map(r => `<div class="pause-chip ${r.gold ? 'golden' : ''}"><b>${r.ico} ${r.name}${r.gold ? ' ★' : ''}</b>${r.desc}</div>`).join('')
-      : `<div class="pause-empty">本局尚未取得惡魔符文（完成階段或討伐無盡魔王可三選一覺醒）</div>`;
+      : `<div class="pause-empty">本局尚未取得惡魔符文</div>`;
   }
-
   const aEl = document.getElementById('pauseAffixes');
   if (aEl) {
     const activeAffixes = INFERNO_AFFIXES.filter(a => hasAffix(a.id));
     aEl.innerHTML = activeAffixes.length > 0
       ? activeAffixes.map(a => `<div class="pause-chip"><b>${a.ico} ${a.name}（${a.tag}）</b>${a.desc}</div>`).join('')
-      : `<div class="pause-empty">本局未啟用煉獄詞綴（一般標準模式）</div>`;
+      : `<div class="pause-empty">本局未啟用煉獄詞綴</div>`;
   }
 };
 
@@ -3443,8 +3466,10 @@ const openPauseModal = () => {
   if (state !== 'play') return;
   state = 'pause';
   joy.active = false; joy.id = null; joy.dx = 0; joy.dy = 0;
+  lookTouch.active = false; lookTouch.id = null;
   firing = false; mouse.down = false;
   saveNow();
+  saveRunState();
   renderPauseBuild();
   applySettingsUI();
   document.getElementById('pauseOverlay').classList.remove('hidden');
@@ -3457,53 +3482,247 @@ const closePauseModal = () => {
   toast('繼續戰鬥！');
 };
 
-const renderClassSelector = () => {
-  const grid = document.getElementById('classGrid');
-  const hint = document.getElementById('classSelectedHint');
-  const curCls = PLAYER_CLASSES.find(c => c.id === save.playerClass) || PLAYER_CLASSES[0];
-  if (hint) hint.textContent = `當前：${curCls.ico} ${curCls.name}（${curCls.role}）`;
-  if (!grid) return;
-  grid.innerHTML = PLAYER_CLASSES.map(c => {
-    const isSel = c.id === curCls.id;
-    return `<div class="class-card ${isSel ? 'sel' : ''}" data-class="${c.id}" style="--class-col:${c.col}">
-      <div>
-        <div class="class-top">
-          <span class="class-name">${c.ico} ${c.name}</span>
-          <span class="class-role">${c.role}</span>
+/* ==================== 4-STEP PROGRESSIVE COMBAT PREP LOBBY ==================== */
+let classCarouselBuilt = false;
+
+const selectClassByIndex = (idx, autoSelectCompatSubs = false) => {
+  const len = PLAYER_CLASSES.length;
+  const wrapped = ((idx % len) + len) % len;
+  const cls = PLAYER_CLASSES[wrapped];
+  const changed = save.playerClass !== cls.id;
+  save.playerClass = cls.id;
+  if (autoSelectCompatSubs) {
+    save.subLoadout = getClassDefaultSubs(cls.id);
+  }
+  saveNow();
+  updateClassCarouselPosition();
+  if (changed) AudioSys.sfx('swap');
+  if (lobbyStep === 3) renderStep3Loadout();
+  if (lobbyStep === 4) renderStep4Summary();
+};
+
+const updateClassCarouselPosition = () => {
+  const idx = Math.max(0, PLAYER_CLASSES.findIndex(c => c.id === save.playerClass));
+  const track = document.getElementById('classCarouselTrack');
+  if (track) track.style.transform = `translateX(-${idx * 100}%)`;
+  document.querySelectorAll('#classDots .c-dot').forEach((dot, i) => {
+    dot.classList.toggle('active', i === idx);
+  });
+};
+
+const renderStep2Carousel = () => {
+  const track = document.getElementById('classCarouselTrack');
+  const dots = document.getElementById('classDots');
+  if (!track || !dots) return;
+  if (!classCarouselBuilt) {
+    classCarouselBuilt = true;
+    track.innerHTML = PLAYER_CLASSES.map(c => `
+      <div class="class-slide" data-class="${c.id}" style="--class-col:${c.col}">
+        <img class="class-portrait-img" src="${c.portrait}" alt="${c.name}" draggable="false">
+        <div class="class-slide-scrim"></div>
+        <div class="class-slide-info">
+          <div class="cs-left">
+            <div class="cs-head">
+              <span class="cs-name">${c.ico} ${c.name}</span>
+              <span class="cs-role">${c.role}</span>
+            </div>
+            <div class="cs-tags">${c.tags.map(t => `<span class="cs-tag">${t}</span>`).join('')}</div>
+            <div class="cs-desc">${c.desc}</div>
+          </div>
+          <div class="cs-primary-box">
+            <div class="cs-pri-kicker">🔒 固定主武器（不可更換）</div>
+            <div class="cs-pri-name">${c.primary.name}</div>
+            <div class="cs-pri-desc">${c.primary.desc}</div>
+          </div>
         </div>
-        <div class="class-tags" style="margin-top:5px">
-          ${c.tags.map(t => `<span class="class-tag">${t}</span>`).join('')}
-        </div>
-        <div class="class-desc" style="margin-top:5px">${c.desc}</div>
-        <div class="class-mastery" style="margin-top:5px">★ 專精：${c.masteryWeapons.map(id => (WEAPONS[id] || {}).short).join('／')}（+25%｜${c.masteryDesc}）</div>
       </div>
-      <div class="class-foot">${isSel ? '✅ 出戰中' : '點擊切換出戰'}</div>
-    </div>`;
-  }).join('');
-  grid.querySelectorAll('.class-card').forEach(el => el.onclick = () => {
-    const nextId = el.dataset.class;
-    if (!PLAYER_CLASSES.some(c => c.id === nextId)) return;
-    if (save.playerClass !== nextId) {
-      save.playerClass = nextId;
+    `).join('');
+    dots.innerHTML = PLAYER_CLASSES.map((c, i) =>
+      `<button class="c-dot" data-idx="${i}" aria-label="${c.name}"></button>`
+    ).join('');
+    dots.querySelectorAll('.c-dot').forEach(btn => btn.onclick = () => selectClassByIndex(+btn.dataset.idx, true));
+  }
+  updateClassCarouselPosition();
+};
+
+const renderStep3Loadout = () => {
+  const cls = getClassById(save.playerClass);
+  // Top locked class & fixed primary banner
+  const banner = document.getElementById('step3LockedBanner');
+  if (banner) {
+    banner.style.setProperty('--class-col', cls.col);
+    banner.innerHTML = `
+      <div class="lp-left">
+        <div class="lp-avatar" style="background-image:url('${cls.portrait}');background-position:${cls.avatarPos};background-size:${cls.avatarSize};border-color:${cls.col}"></div>
+        <div>
+          <div class="lp-title">${cls.ico} ${cls.name} — ${cls.primary.name}</div>
+          <div class="lp-sub">${cls.primary.desc}</div>
+        </div>
+      </div>
+      <span class="lp-lock-badge">🔒 主武器鎖定出戰</span>
+    `;
+  }
+
+  // Subweapon 6-choose-2 pool
+  const subPool = document.getElementById('subWeaponPool');
+  const selList = save.subLoadout || getClassDefaultSubs(cls.id);
+  const compatCount = selList.filter(id => isSubCompatible(id, cls.id)).length;
+  const cntEl = document.getElementById('subSelectedCount');
+  if (cntEl) cntEl.textContent = `已選 ${selList.length}/2`;
+  const synEl = document.getElementById('step3SynergyHint');
+  if (synEl) synEl.textContent = `★ 職業相容強化：${compatCount}/2`;
+
+  if (subPool) {
+    subPool.innerHTML = SUBWEAPONS.map(s => {
+      const slotIdx = selList.indexOf(s.id);
+      const isSel = slotIdx >= 0;
+      const isCompat = s.compatClass === cls.id;
+      const effectiveCd = Math.max(1.5, s.cd - (s.id === 'rail_dart' && isCompat ? 1.0 : 0));
+      return `<div class="sub-card ${isSel ? 'sel' : ''} ${isCompat ? 'compat' : ''}" data-sub-id="${s.id}" style="--sub-col:${s.col}">
+        <div>
+          <div class="sub-card-top">
+            <span>${s.ico} ${s.name}</span>
+            <span class="sub-cd">${effectiveCd.toFixed(1)}s</span>
+          </div>
+          ${isCompat ? `<span class="compat-badge">★ 相容強化</span>` : ''}
+          <div class="sub-card-desc">${s.desc}</div>
+          ${isCompat ? `<div class="sub-compat-txt">加成：${s.compatBonus}</div>` : ''}
+        </div>
+        <div class="sub-slot-pill">${isSel ? `✅ 副武 #${slotIdx + 1}` : '點擊裝配'}</div>
+      </div>`;
+    }).join('');
+
+    subPool.querySelectorAll('.sub-card').forEach(card => card.onclick = () => {
+      const id = card.dataset.subId;
+      const cur = [...(save.subLoadout || [])];
+      const existingIdx = cur.indexOf(id);
+      if (existingIdx >= 0) {
+        if (cur.length <= 1) { toast('至少保留 1 項副武器，或點擊其他項目替換'); return; }
+        cur.splice(existingIdx, 1);
+      } else {
+        if (cur.length >= 2) cur.shift();
+        cur.push(id);
+      }
+      save.subLoadout = cur;
       saveNow();
       AudioSys.sfx('swap');
-      const chosen = PLAYER_CLASSES.find(c => c.id === nextId);
-      renderHub();
-      renderArmory();
-      toast(`已切換出戰職業：${chosen.ico} ${chosen.name}！`);
-    }
+      renderStep3Loadout();
+    });
+  }
+
+  // Exclusive Ultimate 2-choose-1 pool
+  const ultPool = document.getElementById('ultPool');
+  const ultHint = document.getElementById('ultClassHint');
+  if (ultHint) ultHint.textContent = `${cls.name} 專屬`;
+  const activeUltId = (save.ultChoice && save.ultChoice[cls.id]) || cls.ultimates[0].id;
+  if (ultPool) {
+    ultPool.innerHTML = cls.ultimates.map(u => {
+      const isSel = u.id === activeUltId;
+      return `<div class="ult-card ${isSel ? 'sel' : ''}" data-ult-id="${u.id}" style="--ult-col:${u.col}">
+        <div class="ult-top">
+          <span>${u.ico} ${u.name}</span>
+          <span class="ult-tag">${u.tag}</span>
+        </div>
+        <div class="ult-desc">${u.desc}</div>
+        <div class="sub-slot-pill">${isSel ? '✅ 已裝備大絕' : '點擊選擇'}</div>
+      </div>`;
+    }).join('');
+    ultPool.querySelectorAll('.ult-card').forEach(card => card.onclick = () => {
+      const uid = card.dataset.ultId;
+      if (!save.ultChoice) save.ultChoice = {};
+      save.ultChoice[cls.id] = uid;
+      saveNow();
+      AudioSys.sfx('swap');
+      renderStep3Loadout();
+    });
+  }
+
+  // Difficulty & Mode buttons
+  document.getElementById('btnDiffNorm').classList.toggle('active', difficulty === 0);
+  document.getElementById('btnDiffNight').classList.toggle('active', difficulty === 1);
+  document.getElementById('btnModeCampaign').classList.toggle('active', selectedMode === 'campaign');
+  document.getElementById('btnModeEndless').classList.toggle('active', selectedMode === 'endless');
+
+  // Compact 12-stage selector
+  const stageRow = document.getElementById('stageSelectRow');
+  if (stageRow) {
+    stageRow.classList.toggle('hidden', selectedMode === 'endless');
+    stageRow.innerHTML = STAGES.map(s => {
+      const cleared = Boolean(save.cleared && save.cleared[s.id]);
+      return `<button class="stage-pill ${s.id === selStage ? 'sel' : ''} ${cleared ? 'cleared' : ''}" data-stage-id="${s.id}">
+        ${String(s.id + 1).padStart(2, '0')} ${s.name}${cleared ? ' ✓' : ''}
+      </button>`;
+    }).join('');
+    stageRow.querySelectorAll('.stage-pill').forEach(btn => btn.onclick = () => {
+      selStage = +btn.dataset.stageId;
+      renderStep3Loadout();
+    });
+  }
+};
+
+const renderStep4Summary = () => {
+  const wrap = document.getElementById('deploySummaryWrap');
+  if (!wrap) return;
+  const cls = getClassById(save.playerClass);
+  const subs = (save.subLoadout && save.subLoadout.length === 2) ? save.subLoadout : getClassDefaultSubs(cls.id);
+  const s1 = getSubweaponById(subs[0]);
+  const s2 = getSubweaponById(subs[1]);
+  const c1 = isSubCompatible(s1.id, cls.id);
+  const c2 = isSubCompatible(s2.id, cls.id);
+  const ult = getActiveUltDef(cls, save.ultChoice && save.ultChoice[cls.id]);
+  const st = selectedMode === 'endless' ? ENDLESS_ARENA : (STAGES[selStage] || STAGES[0]);
+  const diffTxt = difficulty ? '煉獄難度 (1.6x 魂幣)' : '普通難度';
+
+  wrap.innerHTML = `
+    <div class="deploy-card" style="--class-col:${cls.col}">
+      <div class="deploy-head">
+        <div class="deploy-avatar" style="background-image:url('${cls.portrait}');background-position:${cls.avatarPos};background-size:${cls.avatarSize};border-color:${cls.col}"></div>
+        <div>
+          <div style="font-size:18px;font-weight:900;color:#fff">${cls.ico} ${cls.name} <span class="cs-role" style="background:${cls.col};margin-left:6px">${cls.role}</span></div>
+          <div style="font-size:12px;color:#ffe082;font-weight:800;margin-top:3px">🔒 固定主武器：${cls.primary.name}</div>
+          <div style="font-size:11px;color:#d6cac4;margin-top:2px">出擊戰區：<b>${st.name}</b>${selectedMode === 'campaign' ? `（BOSS：${st.boss}）` : ''} ｜ ${diffTxt}${bossRushMode && selectedMode === 'campaign' ? ' ｜ ⚡ 魔王直通' : ''}</div>
+        </div>
+      </div>
+      <div class="deploy-grid">
+        <div class="deploy-box">
+          <h4>副武器 #1（瞬發冷卻）</h4>
+          <div class="db-main">${s1.ico} ${s1.name}</div>
+          ${c1 ? `<span class="compat-badge" style="margin-top:4px">★ 相容強化</span><div class="db-sub" style="color:#ffe082">${s1.compatBonus}</div>` : `<div class="db-sub">${s1.desc}</div>`}
+        </div>
+        <div class="deploy-box">
+          <h4>副武器 #2（瞬發冷卻）</h4>
+          <div class="db-main">${s2.ico} ${s2.name}</div>
+          ${c2 ? `<span class="compat-badge" style="margin-top:4px">★ 相容強化</span><div class="db-sub" style="color:#ffe082">${s2.compatBonus}</div>` : `<div class="db-sub">${s2.desc}</div>`}
+        </div>
+        <div class="deploy-box">
+          <h4>專屬大絕招</h4>
+          <div class="db-main">${ult.ico} ${ult.name}</div>
+          <div class="db-sub">${ult.desc}</div>
+        </div>
+      </div>
+    </div>
+  `;
+};
+
+const setLobbyStep = (step) => {
+  lobbyStep = Math.max(1, Math.min(4, step));
+  for (let i = 1; i <= 4; i++) {
+    const sec = document.getElementById(`lobbyStep${i}`);
+    if (sec) sec.classList.toggle('hidden', i !== lobbyStep);
+  }
+  document.querySelectorAll('#lobbyStepper .step-pill').forEach(btn => {
+    const s = +btn.dataset.step;
+    btn.classList.toggle('active', s === lobbyStep);
+    btn.classList.toggle('done', s < lobbyStep);
   });
+  if (lobbyStep === 2) renderStep2Carousel();
+  else if (lobbyStep === 3) renderStep3Loadout();
+  else if (lobbyStep === 4) renderStep4Summary();
 };
 
 const renderHub = () => {
   document.getElementById('hubCoins').textContent = save.coins;
   document.getElementById('hubTier').textContent = `MK-${save.upg.tier + 1}`;
-  const curCls = PLAYER_CLASSES.find(c => c.id === save.playerClass) || PLAYER_CLASSES[0];
-  const hubClsEl = document.getElementById('hubClass');
-  if (hubClsEl) hubClsEl.textContent = `${curCls.ico} ${curCls.name}`;
-  const eqDrone = getEquippedDrone();
-  const hubDroneEl = document.getElementById('hubDrone');
-  if (hubDroneEl) hubDroneEl.textContent = eqDrone ? `${eqDrone.def.ico} ${eqDrone.def.name.slice(0, 4)} Lv.${eqDrone.lv}` : '未裝備';
 
   const bCount = (save.bounties && save.bounties.unlocked) ? save.bounties.unlocked.length : 0;
   const bProgEl = document.getElementById('hubBountyProg');
@@ -3516,238 +3735,141 @@ const renderHub = () => {
     titleTxt.textContent = activeTitle || '無';
   }
 
-  renderClassSelector();
+  // Step 1 Continue Run button state
+  const contBtn = document.getElementById('btnContinueRun');
+  const contHint = document.getElementById('continueRunHint');
+  const savedRun = loadRunState();
+  if (contBtn && contHint) {
+    contBtn.disabled = !savedRun;
+    if (savedRun) {
+      const rCls = getClassById(savedRun.playerClass);
+      const rSt = savedRun.mode === 'endless' ? ENDLESS_ARENA : (STAGES[savedRun.stageIdx] || STAGES[0]);
+      contHint.textContent = `${rCls.name}｜${rSt.name} 階段 ${savedRun.act || 1}/4`;
+    } else {
+      contHint.textContent = '尚無進行中單局存檔';
+    }
+  }
+
+  const recEl = document.getElementById('endlessRecTxt');
+  if (recEl) recEl.textContent = `無盡最佳：${fmtTime(save.endlessBestTime)} ｜ 最高擊殺：${save.endlessBestKills}`;
+
   applySettingsUI();
-  document.getElementById('endlessRecTxt').textContent = `最佳存活時間：${fmtTime(save.endlessBestTime)} ｜ 最高擊殺數：${save.endlessBestKills}`;
   renderAffixes();
-  const grid = document.getElementById('stageGrid');
-  grid.innerHTML = CHAPTERS.map(ch => {
-    const chStages = ch.stageIds.map(id => STAGES[id]).filter(Boolean);
-    const cardsHtml = chStages.map(s => {
-      const rewardLabel = s.rewardW >= 0 && WEAPONS[s.rewardW] ? WEAPONS[s.rewardW].short : (s.rewardTxt || '🪙 終焉賞金');
-      return `
-        <div class="stage-card ${s.id === selStage ? 'sel' : ''}" data-id="${s.id}" data-chapter="${ch.id}">
-          ${save.cleared[s.id] ? `<span class="s-clear">通關 ${save.cleared[s.id]}</span>` : ''}
-          <div class="s-num">STAGE ${String(s.id + 1).padStart(2, '0')}</div>
-          <div class="s-name">${s.name}</div>
-          <div class="s-boss">BOSS：${s.boss}</div>
-          <div class="s-weak">💥 破甲共振 ｜ 獎勵：${rewardLabel}</div>
-        </div>`;
-    }).join('');
-    return `
-      <div class="chapter-group" data-chapter="${ch.id}">
-        <div class="chapter-head">
-          <span class="chapter-title" style="color:${ch.col}">${ch.title}</span>
-          <span class="chapter-range">${ch.range}</span>
-        </div>
-        <div class="chapter-grid">${cardsHtml}</div>
-      </div>`;
-  }).join('');
-  grid.querySelectorAll('.stage-card').forEach(el => el.onclick = () => { selStage = +el.dataset.id; renderHub(); });
+  setLobbyStep(lobbyStep);
 };
 
 const renderArmory = () => {
   document.getElementById('armCoins').textContent = save.coins;
-  document.getElementById('btnUnlockAll').textContent = save.allUnlock ? '✅ 全武器已解鎖' : '🔓 全武器試玩解鎖';
   const grid = document.getElementById('armoryGrid');
-  grid.innerHTML = ARMORY_DEFS.map(a => {
-    const lv = save.upg[a.k] || 0, cost = Math.round(a.base * Math.pow(1.45, lv)), maxed = lv >= a.max;
-    return `<div class="arm-item"><div><h4>${a.name} <span>Lv.${lv}/${a.max}</span></h4><p>${a.desc}</p></div>
-      <button class="btn ${maxed ? 'sec' : 'gold'}" data-k="${a.k}" ${maxed ? 'disabled' : ''}>${maxed ? '已滿級' : `強化 🪙${cost}`}</button></div>`;
-  }).join('');
-  grid.querySelectorAll('button[data-k]').forEach(btn => btn.onclick = () => {
-    const a = ARMORY_DEFS.find(x => x.k === btn.dataset.k), lv = save.upg[a.k] || 0, cost = Math.round(a.base * Math.pow(1.45, lv));
-    if (lv >= a.max || save.coins < cost) { toast('魂幣不足！'); return; }
-    save.coins -= cost; save.upg[a.k] = lv + 1; saveNow(); AudioSys.sfx('coin'); renderArmory(); renderHub();
-  });
-
-  // 0. Customizable Subweapon Loadout (#1 Short CD 3-choose-1 & #2 Medium CD 3-choose-1)
-  const swGrid = document.getElementById('subWeaponGrid');
-  if (swGrid) {
-    const curS1 = getSub1Def().id;
-    const curS2 = getSub2Def().id;
-    const renderSubCol = (slotKey, title, defs, curId) => `
-      <div class="subw-col" data-sub-slot="${slotKey}">
-        <div class="subw-col-head">${title}</div>
-        <div class="subw-grid">
-          ${defs.map(d => {
-            const sel = d.id === curId;
-            return `<div class="subw-card ${sel ? 'sel' : ''}" data-sub-slot="${slotKey}" data-sub-id="${d.id}" style="--sub-col:${d.col}">
-              <div class="subw-top">
-                <span class="subw-name">${d.ico} ${d.name}</span>
-                <span class="subw-tag">${d.tag}</span>
-              </div>
-              <div class="subw-desc">${d.desc}</div>
-              <div class="subw-foot">${sel ? '✅ 已裝配' : '點擊裝配'}</div>
-            </div>`;
-          }).join('')}
-        </div>
-      </div>`;
-    swGrid.innerHTML =
-      renderSubCol('sub1', '⚡ #1 短冷卻副武（4s CD ｜ 3 選 1）', SUB1_DEFS, curS1) +
-      renderSubCol('sub2', '💥 #2 中冷卻副武（12s CD ｜ 3 選 1 ｜ 觸發無人機超載）', SUB2_DEFS, curS2);
-
-    swGrid.querySelectorAll('.subw-card').forEach(card => card.onclick = () => {
-      const slot = card.dataset.subSlot;
-      const id = card.dataset.subId;
-      if (slot === 'sub1' && SUB1_DEFS.some(x => x.id === id)) {
-        save.subWeapons.sub1 = id;
-      } else if (slot === 'sub2' && SUB2_DEFS.some(x => x.id === id)) {
-        save.subWeapons.sub2 = id;
-      } else {
-        return;
-      }
-      saveNow();
-      syncSubBtnLabels();
-      AudioSys.sfx('swap');
-      renderArmory();
-      const chosen = (slot === 'sub1' ? SUB1_DEFS : SUB2_DEFS).find(x => x.id === id);
-      toast(`已裝配 ${slot === 'sub1' ? '#1' : '#2'} 副武器：${chosen.ico} ${chosen.name}！`);
-    });
-  }
-
-  // 1. Tactical Drones Section (3-choose-1 active)
-  const dGrid = document.getElementById('droneGrid');
-  if (dGrid) {
-    dGrid.innerHTML = DRONE_DEFS.map(d => {
-      const lv = (save.drones && save.drones.levels && save.drones.levels[d.id]) || 0;
-      const isEq = save.drones && save.drones.equipped === d.id && lv > 0;
-      const maxed = lv >= d.maxLv;
-      const cost = lv === 0 ? d.unlockCost : Math.round(d.upgBase * Math.pow(1.45, lv - 1));
-      return `<div class="drone-card ${isEq ? 'equipped' : ''}" data-drone="${d.id}">
-        <div>
-          <h4><span>${d.ico} ${d.name}</span><span>${lv > 0 ? `Lv.${lv}/${d.maxLv}` : '未解鎖'}</span></h4>
-          <p>${d.desc}</p>
-        </div>
-        <div class="drone-actions">
-          <button class="btn ${maxed ? 'sec' : 'gold'}" data-drone-upg="${d.id}" ${maxed ? 'disabled' : ''}>
-            ${lv === 0 ? `解鎖 🪙${cost}` : maxed ? '已滿級' : `升級 🪙${cost}`}
-          </button>
-          ${lv > 0 ? `<button class="btn ${isEq ? 'cyan active' : 'sec'}" data-drone-eq="${d.id}">${isEq ? '✅ 已出戰' : '出戰'}</button>` : ''}
-        </div>
-      </div>`;
+  if (grid) {
+    grid.innerHTML = ARMORY_DEFS.map(a => {
+      const lv = save.upg[a.k] || 0, cost = Math.round(a.base * Math.pow(1.45, lv)), maxed = lv >= a.max;
+      return `<div class="arm-item"><div><h4>${a.name} <span>Lv.${lv}/${a.max}</span></h4><p>${a.desc}</p></div>
+        <button class="btn ${maxed ? 'sec' : 'gold'}" data-k="${a.k}" ${maxed ? 'disabled' : ''}>${maxed ? '已滿級' : `強化 🪙${cost}`}</button></div>`;
     }).join('');
-
-    dGrid.querySelectorAll('button[data-drone-upg]').forEach(btn => btn.onclick = () => {
-      const id = btn.dataset.droneUpg;
-      const d = DRONE_DEFS.find(x => x.id === id);
-      if (!d) return;
-      const lv = save.drones.levels[id] || 0;
-      const cost = lv === 0 ? d.unlockCost : Math.round(d.upgBase * Math.pow(1.45, lv - 1));
-      if (lv >= d.maxLv || save.coins < cost) { toast('魂幣不足！'); return; }
-      save.coins -= cost;
-      save.drones.levels[id] = lv + 1;
-      if (!save.drones.equipped) save.drones.equipped = id;
-      saveNow(); AudioSys.sfx('coin'); renderArmory(); renderHub();
-      toast(lv === 0 ? `已解鎖並裝備：${d.name}！` : `${d.name} 已升級至 Lv.${lv + 1}！`);
-    });
-
-    dGrid.querySelectorAll('button[data-drone-eq]').forEach(btn => btn.onclick = () => {
-      const id = btn.dataset.droneEq;
-      if ((save.drones.levels[id] || 0) <= 0) return;
-      save.drones.equipped = (save.drones.equipped === id) ? null : id;
-      saveNow(); AudioSys.sfx('swap'); renderArmory(); renderHub();
-    });
-  }
-
-  // 2. Main Weapon Upgrades & A / B Awakening Branches (12 Weapons)
-  const wGrid = document.getElementById('weaponUpgGrid');
-  if (wGrid) {
-    const unlocked = getUnlockedWeapons();
-    wGrid.innerHTML = WEAPONS.map(w => {
-      const isUnl = unlocked.includes(w.id);
-      const lv = getWeaponLv(w.id);
-      const maxed = lv >= WEAPON_MAX_LV;
-      const cost = Math.round((70 + w.id * 15) * Math.pow(1.4, lv));
-      const br = getWeaponBranch(w.id);
-      const awkPair = WEAPON_AWAKENINGS[w.id];
-      const dmgPct = lv * 10;
-      const curCls = PLAYER_CLASSES.find(c => c.id === save.playerClass) || PLAYER_CLASSES[0];
-      const mast = isMasteryWeapon(curCls, w.id);
-      return `<div class="wupg-card ${maxed ? 'awakened' : ''} ${isUnl ? '' : 'locked'} ${mast ? 'mastery' : ''}" data-wcard="${w.id}">
-        <div>
-          ${mast ? `<div class="mastery-tag" data-mastery="${w.id}">★ 職業專精 +25%</div><div class="mastery-desc">${curCls.name}本命武器：傷害 +25%｜${curCls.masteryDesc}</div>` : ''}
-          <div class="wupg-head">
-            <span>${ELEM_META[w.elem].ico} ${w.name}</span>
-            <span>${isUnl ? (maxed ? '★ 滿級覺醒' : `Lv.${lv}/${WEAPON_MAX_LV}`) : '🔒 未解鎖'}</span>
-          </div>
-          <div class="wupg-stat">基礎傷害加成：+${dmgPct}% ${maxed ? `｜ 覺醒分支：${br}` : '｜ 滿級解鎖 A / B 覺醒改造'}</div>
-        </div>
-        ${maxed ? `
-          <div class="branch-wrap">
-            <button class="branch-btn ${br === 'A' ? 'sel' : ''}" data-w-br="${w.id}:A">
-              <div class="b-title">${br === 'A' ? '★ ' : ''}A：${awkPair.A.name}</div>
-              <div class="b-desc">${awkPair.A.desc}</div>
-            </button>
-            <button class="branch-btn ${br === 'B' ? 'sel' : ''}" data-w-br="${w.id}:B">
-              <div class="b-title">${br === 'B' ? '★ ' : ''}B：${awkPair.B.name}</div>
-              <div class="b-desc">${awkPair.B.desc}</div>
-            </button>
-          </div>` : `
-          <button class="btn ${isUnl ? 'gold' : 'sec'}" data-w-upg="${w.id}" ${isUnl ? '' : 'disabled'}>
-            ${isUnl ? `強化至 Lv.${lv + 1} 🪙${cost}` : '通關對應魔王或試玩解鎖'}
-          </button>`}
-      </div>`;
-    }).join('');
-
-    wGrid.querySelectorAll('button[data-w-upg]').forEach(btn => btn.onclick = () => {
-      const wId = +btn.dataset.wUpg;
-      if (!getUnlockedWeapons().includes(wId)) return;
-      const lv = getWeaponLv(wId);
-      const cost = Math.round((70 + wId * 15) * Math.pow(1.4, lv));
-      if (lv >= WEAPON_MAX_LV || save.coins < cost) { toast('魂幣不足！'); return; }
-      save.coins -= cost;
-      save.weaponUpg[wId] = lv + 1;
-      if (!save.weaponBranch[wId]) save.weaponBranch[wId] = 'A';
-      saveNow(); AudioSys.sfx(lv + 1 >= WEAPON_MAX_LV ? 'rune' : 'coin');
+    grid.querySelectorAll('button[data-k]').forEach(btn => btn.onclick = () => {
+      const a = ARMORY_DEFS.find(x => x.k === btn.dataset.k), lv = save.upg[a.k] || 0, cost = Math.round(a.base * Math.pow(1.45, lv));
+      if (lv >= a.max || save.coins < cost) { toast('魂幣不足！'); return; }
+      save.coins -= cost; save.upg[a.k] = lv + 1; saveNow(); AudioSys.sfx('coin');
       syncCollectionBounties();
       renderArmory(); renderHub();
-      if (lv + 1 >= WEAPON_MAX_LV) toast(`★ ${WEAPONS[wId].name} 已達滿級，開放 A / B 覺醒改造！`);
-    });
-
-    wGrid.querySelectorAll('button[data-w-br]').forEach(btn => btn.onclick = () => {
-      const [wIdStr, br] = btn.dataset.wBr.split(':');
-      const wId = +wIdStr;
-      if (getWeaponLv(wId) < WEAPON_MAX_LV) return;
-      save.weaponBranch[wId] = (br === 'B') ? 'B' : 'A';
-      saveNow(); AudioSys.sfx('swap');
-      renderArmory();
-      const chosen = WEAPON_AWAKENINGS[wId][save.weaponBranch[wId]];
-      toast(`${WEAPONS[wId].short} 切換為 ${save.weaponBranch[wId]} 分支：${chosen.name}`);
     });
   }
+  applySettingsUI();
+  renderAffixes();
 };
 
-const renderWeaponBar = () => {
-  const unlocked = getUnlockedWeapons();
-  const bar = document.getElementById('weaponBar');
-  bar.innerHTML = WEAPONS.map(w => {
-    const isUnl = unlocked.includes(w.id);
-    const br = getWeaponBranch(w.id);
-    return `<div class="w-slot ${player && player.wIdx === w.id ? 'act' : ''} ${isUnl ? '' : 'locked'}" data-w="${w.id}">
-      ${br ? `<span class="w-branch-tag">${br}</span>` : ''}<div>${ELEM_META[w.elem].ico}${w.short}</div></div>`;
-  }).join('');
-  bar.querySelectorAll('.w-slot').forEach(el => el.onclick = () => switchWeapon(+el.dataset.w));
+// Lobby Step Navigation & Controls
+document.querySelectorAll('#lobbyStepper .step-pill').forEach(btn => {
+  btn.onclick = () => { AudioSys.init(); setLobbyStep(+btn.dataset.step); };
+});
+document.getElementById('btnNewRun').onclick = () => { AudioSys.init(); setLobbyStep(2); };
+document.getElementById('btnContinueRun').onclick = () => {
+  const savedRun = loadRunState();
+  if (!savedRun) { toast('尚無可繼續的單局存檔'); return; }
+  startGame(savedRun.mode, savedRun.stageIdx || 0, savedRun);
 };
+document.getElementById('btnOpenCoreUpgrade').onclick = () => {
+  AudioSys.init();
+  renderArmory();
+  document.getElementById('armoryOverlay').classList.remove('hidden');
+};
+document.getElementById('btnClassPrev').onclick = () => {
+  const idx = Math.max(0, PLAYER_CLASSES.findIndex(c => c.id === save.playerClass));
+  selectClassByIndex(idx - 1, true);
+};
+document.getElementById('btnClassNext').onclick = () => {
+  const idx = Math.max(0, PLAYER_CLASSES.findIndex(c => c.id === save.playerClass));
+  selectClassByIndex(idx + 1, true);
+};
+document.getElementById('btnStep2Back').onclick = () => setLobbyStep(1);
+document.getElementById('btnStep2Next').onclick = () => setLobbyStep(3);
+document.getElementById('btnStep3Back').onclick = () => setLobbyStep(2);
+document.getElementById('btnStep3Next').onclick = () => {
+  if (!save.subLoadout || save.subLoadout.length < 2) {
+    toast('請先選滿 2 項副武器！');
+    return;
+  }
+  setLobbyStep(4);
+};
+document.getElementById('btnStep4Back').onclick = () => setLobbyStep(3);
+document.getElementById('btnConfirmDeploy').onclick = () => {
+  AudioSys.init();
+  startGame(selectedMode, selStage);
+};
+
+// Step 2 Touch Swipe Gesture on Class Carousel (pan-y safe, horizontal swipe switches class)
+const carouselVP = document.getElementById('classCarouselViewport');
+if (carouselVP) {
+  let swipeStartX = 0, swipeStartY = 0, swiping = false;
+  carouselVP.addEventListener('touchstart', (e) => {
+    const t = e.changedTouches[0];
+    if (!t) return;
+    swipeStartX = t.clientX; swipeStartY = t.clientY; swiping = true;
+  }, { passive: true });
+  carouselVP.addEventListener('touchend', (e) => {
+    if (!swiping) return;
+    swiping = false;
+    const t = e.changedTouches[0];
+    if (!t) return;
+    const dx = t.clientX - swipeStartX;
+    const dy = t.clientY - swipeStartY;
+    if (Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy)) {
+      const idx = Math.max(0, PLAYER_CLASSES.findIndex(c => c.id === save.playerClass));
+      selectClassByIndex(dx < 0 ? idx + 1 : idx - 1, true);
+    }
+  }, { passive: true });
+}
 
 document.getElementById('chkBossRush').onchange = (e) => {
   bossRushMode = e.target.checked;
-  document.getElementById('rushTxt').textContent = bossRushMode ? '開啟' : '關閉';
+  document.getElementById('rushTxt').textContent = bossRushMode ? '魔王直通:開' : '魔王直通:關';
 };
-document.getElementById('btnStartStage').onclick = () => startGame('campaign', selStage);
-document.getElementById('btnStartEndless').onclick = () => startGame('endless');
-document.getElementById('btnDiffNorm').onclick = () => { difficulty = 0; document.getElementById('btnDiffNorm').classList.add('active'); document.getElementById('btnDiffNight').classList.remove('active'); };
-document.getElementById('btnDiffNight').onclick = () => { difficulty = 1; document.getElementById('btnDiffNight').classList.add('active'); document.getElementById('btnDiffNorm').classList.remove('active'); };
-document.getElementById('btnOpenArmory').onclick = () => { renderArmory(); document.getElementById('armoryOverlay').classList.remove('hidden'); };
+document.getElementById('btnDiffNorm').onclick = () => { difficulty = 0; save.difficulty = 0; saveNow(); renderStep3Loadout(); };
+document.getElementById('btnDiffNight').onclick = () => { difficulty = 1; save.difficulty = 1; saveNow(); renderStep3Loadout(); };
+document.getElementById('btnModeCampaign').onclick = () => { selectedMode = 'campaign'; renderStep3Loadout(); };
+document.getElementById('btnModeEndless').onclick = () => { selectedMode = 'endless'; renderStep3Loadout(); };
+
 document.getElementById('btnCloseArmory').onclick = () => document.getElementById('armoryOverlay').classList.add('hidden');
 document.getElementById('btnOpenBounty').onclick = () => { renderBountyGallery(); document.getElementById('bountyOverlay').classList.remove('hidden'); };
 document.getElementById('btnCloseBounty').onclick = () => document.getElementById('bountyOverlay').classList.add('hidden');
 document.getElementById('btnGiveCoins').onclick = () => { save.coins += 5000; saveNow(); AudioSys.sfx('coin'); renderArmory(); renderHub(); toast('已領取 +5000 試玩魂幣！'); };
-document.getElementById('btnUnlockAll').onclick = () => { save.allUnlock = !save.allUnlock; saveNow(); renderArmory(); toast(save.allUnlock ? '已解鎖全部 12 把元素武器！' : '已恢復正常進度'); };
 document.getElementById('btnResRetry').onclick = () => startGame(gameMode, selStage);
-document.getElementById('btnResHub').onclick = () => { state = 'hub'; document.getElementById('resultOverlay').classList.add('hidden'); document.getElementById('hud').classList.add('hidden'); document.getElementById('hubOverlay').classList.remove('hidden'); renderHub(); };
+document.getElementById('btnResHub').onclick = () => {
+  state = 'hub';
+  document.getElementById('resultOverlay').classList.add('hidden');
+  document.getElementById('hud').classList.add('hidden');
+  document.getElementById('hubOverlay').classList.remove('hidden');
+  lobbyStep = 1;
+  renderHub();
+};
 
-// Mobile Feel & Graphics Quality Settings bindings (Hub & Pause Modal synced)
+document.getElementById('btnDismissPortraitHint').onclick = () => {
+  portraitHintDismissed = true;
+  updatePortraitHintVisibility();
+};
+
+// Mobile Feel & Graphics Quality Settings bindings (Core Upgrade Modal & Pause Modal synced)
 document.getElementById('hubJoySens').oninput = (e) => setJoySensitivity(e.target.value);
 document.getElementById('pauseJoySens').oninput = (e) => setJoySensitivity(e.target.value);
 document.getElementById('btnHubLighting').onclick = toggleDynamicLighting;
@@ -3760,6 +3882,7 @@ document.getElementById('btnPauseRestart').onclick = () => {
   startGame(gameMode, selStage);
 };
 document.getElementById('btnPauseHub').onclick = () => {
+  saveRunState();
   state = 'hub';
   document.getElementById('pauseOverlay').classList.add('hidden');
   document.getElementById('hud').classList.add('hidden');
@@ -3767,23 +3890,29 @@ document.getElementById('btnPauseHub').onclick = () => {
   document.getElementById('hubOverlay').classList.remove('hidden');
   AudioSys.setTempoBoost(1.0);
   AudioSys.setTrack(0);
+  lobbyStep = 1;
   renderHub();
 };
 
 const toggleMute = () => {
   const isMuted = AudioSys.toggleMute();
   document.getElementById('btnMute').textContent = isMuted ? '🔇' : '🔊';
-  document.getElementById('btnHubMute').textContent = isMuted ? '🔇 靜音' : '🔊 音效';
+  document.getElementById('btnHubMute').textContent = isMuted ? '🔇' : '🔊';
 };
 document.getElementById('btnMute').onclick = toggleMute;
 document.getElementById('btnHubMute').onclick = toggleMute;
-document.getElementById('btnAuto').onclick = (e) => { autoFire = !autoFire; e.target.textContent = autoFire ? '自動:開' : '自動:關'; e.target.classList.toggle('on', autoFire); };
+document.getElementById('btnAuto').onclick = (e) => {
+  autoFire = !autoFire;
+  e.target.textContent = autoFire ? '自動開火:開' : '自動開火:關';
+  e.target.classList.toggle('on', autoFire);
+};
 document.getElementById('btnPause').onclick = () => {
   if (state === 'play') openPauseModal();
   else if (state === 'pause') closePauseModal();
 };
 
-// Dedicated Floating Left Virtual Joystick (strictly tracking joy.id on #joyZone)
+// ==================== STRICT MULTI-TOUCH ISOLATION (Touch.identifier) ====================
+// 1. Left Half-Screen Dynamic Virtual Joystick (#joyZone)
 const joyZone = document.getElementById('joyZone');
 joyZone.addEventListener('touchstart', (e) => {
   e.preventDefault(); AudioSys.init();
@@ -3828,20 +3957,65 @@ const releaseJoy = (e) => {
 joyZone.addEventListener('touchend', releaseJoy, { passive: false });
 joyZone.addEventListener('touchcancel', releaseJoy, { passive: false });
 
+// 2. Right Half-Screen Blank Area View/Aim Swipe (#lookZone — strictly isolated from #ctrlRight skill buttons)
+const lookZone = document.getElementById('lookZone');
+lookZone.addEventListener('touchstart', (e) => {
+  if (e.target !== lookZone) return;
+  e.preventDefault(); AudioSys.init();
+  if (lookTouch.id !== null) return;
+  const t = e.changedTouches[0];
+  if (!t) return;
+  lookTouch.active = true;
+  lookTouch.id = t.identifier;
+  lookTouch.lastX = t.clientX;
+  lookTouch.lastY = t.clientY;
+  lookTouch.manualTimer = 1.8;
+}, { passive: false });
+
+lookZone.addEventListener('touchmove', (e) => {
+  e.preventDefault();
+  if (lookTouch.id === null || !player) return;
+  for (const t of e.changedTouches) {
+    if (t.identifier === lookTouch.id) {
+      const dx = t.clientX - lookTouch.lastX;
+      lookTouch.lastX = t.clientX;
+      lookTouch.lastY = t.clientY;
+      const sens = (save.settings && Number.isFinite(save.settings.joySensitivity)) ? save.settings.joySensitivity : 1.0;
+      player.ang += dx * 0.0085 * sens;
+      lookTouch.manualTimer = 1.8;
+      break;
+    }
+  }
+}, { passive: false });
+
+const releaseLook = (e) => {
+  if (lookTouch.id === null) return;
+  for (const t of e.changedTouches) {
+    if (t.identifier === lookTouch.id) {
+      lookTouch.active = false;
+      lookTouch.id = null;
+      break;
+    }
+  }
+};
+lookZone.addEventListener('touchend', releaseLook, { passive: false });
+lookZone.addEventListener('touchcancel', releaseLook, { passive: false });
+
+// 3. Bottom-Right Ergonomic 4-Button Fan Cluster + Manual Fire (strictly isolated with stopPropagation)
 const bindBtn = (id, downFn, upFn) => {
   const el = document.getElementById(id);
+  if (!el) return;
   el.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); AudioSys.init(); downFn(); }, { passive: false });
   el.addEventListener('mousedown', (e) => { e.stopPropagation(); AudioSys.init(); downFn(); });
   if (upFn) {
     el.addEventListener('touchend', (e) => { e.preventDefault(); e.stopPropagation(); upFn(); }, { passive: false });
-    el.addEventListener('touchcancel', (e) => { e.preventDefault(); upFn(); }, { passive: false });
+    el.addEventListener('touchcancel', (e) => { e.preventDefault(); e.stopPropagation(); upFn(); }, { passive: false });
     el.addEventListener('mouseup', upFn);
     el.addEventListener('mouseleave', upFn);
   }
 };
 bindBtn('btnFire', () => firing = true, () => firing = false);
 bindBtn('btnDash', doDash);
-bindBtn('btnSwap', cycleWeapon);
 bindBtn('btnSub1', doSub1);
 bindBtn('btnSub2', doSub2);
 bindBtn('btnUlt',  doUlt);
@@ -3858,14 +4032,6 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyQ') doSub1();
   if (e.code === 'KeyE') doSub2();
   if (e.code === 'KeyR') doUlt();
-  if (e.code === 'KeyF') cycleWeapon();
-  if (e.code.startsWith('Digit')) {
-    const d = +e.code.slice(5);
-    const idx = d === 0 ? 9 : d - 1;
-    if (getUnlockedWeapons().includes(idx)) switchWeapon(idx);
-  }
-  if (e.code === 'Minus' && getUnlockedWeapons().includes(10)) switchWeapon(10);
-  if (e.code === 'Equal' && getUnlockedWeapons().includes(11)) switchWeapon(11);
 });
 window.addEventListener('keyup', (e) => keys[e.code] = false);
 canvas.addEventListener('mousemove', (e) => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.active = true; });
@@ -3873,7 +4039,7 @@ canvas.addEventListener('mousedown', (e) => { AudioSys.init(); if (e.button === 
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('mouseup', () => mouse.down = false);
 
-/* ==================== 10. CRASH-PROOF MAIN LOOP ==================== */
+/* ==================== 10. CRASH-PROOF MAIN LOOP & TEST BRIDGE ==================== */
 let lastT = performance.now();
 const loop = (now) => {
   requestAnimationFrame(loop);
@@ -3883,515 +4049,101 @@ const loop = (now) => {
   try { render(); } catch (err) { console.error('Render error:', err); }
 };
 
-// Lightweight diagnostic bridge for automated verification suite (zero runtime overhead)
 window.__HB_TEST__ = {
   getState: () => ({
-    state, gameMode, act, kills, endlessBossKills,
+    state, gameMode, lobbyStep, act, kills, endlessBossKills,
     playerClass: save.playerClass,
     bossKillLocked, stageSettled, hasBossKillSeq: Boolean(bossKillSeq),
-    drone: droneState ? { id: droneState.id, lv: droneState.lv, overloadTimer: droneState.overloadTimer } : null,
+    ultCutinTimer, avatarHitTimer,
+    tacticianDroneCount: tacticianDrones.length,
+    turretCount: turrets.length,
+    sanctuaryCount: sanctuaryFields.length,
+    hasHologram: Boolean(hologram),
     bountyBonus: getBountyBonus(),
     settings: { ...save.settings },
     runRunes: { ...runRunes },
-    hasHologram: Boolean(hologram),
-    hologramLife: hologram ? hologram.life : 0,
-    slashWaveCount: slashWaves.length,
-    drone2: droneState2 ? { id: droneState2.id, overloadTimer: droneState2.overloadTimer, shots: droneState2.shots || 0 } : null,
-    droneCount: (droneState ? 1 : 0) + (droneState2 ? 1 : 0),
-    orbitalStrikes: orbitalStrikes.length,
     player: player ? {
-      x: player.x, y: player.y, r: player.r, hp: player.hp, maxHp: player.maxHp,
-      classId: player.classId, shield: player.shield, maxShield: player.maxShield,
-      shieldDelay: player.shieldDelay, shieldRecharging: player.shieldRecharging,
-      wIdx: player.wIdx, killStacks: player.killStacks || 0, rampBonus: getRampBonus(),
-      meteors: player.meteors || 0, orbitalHits: player.orbitalHits || 0, reflects: player.reflects || 0
+      x: player.x, y: player.y, r: player.r, ang: player.ang,
+      hp: player.hp, maxHp: player.maxHp,
+      classId: player.classId, subLoadout: [...player.subLoadout], ultId: player.ultId,
+      shield: player.shield, maxShield: player.maxShield,
+      dashCd: player.dashCd, sub1Cd: player.sub1Cd, sub2Cd: player.sub2Cd, ultCd: player.ultCd,
+      ovTime: player.ovTime, whirlwindTimer: player.whirlwindTimer,
+      bloodrageTimer: player.bloodrageTimer, swarmTimer: player.swarmTimer,
+      invuln: player.invuln
     } : null,
-    pillars: pillars.map(p => ({ x: p.x, y: p.y, w: p.w, h: p.h })),
-    counts: { bullets: bullets.length, eBullets: eBullets.length, zones: zones.length, pickups: pickups.length, enemies: enemies.length, slashWaves: slashWaves.length }
+    counts: { bullets: bullets.length, eBullets: eBullets.length, zones: zones.length, enemies: enemies.length, slashWaves: slashWaves.length }
   }),
-  simulateClassTest: (classId) => {
-    if (!player || player.classId !== classId) return null;
-    if (classId === 'sniper') {
-      enemies = []; eBullets = [];
-      player.x = WORLD_W / 2; player.y = WORLD_H - 180;
-      player.vx = 0; player.vy = 0;
-      player.ang = 0;
-      player.dashCd = 0;
-      const startX = player.x, startY = player.y;
-      doDash();
-      const hasDecoyImmediate = Boolean(hologram);
-      const decoyLifeImmediate = hologram ? hologram.life : 0;
-      for (let i = 0; i < 6; i++) update(0.04);
-      const dashDist = Math.hypot(player.x - startX, player.y - startY);
-      return { classId, hasDecoyImmediate, decoyLifeImmediate, dashDist, maxHp: player.maxHp };
-    }
-    if (classId === 'berserker') {
-      enemies = [];
-      slashWaves = [];
-      player.x = WORLD_W / 2; player.y = WORLD_H - 180;
-      player.vx = 0; player.vy = 0;
-      player.bladeCd = 0;
-      player.fireCd = 0;
-      player.ang = 0;
-      eBullets = [
-        { x: player.x + 56, y: player.y, vx: -60, vy: 0, r: 6, dmg: 10, col: '#ff5252', life: 3 }
-      ];
-      firePrimary();
-      const wavesSpawned = slashWaves.length;
-      player.shield = 0;
-      update(0.05);
-      const eBulletsAfterSlash = eBullets.length;
-      const shieldGained = player.shield;
-      // Test Flame Ram dash damaging enemy in front
-      enemies = [];
-      spawnEnemy('shield', Math.min(WORLD_W - 80, player.x + 65), player.y);
-      const dummy = enemies[enemies.length - 1];
-      const dummyHpBefore = dummy.hp;
-      player.dashCd = 0;
-      player.ang = 0;
-      const meteorsBefore = player.meteors || 0;
-      doDash();
-      for (let i = 0; i < 6; i++) update(0.04);
-      return {
-        classId, wavesSpawned, eBulletsAfterSlash, shieldGained, meteorFired: (player.meteors || 0) > meteorsBefore,
-        rammedEnemy: dummy.hp < dummyHpBefore,
-        maxHp: player.maxHp
-      };
-    }
-    if (classId === 'vanguard') {
-      const maxSh = player.maxShield;
-      if (droneState && droneState.id === 'aegis') droneState.shieldReady = false;
-      enemies = []; eBullets = []; spawnTimer = 99;
-      spawnEnemy('shield', Math.min(WORLD_W - 80, player.x + 120), player.y);
-      const refTarget = enemies[enemies.length - 1];
-      if (refTarget) { refTarget.hp = 5000; refTarget.maxHp = 5000; refTarget.stunMob = 30; }
-      player.reflects = 0;
-      player.invuln = 0;
-      const hpBefore = player.hp;
-      const shBefore = player.shield;
-      hitPlayer(25);
-      const shAfterHit = player.shield;
-      const hpAfterHit = player.hp;
-      const delayAfterHit = player.shieldDelay;
-      // Advance 6.5s without taking damage to verify auto-regeneration
-      enemies = []; eBullets = []; spawnTimer = 99;
-      player.invuln = 10;
-      for (let i = 0; i < 140; i++) update(0.05);
-      const shAfterRegen = player.shield;
-      // Verify drone overload duration +50% (6.0s)
-      save.drones.levels.vulcan = Math.max(1, save.drones.levels.vulcan || 0);
-      save.drones.equipped = 'vulcan';
-      initDroneForRun();
-      triggerDroneOverload();
-      const ovDur = droneState ? droneState.overloadTimer : 0;
-      const ov2 = droneState2 ? droneState2.overloadTimer : 0;
-      return {
-        classId, maxHp: player.maxHp, maxSh, shBefore, shAfterHit,
-        hpBefore, hpAfterHit, delayAfterHit, shAfterRegen, ovDur, ov2, droneCount: (droneState ? 1 : 0) + (droneState2 ? 1 : 0), reflected: player.reflects || 0
-      };
-    }
-    return null;
-  },
-  // v6.3: Weapon Mastery probe (fires one volley and reports damage / projectile ratios vs non-mastery baseline)
-  masteryProbe: (wId) => {
-    if (!player) return null;
-    const w = WEAPONS[wId];
-    const keepLv = save.weaponUpg[wId];
-    save.weaponUpg[wId] = 0;
-    bullets = []; player.wIdx = wId; player.fireCd = 0; player.quickDrawTimer = 0; player.ovTime = 0; player.frenzyTime = 0;
-    player.killStacks = 0;
-    firePrimary();
-    const b = bullets[0];
-    const cls = getPlayerClass();
-    const expected = w.dmg * getDmgMult();
-    const out = {
-      wId, mastery: isMastery(wId),
-      dmgRatio: b ? b.dmg / expected : 0,
-      spdRatio: b ? Math.hypot(b.vx, b.vy) / (w.spd * cls.projSpdMult) : 0,
-      rangeRatio: b ? (b.life * Math.hypot(b.vx, b.vy)) / (w.range * cls.rangeMult) : 0,
-      elemMult: getElemComboMult()
-    };
-    save.weaponUpg[wId] = keepLv;
-    bullets = [];
-    return out;
-  },
-  // v6.3: Ghost Sniper Hunter's Mark probe: marked target takes guaranteed crit and bullet pierces through to the enemy behind
-  huntMarkProbe: () => {
-    if (!player || player.classId !== 'sniper') return null;
-    enemies = []; eBullets = []; bullets = []; spawnTimer = 99; bossKillSeq = null;
-    player.invuln = 99; player.hp = player.maxHp; player.vx = 0; player.vy = 0;
-    player.x = WORLD_W / 2; player.y = WORLD_H - 180; player.ang = 0;
-    spawnEnemy('shield', player.x + 150, player.y);
-    spawnEnemy('shield', player.x + 270, player.y);
-    const A = enemies[enemies.length - 2], B = enemies[enemies.length - 1];
-    for (const en of [A, B]) { en.hp = 99999; en.maxHp = 99999; en.stunMob = 30; en.ang = Math.PI; }
-    B.hp = 120000;
-    const marked = applyHuntMark();
-    const pickedHighest = marked === B;
-    A.huntMark = true; B.huntMark = false;
-    const aHp = A.hp, bHp = B.hp;
-    player.wIdx = 1; player.fireCd = 0;
-    firePrimary();
-    let aCrit = false;
-    for (let i = 0; i < 40; i++) { huntTimer = 99; update(0.03); if (A.hp < aHp) aCrit = Boolean(A.lastHitCrit); if (B.hp < bHp) break; }
-    return { pickedHighest, aHit: A.hp < aHp, aCrit, pierced: B.hp < bHp, interval: getPlayerClass().huntMarkInterval };
-  },
-  // v6.3: Decoy self-detonation blind probe
-  blindProbe: () => {
-    if (!player || player.classId !== 'sniper') return null;
-    enemies = []; eBullets = []; bullets = []; spawnTimer = 99;
-    player.invuln = 99; player.hp = player.maxHp;
-    player.x = WORLD_W / 2; player.y = WORLD_H - 180; player.vx = 0; player.vy = 0; player.dashCd = 0;
-    spawnEnemy('shield', player.x + 60, player.y - 40);
-    const E = enemies[enemies.length - 1];
-    E.hp = 99999; E.maxHp = 99999;
-    doDash();
-    const lifeStart = hologram ? hologram.life : 0;
-    for (let i = 0; i < 70; i++) { huntTimer = 99; update(0.05); }
-    return { lifeStart, blinded: Boolean(E.blindedOnce), decoyGone: !hologram };
-  },
-  // v6.3: Berserker kill-stack probe (close kills stack up to +40%)
-  berserkerStackProbe: () => {
-    if (!player || player.classId !== 'berserker') return null;
-    enemies = []; spawnTimer = 99; player.killStacks = 0; player.stackTimer = 0;
-    const steps = [];
-    for (let i = 0; i < 6; i++) {
-      spawnEnemy('swarmer', player.x + 60, player.y);
-      const en = enemies[enemies.length - 1];
-      damageEnemy(en, 99999, -1, 'pri', 1.0, en.x, en.y, null);
-      steps.push(getRampBonus());
-    }
-    const stacks = player.killStacks;
-    return { steps, stacks, maxBonus: getRampBonus() };
-  },
-  // v6.3: Tactician Orbital Laser probe (weapon swap summons strike)
-  orbitalProbe: () => {
-    if (!player || player.classId !== 'vanguard') return null;
-    enemies = []; eBullets = []; spawnTimer = 99; orbitalStrikes = []; orbitalCd = 0;
-    player.invuln = 99;
-    spawnEnemy('shield', player.x + 100, player.y - 100);
-    const E = enemies[enemies.length - 1];
-    E.hp = 5000; E.maxHp = 5000; E.stunMob = 30;
-    const hp0 = E.hp;
-    const swapTo = player.wIdx === 0 ? 1 : 0;
-    switchWeapon(swapTo);
-    const queued = orbitalStrikes.length;
-    for (let i = 0; i < 16; i++) update(0.05);
-    return { queued, enemyDamaged: E.hp < hp0 };
-  },
   getSave: () => JSON.parse(JSON.stringify(save)),
+  normalizeSave: (raw) => normalizeSave(raw),
+  getAudioState: () => AudioSys.getState(),
   setRawSaveAndHalt: (rawObj) => {
     state = 'hub';
-    firing = false;
-    mouse.down = false;
     bossKillSeq = null;
+    bossKillLocked = false;
+    stageSettled = true;
     localStorage.setItem(SAVE_KEY, JSON.stringify(rawObj));
   },
-  normalizeSave,
-  recordBountyProgress,
-  grantRunRune: (id) => { runRunes[id] = true; },
-  simulateDroneOverloadTest: (droneId, skillType = 'sub2') => {
+  setUltReady: () => {
+    if (!player) return false;
+    player.ultCd = 0;
+    updateHUD();
+    return true;
+  },
+  hitPlayerTest: (dmg = 40) => {
     if (!player) return null;
-    save.drones.levels[droneId] = Math.max(2, save.drones.levels[droneId] || 0);
-    save.drones.equipped = droneId;
-    saveNow();
-    initDroneForRun();
-    // Prevent accidental player death or stray enemy interference during deterministic test ticks
-    player.invuln = Math.max(player.invuln, 2.0);
-    if (droneId === 'medic') {
-      player.hp = Math.max(10, player.maxHp - 40);
-    } else if (droneId === 'aegis') {
-      eBullets = [];
-      for (let i = 0; i < 6; i++) {
-        eBullets.push({ x: player.x + 60 + i * 10, y: player.y, vx: -50, vy: 0, r: 6, col: '#ff4d4d', dmg: 10, life: 4 });
-      }
-    } else if (droneId === 'vulcan') {
-      bullets = [];
-    }
-    const hpBefore = player.hp;
-    const eBulletsBefore = eBullets.length;
-    if (skillType === 'ult') { player.ultCd = 0; doUlt(); }
-    else { player.sub2Cd = 0; doSub2(); }
-    const ovImmediate = droneState ? droneState.overloadTimer : 0;
-    const eBulletsAfterImmediate = eBullets.length;
-    if (droneId === 'vulcan') {
-      // Spawn a durable dummy target safely within Vulcan's 560px lock-on range after skill cast
-      spawnEnemy('shield', Math.min(WORLD_W - 80, player.x + 220), Math.max(80, player.y - 120));
-      const dummy = enemies[enemies.length - 1];
-      if (dummy) { dummy.hp = 5000; dummy.maxHp = 5000; }
-    }
-    let droneBulletsFired = 0;
-    const seenDroneBullets = new Set();
-    for (let i = 0; i < 16; i++) {
-      update(0.05);
-      for (const b of bullets) {
-        if (b.src === 'drone' && !seenDroneBullets.has(b)) {
-          seenDroneBullets.add(b);
-          droneBulletsFired++;
-        }
-      }
-    }
+    player.invuln = 0;
+    hitPlayer(dmg);
+    updateHUD();
+    return { hp: player.hp, maxHp: player.maxHp, shield: player.shield, avatarHitTimer };
+  },
+  tickSim: (steps = 5, dt = 0.05) => {
+    for (let i = 0; i < steps; i++) update(dt);
+    return { ultCutinTimer, avatarHitTimer };
+  },
+  spawnDummyAndTestSub: (subId) => {
+    if (!player) return null;
+    enemies = []; bullets = []; zones = []; turrets = [];
+    player.x = WORLD_W / 2; player.y = WORLD_H - 220; player.ang = 0;
+    spawnEnemy('shield', player.x + 150, player.y);
+    const e0 = enemies[0];
+    e0.hp = 800; e0.maxHp = 800; e0.stunMob = 10;
+    const hpBefore = e0.hp;
+    const shBefore = player.shield;
+    if (player.maxShield > 0) player.shield = Math.max(0, player.maxShield * 0.5);
+    const shStart = player.shield;
+    executeSubweapon(subId, 'sub1');
+    for (let i = 0; i < 15; i++) update(0.05);
     return {
-      droneId,
-      ovImmediate,
-      ovAfter: droneState ? droneState.overloadTimer : 0,
-      hpBefore,
-      hpAfter: player.hp,
-      eBulletsBefore,
-      eBulletsAfterImmediate,
-      eBulletsAfter: eBullets.length,
-      droneBulletsFired
+      subId,
+      dmgDealt: hpBefore - e0.hp,
+      plasmaVuln: e0.plasmaVuln || 0,
+      burnTimer: e0.burnTimer || 0,
+      turretCount: turrets.length,
+      turretLife: turrets[0] ? turrets[0].maxLife : 0,
+      zoneCount: zones.length,
+      zoneR: zones[0] ? zones[0].r : 0,
+      shieldGained: player.shield - shStart,
+      slowed: (e0.slow || 0) > 0,
+      shBefore
     };
   },
-  getAudioState: () => AudioSys.getState(),
-  unlockAudio: () => AudioSys.unlock(),
-  getVfxStats: () => Vfx.getStats(),
+  recordBountyProgress: (id, val, mode, persist) => recordBountyProgress(id, val, mode, persist),
+  grantRunRune: (id) => { runRunes[id] = true; },
   stressVfx: () => {
-    for (let i = 0; i < 160; i++) {
-      Vfx.addBurst(400 + (i % 50), 400, '#ff6d00', 8, 200);
-      Vfx.addShell(400, 400, i * 0.1, '#facc15', 2);
-      Vfx.addDebris(400, 400, '#94a3b8', 4, 1.0);
-      Vfx.addDecal(400 + i, 400, 'rgba(20,15,15,0.4)', 18, 'scorch');
-      Vfx.addExplosionGlow(400, 400, '#ff8a00', 120, 0.3);
-      Vfx.addShockwave(400, 400, 160, '#ffd000', { life: 0.3 });
-      Vfx.addBeam(300, 300, 500, 500, '#00e5ff', 6, 0.2);
-      Vfx.addPortal(400, 400, 1.0);
-      Vfx.addText(400, 400, '999', '#fff', 14);
+    Vfx.reset();
+    for (let i = 0; i < 200; i++) {
+      Vfx.addBurst(500, 500, '#ff4d1a', 12, 220);
+      Vfx.addDecal(500, 500, 'rgba(135,14,22,0.4)', 14, 'blood');
+      Vfx.addShell(500, 500, 0, '#facc15', 2);
+      Vfx.addDebris(500, 500, '#ff4d1a', 6, 1.0);
+      Vfx.addExplosionGlow(500, 500, '#ff9100', 120, 0.3);
+      Vfx.addShockwave(500, 500, 120, '#ffd000');
+      Vfx.addBeam(400, 400, 600, 600, '#00e5ff', 10, 0.3);
+      Vfx.addPortal(500, 500, 1.0);
+      Vfx.addText(500, 500, '999', '#fff', 14);
     }
     return Vfx.getStats();
-  },
-  fireWeaponSnapshot: (wId) => {
-    if (!player) return null;
-    bullets = [];
-    player.wIdx = wId;
-    player.ovTime = 0;
-    player.fireCd = 0;
-    player.gatlingSpin = 0;
-    firePrimary();
-    return bullets.map(b => ({
-      wId: b.wId, awk: b.awk, dmg: b.dmg, r: b.r, pierce: b.pierce, blast: b.blast,
-      homing: b.homing, swarm: b.swarm, bladeWave: b.bladeWave, sliceBullets: b.sliceBullets,
-      gravityCannon: b.gravityCannon, collapseR: b.collapseR, collapseCryo: b.collapseCryo,
-      firePool: b.firePool, shatter: b.shatter, cluster: b.cluster,
-      chainArc: b.chainArc, gravityWell: b.gravityWell, sniperBlast: b.sniperBlast,
-      pool: b.pool, poolR: b.poolR, ignoreBlock: b.ignoreBlock, shieldMult: b.shieldMult,
-      extraCrit: b.extraCrit, slow: b.slow, fireCd: player.fireCd, gatlingSpin: player.gatlingSpin
-    }));
-  },
-  simulateNewWeaponsTest: () => {
-    if (!player) return null;
-    state = 'play'; spawnTimer = 99; actKills = 0;
-    document.getElementById('runeOverlay')?.classList.add('hidden');
-    enemies = []; eBullets = []; bullets = []; mines = [];
-    player.x = WORLD_W / 2; player.y = WORLD_H - 220;
-    player.ang = 0; player.ovTime = 0;
-
-    // 1. Weapon 8 (轉輪加特林): spin-up increases RoF (decreases fireCd)
-    player.wIdx = 8; player.gatlingSpin = 0; player.fireCd = 0;
-    firePrimary();
-    const firstCd = player.fireCd;
-    for (let k = 0; k < 12; k++) { player.fireCd = 0; firePrimary(); }
-    const spunCd = player.fireCd;
-    const spunVal = player.gatlingSpin;
-
-    // 2. Weapon 9 (幽能斬艦刀): crescent wave slices enemy bullets
-    bullets = [];
-    eBullets = [{ x: player.x + 65, y: player.y, vx: -40, vy: 0, r: 6, dmg: 10, col: '#ff5252', life: 3 }];
-    player.wIdx = 9; player.fireCd = 0;
-    firePrimary();
-    const bladeCount = bullets.filter(b => b.bladeWave && b.sliceBullets).length;
-    for (let i = 0; i < 4; i++) update(0.03);
-    const eBulletsAfterBlade = eBullets.length;
-
-    // 3. Weapon 10 (天網蜂群飛彈): multi-target homing missiles
-    bullets = []; enemies = [];
-    spawnEnemy('shield', player.x + 260, player.y - 60);
-    spawnEnemy('shield', player.x + 260, player.y + 60);
-    player.wIdx = 10; player.fireCd = 0;
-    firePrimary();
-    const swarmBullets = bullets.filter(b => b.swarm && b.homing);
-    const uniqueTargets = new Set(swarmBullets.map(b => b.targetRef).filter(Boolean)).size;
-
-    // 4. Weapon 11 (次元重力砲): hits enemy -> spawns spatial collapse mine -> detonates
-    bullets = []; mines = []; enemies = [];
-    spawnEnemy('shield', player.x + 110, player.y);
-    const gDummy = enemies[0];
-    gDummy.hp = 4000; gDummy.maxHp = 4000;
-    player.wIdx = 11; player.fireCd = 0;
-    firePrimary();
-    let collapseCreated = false;
-    for (let i = 0; i < 12; i++) {
-      update(0.04);
-      if (mines.some(m => m.kind === 'collapse')) collapseCreated = true;
-    }
-    const hpBeforeCollapse = gDummy.hp;
-    for (let i = 0; i < 20; i++) update(0.05);
-    const hpAfterCollapse = gDummy.hp;
-
-    return {
-      firstCd, spunCd, spunVal,
-      bladeCount, eBulletsAfterBlade,
-      swarmCount: swarmBullets.length, uniqueTargets,
-      collapseCreated, collapseDamaged: hpAfterCollapse < hpBeforeCollapse
-    };
-  },
-  simulateResonanceTest: () => {
-    if (!player) return null;
-    state = 'play'; spawnTimer = 99; actKills = 0;
-    document.getElementById('runeOverlay')?.classList.add('hidden');
-    enemies = []; bullets = []; eBullets = []; mines = [];
-    player.x = WORLD_W / 2; player.y = WORLD_H - 220;
-    player.invuln = 5;
-    spawnEnemy('shield', player.x + 140, player.y);
-    spawnEnemy('shield', player.x + 190, player.y + 30);
-    const primary = enemies[0];
-    const neighbor = enemies[1];
-    primary.hp = 5000; primary.maxHp = 5000;
-    neighbor.hp = 5000; neighbor.maxHp = 5000;
-    primary.resonance = 0; primary.resonanceMax = 100; primary.vulnTimer = 0;
-    neighbor.vulnTimer = 0;
-
-    // Fill resonance to 100 via addResonance -> verify AoE true damage + 4s vulnTimer
-    const pHp0 = primary.hp, nHp0 = neighbor.hp;
-    addResonance(primary, 100);
-    const pHpAfterRes = primary.hp;
-    const nHpAfterRes = neighbor.hp;
-    const vulnPrimary = primary.vulnTimer;
-    const vulnNeighbor = neighbor.vulnTimer;
-
-    // Verify +25% vulnerability amplifies next hit compared to non-vulnerable enemy at identical distance
-    spawnEnemy('shield', player.x - 140, player.y);
-    const control = enemies[2];
-    control.hp = 5000; control.maxHp = 5000; control.vulnTimer = 0; control.resonance = 0;
-    // Use deterministic crit suppression via temporary override? Compare average or direct ratio using high base dmg
-    const origRand = Math.random;
-    Math.random = () => 0.99; // disable random crit for exact ratio verification
-    try {
-      const pBefore = primary.hp, cBefore = control.hp;
-      damageEnemy(primary, 100, 0, 'pri', 1.0, null, null, null, 0, true);
-      damageEnemy(control, 100, 0, 'pri', 1.0, null, null, null, 0, true);
-      const vulnHitDmg = pBefore - primary.hp;
-      const normalHitDmg = cBefore - control.hp;
-
-      // Verify Boss takes equal 100% base damage from different weapons (wId 0 vs wId 8 vs wId 11)
-      enemies = [];
-      spawnEnemy('boss', player.x + 160, player.y);
-      const b = enemies.find(e => e.type === 'boss');
-      b.phaseInvulnTimer = 0; b.shield = b.maxShield; b.isStunned = false; b.vulnTimer = 0; b.resonance = 0;
-      const b0 = b.hp;
-      damageEnemy(b, 100, 0, 'pri', 1.0, null, null, null, 0, true);
-      const dW0 = b0 - b.hp;
-      const b1 = b.hp;
-      damageEnemy(b, 100, 8, 'pri', 1.0, null, null, null, 0, true);
-      const dW8 = b1 - b.hp;
-      const b2 = b.hp;
-      damageEnemy(b, 100, 11, 'pri', 1.0, null, null, null, 0, true);
-      const dW11 = b2 - b.hp;
-      return {
-        trueDmgDealt: pHp0 - pHpAfterRes,
-        aoeTrueDmgDealt: nHp0 - nHpAfterRes,
-        vulnPrimary, vulnNeighbor,
-        vulnHitDmg, normalHitDmg,
-        vulnRatio: Number((vulnHitDmg / Math.max(1, normalHitDmg)).toFixed(2)),
-        bossDmgW0: Math.round(dW0), bossDmgW8: Math.round(dW8), bossDmgW11: Math.round(dW11)
-      };
-    } finally {
-      Math.random = origRand;
-    }
-  },
-  simulateSubWeaponTest: (slot, subId) => {
-    if (!player) return null;
-    state = 'play'; spawnTimer = 99; actKills = 0;
-    document.getElementById('runeOverlay')?.classList.add('hidden');
-    enemies = []; bullets = []; eBullets = []; mines = []; slashWaves = [];
-    player.x = WORLD_W / 2; player.y = WORLD_H - 220;
-    player.ang = 0; player.invuln = 5;
-    player.hp = Math.max(20, Math.round(player.maxHp * 0.6));
-    if (slot === 'sub1') save.subWeapons.sub1 = subId;
-    else if (slot === 'sub2') save.subWeapons.sub2 = subId;
-    saveNow();
-    syncSubBtnLabels();
-
-    // Ensure drone is active for sub2 overload check
-    save.drones.levels.vulcan = Math.max(1, save.drones.levels.vulcan || 0);
-    save.drones.equipped = 'vulcan';
-    initDroneForRun();
-
-    spawnEnemy('shield', player.x + 120, player.y);
-    spawnEnemy('shield', player.x + 180, player.y + 25);
-    const e0 = enemies[0], e1 = enemies[1];
-    e0.hp = 3000; e0.maxHp = 3000;
-    e1.hp = 3000; e1.maxHp = 3000;
-    eBullets = [{ x: player.x + 80, y: player.y, vx: -30, vy: 0, r: 6, dmg: 10, col: '#ff5252', life: 3 }];
-
-    const hpBefore = player.hp;
-    const e0HpBefore = e0.hp;
-    const e1HpBefore = e1.hp;
-    const btnText = document.getElementById(slot === 'sub1' ? 'btnSub1' : 'btnSub2')?.innerText || '';
-
-    if (slot === 'sub1') {
-      player.sub1Cd = 0;
-      doSub1();
-    } else {
-      player.sub2Cd = 0;
-      doSub2();
-    }
-    const minesAfter = mines.length;
-    const bulletsAfter = bullets.length;
-    const wavesAfter = slashWaves.length;
-    const e0Stunned = (e0.stunMob || 0) > 0;
-    const ovTimer = droneState ? droneState.overloadTimer : 0;
-
-    // Advance simulation so homing/singularity/barrage resolve cleanly (autoFire suppressed during isolated ticks)
-    const prevAuto = autoFire;
-    autoFire = false;
-    try {
-      for (let i = 0; i < 30; i++) update(0.05);
-    } finally {
-      autoFire = prevAuto;
-    }
-
-    return {
-      slot, subId, btnText,
-      hpDelta: player.hp - hpBefore,
-      e0Dmg: Math.round(e0HpBefore - e0.hp),
-      e1Dmg: Math.round(e1HpBefore - e1.hp),
-      e0Stunned,
-      eBulletsRemaining: eBullets.length,
-      minesAfter, bulletsAfter, wavesAfter, ovTimer
-    };
-  },
-  simulateBlackHolePullIntoCover: () => {
-    if (!player || !pillars.length) return null;
-    const p = pillars[0];
-    // Place player just outside the left side of pillar[0], pull directly toward center (through pillar)
-    player.x = p.x - player.r - 4;
-    player.y = p.y + p.h * 0.5;
-    player.dashTime = 0;
-    for (let step = 0; step < 80; step++) {
-      const bdx = WORLD_W / 2 - player.x;
-      const bdy = WORLD_H / 2 - player.y;
-      const bd = Math.max(1, Math.hypot(bdx, bdy));
-      const pull = Math.min(player.r * 0.75, 280 * 0.033);
-      moveWithWallSlide(player, (bdx / bd) * pull, (bdy / bd) * pull);
-    }
-    // Also test extreme outward pull beyond world bounds
-    const savedX = player.x, savedY = player.y;
-    moveWithWallSlide(player, -5000, -5000);
-    const minClamp = { x: player.x, y: player.y };
-    moveWithWallSlide(player, 9000, 9000);
-    const maxClamp = { x: player.x, y: player.y };
-    player.x = savedX; player.y = savedY;
-    // Check overlap with any pillar
-    const overlapsPillar = pillars.some(pil => {
-      const cx = Math.max(pil.x, Math.min(player.x, pil.x + pil.w));
-      const cy = Math.max(pil.y, Math.min(player.y, pil.y + pil.h));
-      return Math.hypot(player.x - cx, player.y - cy) < player.r - 0.5;
-    });
-    return {
-      x: player.x, y: player.y, r: player.r, overlapsPillar,
-      minClamp, maxClamp, worldW: WORLD_W, worldH: WORLD_H
-    };
   },
   triggerBossKillUnderDot: () => {
     if (state !== 'play') return { ok: false, reason: 'not_in_play', state };
@@ -4403,15 +4155,13 @@ window.__HB_TEST__ = {
     boss.hp = 10;
     const coinsBefore = save.coins;
     const hpBefore = player.hp;
-    // Deal lethal hit + spam continuous DoT hits & player hits during slow-mo
     damageEnemy(boss, 500, 0, 'pri', 1.0, boss.x, boss.y, 'fire');
     const lockedImmediately = bossKillLocked && Boolean(bossKillSeq);
     for (let i = 0; i < 40; i++) {
       damageEnemy(boss, 999, 3, 'pri', 1.0, boss.x, boss.y, 'toxic');
       hitPlayer(50);
-      update(0.05); // 40 * 0.05 = 2.0s > 1.5s slow-mo duration
+      update(0.05);
     }
-    // Try duplicate finishStage / damageEnemy after completion
     damageEnemy(boss, 999, 0, 'pri', 1.0, boss.x, boss.y, 'fire');
     const coinsAfter = save.coins;
     if (state === 'result') finishStage(true);

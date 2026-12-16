@@ -2,8 +2,8 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>HELLBREAKER 2.5D：煉獄獵殺 v6.3</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>HELLBREAKER 2.5D：煉獄獵殺 v6.4</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2307050a'/%3E%3Cpath d='M32 8L50 26L42 56H22L14 26Z' fill='%23ff2a1f' stroke='%23ffd000' stroke-width='4'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="./css/style.css">
 </head>
@@ -12,27 +12,38 @@
 
 <!-- In-Game HUD -->
 <div id="hud" class="hidden">
-  <!-- Strictly isolated Left Joystick Touch Zone -->
+  <!-- Strictly Isolated Multi-Touch Zones (Left: Dynamic Move Joystick, Right Blank: Aim/View Swipe) -->
   <div id="joyZone"></div>
+  <div id="lookZone"></div>
 
+  <!-- Top Status Bar -->
   <div class="hud-top">
-    <div class="bars">
-      <div id="hudClassTag" class="hud-class-tag">🎯 幽靈狙擊者</div>
-      <div class="bar-row"><span style="color:#ff5c5c;width:24px">生命</span><div class="bar-track"><div id="hpFill" class="bar-fill bar-hp"></div></div><span id="hpTxt" style="width:36px;text-align:right">120</span></div>
-      <div id="hudShieldRow" class="bar-row hidden"><span style="color:#34d399;width:24px">護盾</span><div class="bar-track"><div id="shFill" class="bar-fill bar-sh" style="width:100%"></div></div><span id="shTxt" style="width:36px;text-align:right">0</span></div>
-      <div class="bar-row"><span style="color:#ffd000;width:24px">超載</span><div class="bar-track"><div id="ovFill" class="bar-fill bar-ov" style="width:0%"></div></div><span id="ovTxt" style="width:36px;text-align:right">待命</span></div>
-      <div id="qdBuff" class="hidden">⚡ 快拔 +35% 增傷中</div>
-      <div id="frenzyBuff" class="hidden">🔥 狂暴無限火力</div>
-      <div id="droneHud" class="hidden">🤖 無人機待命</div>
+    <div class="hud-player-wrap">
+      <!-- Dynamic Helmet Avatar Cropped from Active Class Portrait -->
+      <div id="hudAvatar" class="hud-avatar" aria-label="職業頭盔頭像">
+        <div class="avatar-crack"></div>
+        <div class="avatar-hit-flash"></div>
+      </div>
+      <div class="bars">
+        <div id="hudClassTag" class="hud-class-tag">🎯 幽靈狙擊者</div>
+        <div class="bar-row"><span style="color:#ff5c5c;width:24px">生命</span><div class="bar-track"><div id="hpFill" class="bar-fill bar-hp"></div></div><span id="hpTxt" style="width:36px;text-align:right">120</span></div>
+        <div id="hudShieldRow" class="bar-row hidden"><span style="color:#38bdf8;width:24px">護盾</span><div class="bar-track"><div id="shFill" class="bar-fill bar-sh" style="width:100%"></div></div><span id="shTxt" style="width:36px;text-align:right">0</span></div>
+        <div class="bar-row"><span style="color:#ffd000;width:24px">大絕</span><div class="bar-track"><div id="ultBarFill" class="bar-fill bar-ov" style="width:0%"></div></div><span id="ultBarTxt" style="width:36px;text-align:right">0%</span></div>
+        <div id="primaryBuff" class="hidden">⚡ 超載強化中</div>
+        <div id="frenzyBuff" class="hidden">🔥 狂暴無限火力</div>
+        <div id="droneHud" class="hidden">🛸 雙光翼無人機</div>
+      </div>
     </div>
+
     <div class="hud-mid">
       <div id="actTxt" class="act-txt">階段 1/4 前哨壓境</div>
       <div id="subTxt" class="sub-txt">00:00 ｜ 🪙 0</div>
       <div class="prog-track"><div id="actProgFill"></div></div>
     </div>
+
     <div class="hud-right-top">
       <div class="hud-btns">
-        <button id="btnAuto" class="mini-btn on">自動:開</button>
+        <button id="btnAuto" class="mini-btn on">自動開火:開</button>
         <button id="btnMute" class="mini-btn">🔊</button>
         <button id="btnPause" class="mini-btn" title="暫停與 Build 檢視">⏸</button>
       </div>
@@ -44,6 +55,7 @@
     </div>
   </div>
 
+  <!-- Boss / Mini-Boss Bar -->
   <div id="bossBarWrap" class="hidden">
     <div class="boss-head"><span id="bossName">BOSS</span><span id="bossX" class="boss-x">x3</span></div>
     <div id="bossTrack"><div id="bossBgFill"></div><div id="bossFill"></div></div>
@@ -52,15 +64,33 @@
   </div>
   <div id="eventBanner" class="hidden">⚡ 戰場突變</div>
 
-  <div id="ctrlRight">
-    <button id="btnFire" class="act-btn"><span class="lbl">主射擊</span></button>
-    <button id="btnDash" class="act-btn"><div class="cd-sweep"></div><span class="lbl">衝刺</span><div class="cd-num"></div></button>
-    <button id="btnSwap" class="act-btn"><span class="lbl">🔄<br>切槍</span></button>
-    <button id="btnSub1" class="act-btn"><div class="cd-sweep"></div><span class="lbl">#1微飛彈</span><div class="cd-num"></div></button>
-    <button id="btnSub2" class="act-btn"><div class="cd-sweep"></div><span class="lbl">#2電漿砲</span><div class="cd-num"></div></button>
-    <button id="btnUlt"  class="act-btn"><div class="cd-sweep"></div><span class="lbl">大絕招</span><div class="cd-num"></div></button>
+  <!-- 0.4s Ultimate Eye-Closeup Cut-in Banner -->
+  <div id="ultCutin" class="ult-cutin hidden" aria-hidden="true">
+    <div id="ultCutinImg" class="ult-cutin-img"></div>
+    <div class="ult-cutin-info">
+      <div class="ult-cutin-kicker">ULTIMATE OVERDRIVE</div>
+      <div id="ultCutinName" class="ult-cutin-name">軌道電漿殲滅砲</div>
+    </div>
   </div>
-  <div id="weaponBar"></div>
+
+  <!-- Ergonomic Bottom-Right 4-Button Fan Cluster + Manual Fire -->
+  <div id="ctrlRight">
+    <button id="btnFire" class="act-btn fire-btn"><span class="lbl">🔫<br>開火</span></button>
+    <button id="btnDash" class="act-btn"><div class="cd-sweep"></div><span class="lbl">💨<br>衝刺</span><div class="cd-num"></div></button>
+    <button id="btnSub1" class="act-btn"><div class="cd-sweep"></div><span class="lbl">💚<br>集束雷</span><div class="cd-num"></div></button>
+    <button id="btnSub2" class="act-btn"><div class="cd-sweep"></div><span class="lbl">⚡<br>穿甲針</span><div class="cd-num"></div></button>
+    <button id="btnUlt"  class="act-btn"><div class="cd-sweep"></div><span class="lbl">☢️<br>大絕招</span><div class="cd-num"></div></button>
+  </div>
+
+  <!-- Portrait Orientation Soft Guidance Overlay (One-Click Dismissible) -->
+  <div id="portraitHintOverlay" class="portrait-hint hidden">
+    <div class="portrait-hint-card">
+      <div class="ph-ico">📱↻</div>
+      <div class="ph-title">建議橫放手機獲得最佳雙手體驗</div>
+      <div class="ph-desc">左半螢幕動態搖桿移動｜右半螢幕滑動轉向與扇形四鍵施放技能</div>
+      <button id="btnDismissPortraitHint" class="btn gold">知道了，繼續直屏戰鬥</button>
+    </div>
+  </div>
 </div>
 
 <div id="bossWarning" class="hidden">
@@ -68,38 +98,151 @@
   <p id="bossWarnSub">史詩魔王正在降臨...</p>
 </div>
 
-<!-- Main Hub -->
-<div id="hubOverlay" class="overlay">
+<!-- ==================== 4-STEP PROGRESSIVE COMBAT PREP LOBBY (v6.4) ==================== -->
+<div id="hubOverlay" class="overlay lobby-overlay">
+  <div class="lobby-shell">
+    <!-- Persistent Top Header & Step Indicator -->
+    <header class="lobby-header">
+      <div class="lobby-brand">
+        <span class="brand-logo">HELLBREAKER 2.5D</span>
+        <span class="brand-ver">v6.4</span>
+      </div>
+      <nav id="lobbyStepper" class="lobby-stepper" aria-label="戰備步驟">
+        <button class="step-pill active" data-step="1"><span class="sp-num">1</span><span class="sp-txt">入口</span></button>
+        <button class="step-pill" data-step="2"><span class="sp-num">2</span><span class="sp-txt">職業</span></button>
+        <button class="step-pill" data-step="3"><span class="sp-num">3</span><span class="sp-txt">戰備</span></button>
+        <button class="step-pill" data-step="4"><span class="sp-num">4</span><span class="sp-txt">出擊</span></button>
+      </nav>
+      <div class="lobby-meta">
+        <span class="badge gold">🪙 <b id="hubCoins">0</b></span>
+        <span class="badge cyan">🛡️ <b id="hubTier">MK-1</b></span>
+        <span id="hubTitleBadge" class="badge title-badge hidden">🏅 <b id="hubTitle">無</b></span>
+        <button id="btnOpenBounty" class="btn cyan mini-top" title="懸賞圖鑑">🏆 <span id="hubBountyProg">0/12</span></button>
+        <button id="btnHubMute" class="btn sec mini-top">🔊</button>
+      </div>
+    </header>
+
+    <!-- STEP 1: Title & Entry -->
+    <section id="lobbyStep1" class="lobby-step active" data-step="1">
+      <div class="step1-hero">
+        <div class="step1-bg-strip">
+          <div class="hero-panel-img" style="background-image:url('./assets/portraits/ghost.jpg')"></div>
+          <div class="hero-panel-img" style="background-image:url('./assets/portraits/berserker.jpg')"></div>
+          <div class="hero-panel-img" style="background-image:url('./assets/portraits/tactician.jpg')"></div>
+        </div>
+        <div class="step1-scrim"></div>
+        <div class="step1-content">
+          <div class="title-main">HELLBREAKER 2.5D：煉獄獵殺</div>
+          <div class="subtitle">三大專屬機甲 × 固定本命重武 × 6選2相容副武 × 橫屏雙手極速狩獵</div>
+          <div class="step1-actions">
+            <button id="btnNewRun" class="btn primary-cta">⚔️ 開始新征途</button>
+            <button id="btnContinueRun" class="btn cyan secondary-cta" disabled>
+              <span id="continueRunLabel">▶ 繼續進度</span>
+              <small id="continueRunHint">尚無進行中單局存檔</small>
+            </button>
+            <button id="btnOpenCoreUpgrade" class="btn gold secondary-cta">
+              <span>⚙️ 煉獄核心強化</span>
+              <small>血量・攻擊・冷卻・跑速</small>
+            </button>
+          </div>
+          <div class="step1-footer-bar">
+            <span id="endlessRecTxt" class="endless-rec">無盡最佳：00:00 ｜ 最高擊殺：0</span>
+            <span class="pc-hint">鍵盤：WASD 移動・滑鼠/Space 開火・Shift 衝刺・Q/E 副武・R 大絕</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- STEP 2: Class Selection (Full-bleed 16:9 Portrait Swipe Carousel) -->
+    <section id="lobbyStep2" class="lobby-step hidden" data-step="2">
+      <div class="step2-stage">
+        <button id="btnClassPrev" class="carousel-arrow left" aria-label="上一個職業">‹</button>
+        <div id="classCarouselViewport" class="carousel-viewport">
+          <div id="classCarouselTrack" class="carousel-track"></div>
+        </div>
+        <button id="btnClassNext" class="carousel-arrow right" aria-label="下一個職業">›</button>
+      </div>
+      <div class="step-bottom-bar">
+        <button id="btnStep2Back" class="btn sec">← 返回標題</button>
+        <div id="classDots" class="carousel-dots"></div>
+        <button id="btnStep2Next" class="btn">下一步：戰備整備 →</button>
+      </div>
+    </section>
+
+    <!-- STEP 3: Loadout (Locked Primary + 6-choose-2 Subweapons + 2-choose-1 Ultimate + Difficulty & Stage) -->
+    <section id="lobbyStep3" class="lobby-step hidden" data-step="3">
+      <div class="step3-scroll">
+        <!-- Top Locked Class & Primary Weapon Banner -->
+        <div id="step3LockedBanner" class="locked-primary-bar"></div>
+
+        <!-- Middle 2-Column Loadout Grid -->
+        <div class="step3-grid">
+          <div class="loadout-col">
+            <div class="col-head">
+              <span>💥 通用副武器（6 選 2 ｜ 瞬發獨立冷卻）</span>
+              <span id="subSelectedCount" class="col-badge">已選 2/2</span>
+            </div>
+            <div id="subWeaponPool" class="sub-pool-grid"></div>
+          </div>
+
+          <div class="loadout-col">
+            <div class="col-head">
+              <span>☢️ 職業專屬大絕招（2 選 1）</span>
+              <span id="ultClassHint" class="col-badge">專屬大絕</span>
+            </div>
+            <div id="ultPool" class="ult-pool-grid"></div>
+
+            <div class="col-head" style="margin-top:8px">
+              <span>🔥 難度與出擊戰區</span>
+              <label class="switch mini-switch" title="跳過前 3 幕直接單挑關卡魔王">
+                <input type="checkbox" id="chkBossRush">
+                <span class="slider"></span>
+                <span id="rushTxt">魔王直通:關</span>
+              </label>
+            </div>
+            <div class="diff-mode-row">
+              <button id="btnDiffNorm" class="btn sec active">普通難度</button>
+              <button id="btnDiffNight" class="btn sec">煉獄難度 (1.6x幣)</button>
+              <button id="btnModeCampaign" class="btn cyan active">⚔️ 戰役關卡</button>
+              <button id="btnModeEndless" class="btn endless">🔥 無盡煉獄</button>
+            </div>
+            <div id="stageSelectRow" class="stage-select-row"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="step-bottom-bar">
+        <button id="btnStep3Back" class="btn sec">← 重選職業</button>
+        <span id="step3SynergyHint" class="synergy-summary">相容強化：2/2</span>
+        <button id="btnStep3Next" class="btn">下一步：出擊確認 →</button>
+      </div>
+    </section>
+
+    <!-- STEP 4: Final Deployment Summary Confirmation -->
+    <section id="lobbyStep4" class="lobby-step hidden" data-step="4">
+      <div id="deploySummaryWrap" class="deploy-summary-wrap"></div>
+      <div class="step-bottom-bar">
+        <button id="btnStep4Back" class="btn sec">← 修改戰備</button>
+        <button id="btnConfirmDeploy" class="btn primary-cta deploy-btn">⚔️ 確認出擊</button>
+      </div>
+    </section>
+  </div>
+</div>
+
+<!-- Core Upgrade Modal (煉獄核心強化) -->
+<div id="armoryOverlay" class="overlay hidden">
   <div class="panel">
-    <div class="title-main">HELLBREAKER 2.5D：煉獄獵殺</div>
-    <div class="subtitle">v6.3 三職業重製＋本命武器專精 +25%｜終焉星域 12 關＋12 把覺醒主武＋副武自由裝配</div>
     <div class="top-bar">
+      <h3 style="color:var(--gold)">⚙️ 煉獄核心強化（永久基礎能力）</h3>
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-        <span class="badge gold">🪙 魂幣：<b id="hubCoins">0</b></span>
-        <span class="badge cyan">🛡️ 裝甲：<b id="hubTier">MK-1</b></span>
-        <span id="hubClassBadge" class="badge emerald">🎭 職業：<b id="hubClass">幽靈狙擊者</b></span>
-        <span class="badge purple">🤖 僚機：<b id="hubDrone">未裝備</b></span>
-        <span id="hubTitleBadge" class="badge title-badge hidden">🏅 稱號：<b id="hubTitle">無</b></span>
-      </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap">
-        <button id="btnDiffNorm" class="btn sec active">普通</button>
-        <button id="btnDiffNight" class="btn sec">惡夢 (1.6x幣)</button>
-        <button id="btnOpenArmory" class="btn gold">⚙️ 軍械庫</button>
-        <button id="btnOpenBounty" class="btn cyan">🏆 懸賞圖鑑 <span id="hubBountyProg">0/12</span></button>
-        <button id="btnHubMute" class="btn sec">🔊 音效</button>
+        <span class="badge gold">🪙 <b id="armCoins">0</b></span>
+        <button id="btnGiveCoins" class="btn gold">💰 +5000 試玩魂幣</button>
+        <button id="btnCloseArmory" class="btn sec">返回</button>
       </div>
     </div>
-
-    <!-- Three Playable Mech Classes Selector (v6.0) -->
-    <div id="classBox" class="class-box">
-      <div class="class-head">
-        <span>🎭 出戰機甲職業（自由切換，永久保存）</span>
-        <span id="classSelectedHint" class="class-hint">當前：🎯 幽靈狙擊者</span>
-      </div>
-      <div id="classGrid" class="class-grid"></div>
-    </div>
-
-    <!-- Mobile Feel & Graphics Quality Settings Bar -->
+    <div class="arm-sec-title">🛡️ 核心屬性強化（基礎血量・攻擊・冷卻・跑速・暴擊）</div>
+    <div id="armoryGrid" class="armory-grid"></div>
+    <div class="arm-sec-title">📱 手感與畫質設定</div>
     <div id="hubSettingsBar" class="settings-bar">
       <div class="setting-item">
         <span class="setting-lbl">🕹️ 搖桿靈敏度：<b id="hubJoySensVal">1.0x</b></span>
@@ -110,67 +253,14 @@
         <button id="btnHubLighting" class="btn cyan setting-toggle">✨ 高畫質光影</button>
       </div>
     </div>
-
-    <!-- Endless Inferno Arena Mode Entry -->
-    <div class="endless-card">
-      <div class="endless-info">
-        <h3>🔥 無盡煉獄競技場（Endless Mode）</h3>
-        <p>無限升級怪潮＋每 60 秒隨機空降十二大專屬魔王＋討伐即獲符文三選一！</p>
-        <div id="endlessRecTxt" class="endless-rec">最佳存活時間：00:00 ｜ 最高擊殺數：0</div>
-      </div>
-      <button id="btnStartEndless" class="btn endless" style="padding:10px 18px;font-size:14px">🔥 挑戰無盡煉獄</button>
-    </div>
-
-    <!-- Toggleable Inferno Affixes (Applies to Campaign & Endless) -->
+    <div class="arm-sec-title">🔥 煉獄詞綴（戰役與無盡皆生效，自由疊加魂幣）</div>
     <div id="affixBox" class="affix-box">
       <div class="affix-head">
-        <span>🔥 煉獄詞綴（戰役與無盡模式皆生效，自由勾選疊加魂幣！）</span>
+        <span>高風險高回報挑戰詞綴</span>
         <span id="affixSummary" class="affix-sum">未啟用詞綴</span>
       </div>
       <div id="affixGrid" class="affix-grid"></div>
     </div>
-
-    <!-- Boss Rush Direct Trial Toggle -->
-    <div class="rush-bar">
-      <span>⚡ 魔王直通試玩（跳過前三幕，進場直接單挑該關專屬魔王！）</span>
-      <label class="switch">
-        <input type="checkbox" id="chkBossRush">
-        <span class="slider"></span>
-        <span id="rushTxt" style="min-width:34px">關閉</span>
-      </label>
-    </div>
-
-    <div id="stageGrid" class="stage-grid"></div>
-    <div style="display:flex;gap:10px;justify-content:center;margin-top:8px">
-      <button id="btnStartStage" class="btn" style="padding:10px 28px;font-size:15px">⚔️ 進入戰役關卡</button>
-    </div>
-    <div style="text-align:center;font-size:11px;color:var(--muted);margin-top:8px">
-      💥 火力破甲共振：任意主武皆對魔王造成 100% 傷害，持續命中與元素連攜滿值即引爆範圍真傷＋4秒易傷(+25%)！<br>
-      電腦操作：WASD移動、左鍵/Space射擊、Shift衝刺、Q #1、E #2、R大絕、F或1-0/-/=切槍、ESC/P暫停
-    </div>
-  </div>
-</div>
-
-<!-- Armory -->
-<div id="armoryOverlay" class="overlay hidden">
-  <div class="panel">
-    <div class="top-bar">
-      <h3 style="color:var(--gold)">⚙️ 煉獄軍械庫（永久強化與配裝）</h3>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-        <span class="badge gold">🪙 <b id="armCoins">0</b></span>
-        <button id="btnGiveCoins" class="btn gold">💰 +5000 試玩魂幣</button>
-        <button id="btnUnlockAll" class="btn cyan">🔓 全武器試玩解鎖</button>
-        <button id="btnCloseArmory" class="btn sec">返回</button>
-      </div>
-    </div>
-    <div class="arm-sec-title">🛡️ 動力裝甲與核心模組</div>
-    <div id="armoryGrid" class="armory-grid"></div>
-    <div class="arm-sec-title">💥 副武器技能自由裝配（#1 短冷卻 3 選 1 ｜ #2 中冷卻 3 選 1）</div>
-    <div id="subWeaponGrid" class="subw-wrap"></div>
-    <div class="arm-sec-title">🤖 戰術無人機（3 選 1 出戰｜施放 #2 / 大絕招觸發 4 秒連攜超載）</div>
-    <div id="droneGrid" class="drone-grid"></div>
-    <div class="arm-sec-title">🔫 12 把主武器強化與覺醒改造（滿級 Lv.5 開放 A / B 雙分支自由切換）</div>
-    <div id="weaponUpgGrid" class="wupg-grid"></div>
   </div>
 </div>
 
@@ -199,7 +289,7 @@
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <button id="btnPauseResume" class="btn cyan">▶️ 繼續戰鬥</button>
         <button id="btnPauseRestart" class="btn gold">🔄 重新開始</button>
-        <button id="btnPauseHub" class="btn sec">🏠 返回大廳</button>
+        <button id="btnPauseHub" class="btn sec">🏠 儲存並返回大廳</button>
       </div>
     </div>
 
@@ -218,18 +308,13 @@
     </div>
 
     <div class="pause-sec">
-      <div class="arm-sec-title">🎭 出戰機甲職業與特性</div>
+      <div class="arm-sec-title">🎭 出戰機甲職業與固定主武</div>
       <div id="pauseClass" class="pause-box"></div>
     </div>
 
     <div class="pause-sec">
-      <div class="arm-sec-title">🔫 當前武器與覺醒分支</div>
-      <div id="pauseWeapon" class="pause-box"></div>
-    </div>
-
-    <div class="pause-sec">
-      <div class="arm-sec-title">🤖 出戰無人機與超載連攜</div>
-      <div id="pauseDrone" class="pause-box"></div>
+      <div class="arm-sec-title">💥 副武器與專屬大絕配置</div>
+      <div id="pauseLoadout" class="pause-box"></div>
     </div>
 
     <div class="pause-sec">
@@ -261,7 +346,7 @@
     <div id="resBody" style="font-size:13px;color:#e5d8d0;line-height:1.7;margin-bottom:14px"></div>
     <div style="display:flex;gap:10px;justify-content:center">
       <button id="btnResRetry" class="btn">再戰一次</button>
-      <button id="btnResHub" class="btn sec">返回基地</button>
+      <button id="btnResHub" class="btn sec">返回戰備大廳</button>
     </div>
   </div>
 </div>
