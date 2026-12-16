@@ -252,26 +252,31 @@ def run_browser_e2e(base_url: str) -> None:
         assert page.evaluate("() => window.__HB_TEST__.getSave().playerClass") == "tactician"
         page.click("#btnClassNext")
         assert page.evaluate("() => window.__HB_TEST__.getSave().playerClass") == "ghost"
-        print("  ✓ Step 2 Class Carousel (touch swipe + arrows + all 3 ./assets/portraits/*.jpg loaded cleanly) verified.")
+        # Verify Step 2 portrait uses object-fit: contain (uncropped full 16:9 display)
+        obj_fit = page.evaluate("() => getComputedStyle(document.querySelector('.class-portrait-img')).objectFit")
+        assert obj_fit == "contain", f"Expected Step 2 portrait object-fit contain, got: {obj_fit}"
+        print("  ✓ Step 2 Class Carousel (touch swipe + arrows + full contain portraits) verified.")
 
-        # 3. Step 3: Loadout — Locked Primary, 6-choose-2 Subweapons with gold synergy badge, 2-choose-1 Ultimate, Difficulty
+        # 3. Step 3: Loadout — Locked Primary, 12-choose-2 Subweapons with gold synergy badge, 2-choose-1 Ultimate, Starting Stage Selector
         page.click("#btnStep2Next")
         page.wait_for_selector("#lobbyStep3:not(.hidden)")
         assert "高能綠光電漿狙擊砲" in page.locator("#step3LockedBanner").inner_text()
-        assert page.locator("#subWeaponPool .sub-card").count() == 6, "Expected 6 subweapon cards"
-        assert page.locator("#subWeaponPool .sub-card.compat").count() == 2, "Expected exactly 2 class-compatible subweapons"
+        assert page.locator("#subWeaponPool .sub-card").count() == 12, "Expected 12 subweapon cards"
+        assert page.locator("#subWeaponPool .sub-card.compat").count() == 4, "Expected 4 class-compatible subweapons"
         assert "相容強化" in page.locator("#subWeaponPool .sub-card.compat").first.inner_text()
         assert page.locator("#ultPool .ult-card").count() == 2, "Expected 2 exclusive ultimates"
+        assert page.locator("#stageSelectRow .stage-pill").count() == 12, "Expected 12 stage pills"
+        assert page.locator("#stageSelectRow .stage-pill.locked").count() == 11, "Expected 11 locked stages initially"
 
         # Select 2 subweapons & ultimate & test difficulty toggle
-        page.click('#subWeaponPool .sub-card[data-sub-id="cryo_wave"]')
+        page.click('#subWeaponPool .sub-card[data-sub-id="emp_pulse"]')
         page.click('#subWeaponPool .sub-card[data-sub-id="plasma_grenade"]')
         page.click('#subWeaponPool .sub-card[data-sub-id="rail_dart"]')
         assert page.evaluate("() => window.__HB_TEST__.getSave().subLoadout") == ["plasma_grenade", "rail_dart"]
         page.click('#ultPool .ult-card[data-ult-id="orbital_plasma"]')
         page.click("#btnDiffNight")
         page.click("#btnDiffNorm")
-        print("  ✓ Step 3 Loadout (locked primary, 6-choose-2 subweapons + gold compat badge, 2-choose-1 ult) verified.")
+        print("  ✓ Step 3 Loadout (locked primary, 12-choose-2 subweapons + gold compat badge, 12-stage selector) verified.")
 
         # 4. Step 4: Deployment Summary Confirmation -> Enter Combat
         page.click("#btnStep3Next")
@@ -281,13 +286,41 @@ def run_browser_e2e(base_url: str) -> None:
         page.click("#btnConfirmDeploy")
         page.wait_for_selector("#hud:not(.hidden)")
         page.wait_for_selector("#hubOverlay.hidden", state="attached")
-        print("  ✓ Step 4 Deployment Summary & Confirm Deploy into combat verified.")
+        act_txt = page.locator("#actTxt").inner_text()
+        assert "第 1/12 大關 - 第 1/3 小關" in act_txt, f"Unexpected 12x3 HUD label: {act_txt}"
+        print("  ✓ Step 4 Deployment Summary & 12x3 Stage HUD verified.")
+
+        # Verify v6.8 Action Button Size Hierarchy (#btnFire > #btnUlt > #btnSub1/#btnSub2) & HUD Mute/Pause
+        btn_areas = page.evaluate(
+            """() => {
+              const area = (id) => {
+                const r = document.getElementById(id).getBoundingClientRect();
+                return r.width * r.height;
+              };
+              const hudRight = document.querySelector('.hud-right-top').getBoundingClientRect();
+              return {
+                fire: area('btnFire'), ult: area('btnUlt'),
+                sub1: area('btnSub1'), sub2: area('btnSub2'), dash: area('btnDash'),
+                hudOverflow: hudRight.right > window.innerWidth + 2
+              };
+            }"""
+        )
+        assert btn_areas["fire"] > btn_areas["ult"] > btn_areas["sub1"], f"Button size hierarchy failed: {btn_areas}"
+        assert btn_areas["ult"] > btn_areas["sub2"], f"Button size hierarchy failed: {btn_areas}"
+        assert not btn_areas["hudOverflow"], f"HUD right-top overflowed viewport: {btn_areas}"
+        page.click("#btnMute")
+        page.click("#btnMute")
+        page.click("#btnPause")
+        page.wait_for_selector("#pauseOverlay:not(.hidden)")
+        page.click("#btnPauseResume")
+        page.wait_for_selector("#pauseOverlay.hidden", state="attached")
+        print("  ✓ v6.8 Action Button Size Hierarchy (#btnFire > #btnUlt > #btnSub1/#btnSub2), HUD non-overflow & Pause/Mute verified.")
 
         # 5. In-Combat HUD Avatar, Isolated Multi-Touch (#joyZone, #lookZone, #btnDash, #btnSub1, #btnSub2), Directional Hit Indicator & 0.4s Ult Cut-in
         avatar_bg = page.evaluate("() => getComputedStyle(document.getElementById('hudAvatar')).backgroundImage")
         assert "ghost.jpg" in avatar_bg, f"HUD avatar missing ghost portrait: {avatar_bg}"
 
-        # Test isolated multi-touch: left joystick + right blank look swipe + skill buttons (Dash, Sub1, Sub2)
+        # Test isolated multi-touch: left joystick + right blank twin-stick aim + skill buttons (Dash, Sub1, Sub2)
         mt_res = page.evaluate(
             """() => {
               const joyZone = document.getElementById('joyZone');
@@ -303,9 +336,9 @@ def run_browser_e2e(base_url: str) -> None:
               joyZone.dispatchEvent(new TouchEvent('touchstart', { touches: [j1], changedTouches: [j1], cancelable: true }));
               joyZone.dispatchEvent(new TouchEvent('touchmove', { touches: [j1m], changedTouches: [j1m], cancelable: true }));
 
-              // Right finger swipes blank lookZone
+              // Right finger twin-stick aim drag in blank lookZone
               const l1 = new Touch({ identifier: 202, target: lookZone, clientX: 600, clientY: 220 });
-              const l1m = new Touch({ identifier: 202, target: lookZone, clientX: 690, clientY: 220 });
+              const l1m = new Touch({ identifier: 202, target: lookZone, clientX: 660, clientY: 300 });
               lookZone.dispatchEvent(new TouchEvent('touchstart', { touches: [j1m, l1], changedTouches: [l1], cancelable: true }));
               lookZone.dispatchEvent(new TouchEvent('touchmove', { touches: [j1m, l1m], changedTouches: [l1m], cancelable: true }));
               lookZone.dispatchEvent(new TouchEvent('touchend', { touches: [j1m], changedTouches: [l1m], cancelable: true }));
@@ -327,7 +360,7 @@ def run_browser_e2e(base_url: str) -> None:
               };
             }"""
         )
-        assert abs(mt_res["angAfterLook"] - mt_res["angBefore"]) > 0.2, f"Right lookZone swipe did not rotate view: {mt_res}"
+        assert abs(mt_res["angAfterLook"] - mt_res["angBefore"]) > 0.2, f"Right lookZone twin-stick aim did not rotate: {mt_res}"
         assert abs(mt_res["angAfterBtns"] - mt_res["angAfterLook"]) < 0.05, f"Skill button tap caused view jump: {mt_res}"
         assert mt_res["dashCd"] > 0 and mt_res["sub1Cd"] > 0 and mt_res["sub2Cd"] > 0, f"Skill button cooldowns did not trigger: {mt_res}"
         assert mt_res["invuln"] >= 0.24, f"Dash invuln frames missing: {mt_res}"
@@ -364,9 +397,9 @@ def run_browser_e2e(base_url: str) -> None:
         assert ghost_ults["phantom_overdrive"]["ovTime"] > 6.5, f"Ghost phantom_overdrive failed: {ghost_ults}"
         print("  ✓ Ghost Sniper primary physics (pierce/recoil/charge 35ms hitstop), subweapons & both ultimates verified.")
 
-        # 6.5 (v6.7) Verify 12-Room Clear -> 3-Choice Boon Draft -> Portal Advance to Room 2 -> Page Reload -> Step 1 Continue Run!
+        # 6.5 (v6.8) Verify 12x3 Stage Clear -> 3-Choice Boon Draft -> Portal Advance to 1-2 -> Page Reload -> Step 1 Continue Run!
         act_txt_r1 = page.locator("#actTxt").inner_text()
-        assert "第 1 幕 - 第 1/12 房" in act_txt_r1, f"Expected Room 1/12 HUD, got: {act_txt_r1}"
+        assert "第 1/12 大關 - 第 1/3 小關" in act_txt_r1, f"Expected Stage 1-1 HUD, got: {act_txt_r1}"
         clr_res = page.evaluate("() => window.__HB_TEST__.clearCurrentRoom()")
         assert clr_res["ok"] and clr_res["boonCards"] == 3, f"Room clear did not trigger 3-choice Boon Draft: {clr_res}"
         page.wait_for_selector("#runeOverlay:not(.hidden)")
@@ -377,20 +410,20 @@ def run_browser_e2e(base_url: str) -> None:
         rs_after_boon = page.evaluate("() => window.__HB_TEST__.getRoomState()")
         assert rs_after_boon["hasPortal"] and rs_after_boon["runRunes"].get(picked_boon_id), f"Boon apply or portal open failed: {rs_after_boon}"
         adv_res = page.evaluate("() => window.__HB_TEST__.enterRoomPortal()")
-        assert adv_res["ok"] and adv_res["roomIdx"] == 1 and "第 1 幕 - 第 2/12 房" in adv_res["actTxt"], f"Portal did not advance to Room 2/12: {adv_res}"
+        assert adv_res["ok"] and adv_res["roomIdx"] == 1 and "第 1/12 大關 - 第 2/3 小關" in adv_res["actTxt"], f"Portal did not advance to Stage 1-2: {adv_res}"
 
-        # Reload page completely -> Verify Step 1 "繼續進度" is enabled and restores Room 2/12 + saved boon!
+        # Reload page completely -> Verify Step 1 "繼續進度" is enabled and restores Stage 1-2 + saved boon!
         page.reload(wait_until="networkidle")
         page.wait_for_selector("#hubOverlay:not(.hidden)")
         page.wait_for_selector("#lobbyStep1:not(.hidden)")
         page.wait_for_function("() => Boolean(window.__HB_TEST__)")
         assert not page.locator("#btnContinueRun").is_disabled(), "Continue Run should be enabled after page reload"
-        assert "第 1 幕 - 第 2/12 房" in page.locator("#continueRunHint").inner_text(), f"Continue hint missing Room 2/12: {page.locator('#continueRunHint').inner_text()}"
+        assert "第 1/12 大關 - 第 2/3 小關" in page.locator("#continueRunHint").inner_text(), f"Continue hint missing Stage 1-2: {page.locator('#continueRunHint').inner_text()}"
         page.click("#btnContinueRun")
         page.wait_for_selector("#hud:not(.hidden)")
         restored_rs = page.evaluate("() => window.__HB_TEST__.getRoomState()")
-        assert restored_rs["roomIdx"] == 1 and restored_rs["runRunes"].get(picked_boon_id), f"Reloaded Continue Run did not restore Room 2/12 & boon: {restored_rs}"
-        print("  ✓ v6.7 12-Room Clear -> Boon Draft -> Portal Advance -> Page Reload -> Continue Run verified.")
+        assert restored_rs["roomIdx"] == 1 and restored_rs["runRunes"].get(picked_boon_id), f"Reloaded Continue Run did not restore Stage 1-2 & boon: {restored_rs}"
+        print("  ✓ v6.8 12x3 Stage Clear -> Boon Draft -> Portal Advance -> Page Reload -> Continue Run verified.")
 
         # 7. Verify Berserker & Tactician classes (primary physics, subweapon synergies & all ultimates)
         for cls_id, ult_id in [("berserker", "bloodrage_avatar"), ("tactician", "swarm_protocol")]:

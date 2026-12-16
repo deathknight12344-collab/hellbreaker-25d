@@ -193,7 +193,7 @@ export const PLAYER_CLASSES = [
   }
 ];
 
-// 6 Instant-Cooldown Universal Subweapons (6-choose-2 + Class Synergy Bonus)
+// 12 Instant-Cooldown Universal Subweapons (12-choose-2 + Balanced Class Synergy Bonus +10%~12%)
 export const SUBWEAPONS = [
   {
     id: 'plasma_grenade',
@@ -206,7 +206,7 @@ export const SUBWEAPONS = [
     cd: 5.5,
     compatClass: 'ghost',
     compatName: '幽靈狙擊者',
-    compatBonus: '命中掛上 4 秒電漿易傷，狙擊者主武傷害 +15%',
+    compatBonus: '命中掛上 4 秒電漿易傷，狙擊者主武傷害 +12%',
     desc: '拋物線投擲電漿手雷，落地分裂 3 顆子雷引發二次爆炸。'
   },
   {
@@ -220,8 +220,36 @@ export const SUBWEAPONS = [
     cd: 4.5,
     compatClass: 'ghost',
     compatName: '幽靈狙擊者',
-    compatBonus: '暴擊率額外 +20%、基礎冷卻縮短 1 秒',
+    compatBonus: '暴擊率額外 +12%、基礎冷卻縮短 10%',
     desc: '無下墜瞬發極速穿刺針，無視護甲貫穿直線敵軍。'
+  },
+  {
+    id: 'emp_pulse',
+    ico: '🔋',
+    name: '電磁脈衝彈',
+    short: '電磁脈衝',
+    btnLabel: '🔋<br>脈衝彈',
+    elem: 'volt',
+    col: '#60a5fa',
+    cd: 6.0,
+    compatClass: 'ghost',
+    compatName: '幽靈狙擊者',
+    compatBonus: '對護盾破甲傷害 +12%',
+    desc: '引爆高壓電磁脈衝波，大範圍破盾並暈眩敵軍 1.2 秒。'
+  },
+  {
+    id: 'ricochet_disc',
+    ico: '💿',
+    name: '電漿彈射盤',
+    short: '電漿彈盤',
+    btnLabel: '💿<br>彈射盤',
+    elem: 'toxic',
+    col: '#34d399',
+    cd: 5.0,
+    compatClass: 'ghost',
+    compatName: '幽靈狙擊者',
+    compatBonus: '額外多彈射 +1 次（共 5 次）',
+    desc: '擲出高速電漿圓盤，在 4 名敵人間自動高速彈射切割。'
   },
   {
     id: 'homing_missiles',
@@ -234,7 +262,7 @@ export const SUBWEAPONS = [
     cd: 5.0,
     compatClass: 'berserker',
     compatName: '煉獄狂戰士',
-    compatBonus: '附加 3 秒灼燒，巨斧砍中觸發爆燃範圍傷害',
+    compatBonus: '附加 3 秒灼燒，巨斧砍中觸發 +12% 爆燃傷',
     desc: '發射 3 枚自動轉彎追蹤飛彈鎖定前方目標。'
   },
   {
@@ -248,8 +276,36 @@ export const SUBWEAPONS = [
     cd: 7.0,
     compatClass: 'berserker',
     compatName: '煉獄狂戰士',
-    compatBonus: '火區半徑 +25%，狂戰士站內每秒回復 3 HP',
+    compatBonus: '火區半徑 +12%，狂戰士站內每秒回復 3 HP',
     desc: '生成持續 5 秒熔岩火區，持續傷害並減速敵人。'
+  },
+  {
+    id: 'shockwave_slam',
+    ico: '💥',
+    name: '裂地衝擊環',
+    short: '裂地衝擊',
+    btnLabel: '💥<br>裂地環',
+    elem: 'fire',
+    col: '#f97316',
+    cd: 5.5,
+    compatClass: 'berserker',
+    compatName: '煉獄狂戰士',
+    compatBonus: '衝擊波附帶 3 秒烈焰灼燒效果',
+    desc: '重踏地面釋放 360° 震盪衝擊環，大範圍擊退並震傷周圍敵軍。'
+  },
+  {
+    id: 'sawblade_orbit',
+    ico: '⚙️',
+    name: '烈焰旋轉鋸',
+    short: '烈焰旋鋸',
+    btnLabel: '⚙️<br>旋轉鋸',
+    elem: 'fire',
+    col: '#fb7185',
+    cd: 8.5,
+    compatClass: 'berserker',
+    compatName: '煉獄狂戰士',
+    compatBonus: '旋轉鋸存在時間 +1 秒（共 5 秒）',
+    desc: '召喚 2 把燃燒圓鋸環繞機甲高速旋轉 4 秒，絞殺近身敵群。'
   },
   {
     id: 'sentry_turret',
@@ -262,7 +318,7 @@ export const SUBWEAPONS = [
     cd: 11.0,
     compatClass: 'tactician',
     compatName: '聖盾戰術官',
-    compatBonus: '存在時間延至 13 秒，優先集火無人機鎖定目標',
+    compatBonus: '存在時間延長 +12%，優先集火無人機鎖定目標',
     desc: '於前方架設自動旋轉掃射機槍砲台（持續 10 秒）。'
   },
   {
@@ -276,8 +332,36 @@ export const SUBWEAPONS = [
     cd: 6.5,
     compatClass: 'tactician',
     compatName: '聖盾戰術官',
-    compatBonus: '凍結時間延至 2.3 秒，立即回復 15% 護盾值',
+    compatBonus: '凍結時間延長 +12%，立即回復 10% 護盾值',
     desc: '向正前方扇形噴發低溫衝擊，凍結 1.5 秒並大幅擊退。'
+  },
+  {
+    id: 'aegis_drone',
+    ico: '🐝',
+    name: '護盾修復蜂',
+    short: '護盾修蜂',
+    btnLabel: '🐝<br>修復蜂',
+    elem: 'ice',
+    col: '#38bdf8',
+    cd: 9.0,
+    compatClass: 'tactician',
+    compatName: '聖盾戰術官',
+    compatBonus: '護盾回復量額外 +12%',
+    desc: '釋放修復蜂回復護盾，並釋放淨化脈衝清除近身敵方子彈。'
+  },
+  {
+    id: 'arc_pylon',
+    ico: '🗼',
+    name: '電弧信標塔',
+    short: '電弧信標',
+    btnLabel: '🗼<br>信標塔',
+    elem: 'volt',
+    col: '#a855f7',
+    cd: 10.0,
+    compatClass: 'tactician',
+    compatName: '聖盾戰術官',
+    compatBonus: '電弧連鎖目標數 +1',
+    desc: '部署持續 7 秒的高壓電弧信標塔，週期性釋放連鎖電弧電擊敵軍。'
   }
 ];
 
@@ -315,30 +399,30 @@ export const CHAPTERS = [
 
 // 12 Themed Stages with distinct floor styles, obstacle aesthetics, and bespoke Boss IDs (0..11)
 export const STAGES = [
-  { id:0,  chapter:1, name:'煉獄熔爐',   boss:'熔核巨魔「伊弗利特」',     theme:'lava',
-    pal:['#21100e','#331814','#ff4d1a'], obs:[[450,350,115,82],[1115,350,115,82],[775,720,145,82]] },
-  { id:1,  chapter:1, name:'幽暗反應爐', boss:'電弧機甲「泰坦零號」',     theme:'reactor',
-    pal:['#0e1826','#17273d','#00e5ff'], obs:[[430,525,105,110],[1145,525,105,110],[775,310,135,72],[775,795,135,72]] },
-  { id:2,  chapter:1, name:'極寒冰封窖', boss:'寒霜巫妖「霜骸領主」',     theme:'cryo',
-    pal:['#0f212e','#1a374a','#7ce8ff'], obs:[[435,370,105,82],[1140,370,105,82],[435,745,105,82],[1140,745,105,82]] },
-  { id:3,  chapter:1, name:'腐蝕毒霧沼', boss:'劇毒母體「瘟疫蛛后」',     theme:'toxic',
-    pal:['#111e10','#1b3019','#76ff03'], obs:[[775,510,140,110],[390,330,95,95],[1185,720,95,95]] },
-  { id:4,  chapter:2, name:'電磁高塔',   boss:'風暴核心「磁暴女武神」',   theme:'emp',
-    pal:['#181028','#281a42','#c084fc'], obs:[[510,500,115,120],[1055,500,115,120]] },
-  { id:5,  chapter:2, name:'血肉祭壇',   boss:'深紅屠夫「嗜血魔神」',     theme:'flesh',
-    pal:['#260c10','#3b141a','#ff1744'], obs:[[530,350,120,76],[1030,350,120,76],[530,730,120,76],[1030,730,120,76]] },
-  { id:6,  chapter:2, name:'軌道廢墟',   boss:'殲星戰艦「虛空監察者」',   theme:'orbital',
-    pal:['#1a1e24','#293038','#facc15'], obs:[[780,350,120,82],[515,650,115,92],[1050,650,115,92]] },
-  { id:7,  chapter:2, name:'煉獄王座',   boss:'煉獄大君「阿薩托斯・改」', theme:'throne',
-    pal:['#16070d','#290d16','#ffd000'], obs:[[480,430,112,112],[1088,430,112,112],[775,775,145,82]] },
-  { id:8,  chapter:3, name:'骸骨荒原',   boss:'骨龍霸主・尼德霍格',       theme:'bone',
-    pal:['#1a1613','#2c2520','#e7d7c1'], obs:[[440,380,108,86],[1132,380,108,86],[780,740,132,80]] },
-  { id:9,  chapter:3, name:'量子迷宮',   boss:'鏡像幻影・零度分身',       theme:'quantum',
-    pal:['#071521','#0f283d','#22d3ee'], obs:[[470,490,96,116],[1114,490,96,116],[785,320,120,70],[785,780,120,70]] },
-  { id:10, chapter:3, name:'血月尖塔',   boss:'猩紅女皇・卡蜜拉',         theme:'bloodmoon',
-    pal:['#1c0710','#320d1c','#f43f5e'], obs:[[455,365,108,84],[1115,365,108,84],[455,740,108,84],[1115,740,108,84]] },
-  { id:11, chapter:3, name:'次元終點',   boss:'創世機神・歐米茄零式',     theme:'omega',
-    pal:['#0a081c','#161338','#f59e0b'], obs:[[470,415,112,96],[1098,415,112,96],[780,765,140,78]] }
+  { id:0,  chapter:1, name:'鏽蝕鋼鐵廠', boss:'熔核巨魔「伊弗利特」',     theme:'steelworks',
+    pal:['#1c1714','#2a221d','#d97706'], obs:[[450,350,115,82],[1115,350,115,82],[775,720,145,82]] },
+  { id:1,  chapter:1, name:'熔岩核心爐', boss:'電弧機甲「泰坦零號」',     theme:'lava',
+    pal:['#21100e','#331814','#ff4d1a'], obs:[[430,525,105,110],[1145,525,105,110],[775,310,135,72],[775,795,135,72]] },
+  { id:2,  chapter:1, name:'劇毒生化庫', boss:'劇毒母體「瘟疫蛛后」',     theme:'toxic',
+    pal:['#101d12','#182e1a','#76ff03'], obs:[[435,370,105,82],[1140,370,105,82],[435,745,105,82],[1140,745,105,82]] },
+  { id:3,  chapter:1, name:'高壓電弧網', boss:'風暴核心「磁暴女武神」',   theme:'arcgrid',
+    pal:['#0e1826','#17273d','#00e5ff'], obs:[[775,510,140,110],[390,330,95,95],[1185,720,95,95]] },
+  { id:4,  chapter:2, name:'焦骨祭壇',   boss:'骨龍霸主・尼德霍格',       theme:'bone',
+    pal:['#1a1613','#2c2520','#e7d7c1'], obs:[[510,500,115,120],[1055,500,115,120]] },
+  { id:5,  chapter:2, name:'深淵兵工廠', boss:'深紅屠夫「嗜血魔神」',     theme:'armory',
+    pal:['#18181f','#272733','#f59e0b'], obs:[[530,350,120,76],[1030,350,120,76],[530,730,120,76],[1030,730,120,76]] },
+  { id:6,  chapter:2, name:'極凍冷卻室', boss:'寒霜巫妖「霜骸領主」',     theme:'cryo',
+    pal:['#0f212e','#1a374a','#7ce8ff'], obs:[[780,350,120,82],[515,650,115,92],[1050,650,115,92]] },
+  { id:7,  chapter:2, name:'暗影監獄',   boss:'鏡像幻影・零度分身',       theme:'shadow',
+    pal:['#120e1c','#1f1830','#a855f7'], obs:[[480,430,112,112],[1088,430,112,112],[775,775,145,82]] },
+  { id:8,  chapter:3, name:'軌道砲陣地', boss:'殲星戰艦「虛空監察者」',   theme:'orbital',
+    pal:['#161b22','#232b36','#facc15'], obs:[[440,380,108,86],[1132,380,108,86],[780,740,132,80]] },
+  { id:9,  chapter:3, name:'血肉熔爐',   boss:'猩紅女皇・卡蜜拉',         theme:'flesh',
+    pal:['#240a0f','#381118','#f43f5e'], obs:[[470,490,96,116],[1114,490,96,116],[785,320,120,70],[785,780,120,70]] },
+  { id:10, chapter:3, name:'虛空裂隙',   boss:'煉獄大君「阿薩托斯・改」', theme:'void',
+    pal:['#0c081a','#171033','#c084fc'], obs:[[455,365,108,84],[1115,365,108,84],[455,740,108,84],[1115,740,108,84]] },
+  { id:11, chapter:3, name:'煉獄王座殿', boss:'創世機神・歐米茄零式',     theme:'throne',
+    pal:['#16070d','#290d16','#ffd000'], obs:[[470,415,112,96],[1098,415,112,96],[780,765,140,78]] }
 ];
 
 export const ENDLESS_ARENA = {
@@ -347,51 +431,59 @@ export const ENDLESS_ARENA = {
   obs: [[460,360,110,80],[1110,360,110,80],[460,720,110,80],[1110,720,110,80]]
 };
 
-// 3-Act 12-Room Hades-Style Zero-Downtime Campaign Structure (v6.7)
-export const CAMPAIGN_ROOMS = [
-  // Act 1: 外圍煉獄鋼廠 (Rooms 1-4)
-  { room: 1,  act: 1, actName: '外圍煉獄鋼廠', name: '標準殲滅戰 I',   type: 'combat',   waves: 2, waveSize: 6,  stageId: 0, track: 1, coreMult: 1.0, desc: '快速熱手與累積初期祝福' },
-  { room: 2,  act: 1, actName: '外圍煉獄鋼廠', name: '標準殲滅戰 II',  type: 'combat',   waves: 2, waveSize: 7,  stageId: 1, track: 3, coreMult: 1.0, desc: '鋼廠外圍清掃作戰' },
-  { room: 3,  act: 1, actName: '外圍煉獄鋼廠', name: '精英挑戰房',     type: 'elite',    waves: 2, waveSize: 6,  stageId: 2, track: 4, coreMult: 2.0, desc: '帶護盾精英怪，過關雙倍煉獄核心' },
-  { room: 4,  act: 1, actName: '外圍煉獄鋼廠', name: '幕底小王戰',     type: 'miniboss', waves: 1, waveSize: 1,  stageId: 0, track: 2, coreMult: 1.5, desc: '第一幕守關小王降臨' },
-  // Act 2: 熔岩核心爐 (Rooms 5-8)
-  { room: 5,  act: 2, actName: '熔岩核心爐',   name: '複合戰場 I',     type: 'mixed',    waves: 3, waveSize: 7,  stageId: 4, track: 4, coreMult: 1.2, desc: '近戰衝鋒＋遠程砲台＋熔岩油桶' },
-  { room: 6,  act: 2, actName: '熔岩核心爐',   name: '複合戰場 II',    type: 'mixed',    waves: 3, waveSize: 8,  stageId: 5, track: 5, coreMult: 1.2, desc: '高熱核心區交叉火力' },
-  { room: 7,  act: 2, actName: '熔岩核心爐',   name: '煉獄限時生存',   type: 'survival', waves: 3, waveSize: 8,  stageId: 6, track: 3, coreMult: 1.5, surviveSec: 45, rarity: 'rare', desc: '45 秒密集波次，撐過必得稀有祝福' },
-  { room: 8,  act: 2, actName: '熔岩核心爐',   name: '幕底中王戰',     type: 'midboss',  waves: 1, waveSize: 1,  stageId: 7, track: 2, coreMult: 2.0, desc: '破盾機制與彈幕技能中王' },
-  // Act 3: 深淵審判殿 (Rooms 9-12)
-  { room: 9,  act: 3, actName: '深淵審判殿',   name: '全兵種混戰 I',   type: 'chaos',    waves: 3, waveSize: 9,  stageId: 8, track: 5, coreMult: 1.4, desc: '全兵種高壓混戰測試流派強度' },
-  { room: 10, act: 3, actName: '深淵審判殿',   name: '全兵種混戰 II',  type: 'chaos',    waves: 3, waveSize: 10, stageId: 10, track: 4, coreMult: 1.5, desc: '審判殿前哨總攻' },
-  { room: 11, act: 3, actName: '深淵審判殿',   name: '黃金整備房',     type: 'rest',     waves: 0, waveSize: 0,  stageId: 9, track: 1, coreMult: 1.0, rarity: 'epic', desc: '回復 50% 血量與護盾，必出史詩祝福' },
-  { room: 12, act: 3, actName: '深淵審判殿',   name: '最終雙階段魔王', type: 'finalboss',waves: 1, waveSize: 1,  stageId: 11, track: 2, coreMult: 3.0, desc: '二階段狂暴變身，擊敗即通關結算' }
-];
+// 12 Stages x 3 Sub-Stages (36 Rooms total) — v6.8 Campaign Structure
+export const TOTAL_STAGES = 12;
+export const SUBSTAGES_PER_STAGE = 3;
 
-// Universal + Class-Exclusive Boon Draft Pool (v6.7)
+export const getSubstageMeta = (stageIdx, subIdx) => {
+  const sIdx = Math.max(0, Math.min(TOTAL_STAGES - 1, stageIdx | 0));
+  const sub = Math.max(1, Math.min(SUBSTAGES_PER_STAGE, subIdx | 0));
+  const st = STAGES[sIdx] || STAGES[0];
+  const baseTotal = Math.min(24, 14 + Math.floor(sIdx * 0.9) + (sub === 2 ? 2 : 0));
+  const waves = sub === 3 ? 1 : (baseTotal >= 19 ? 3 : 2);
+  const waveSize = sub === 3 ? 1 : Math.ceil(baseTotal / waves);
+  if (sub === 1) {
+    return { stageIdx: sIdx, subIdx: 1, act: st.chapter, actName: st.name, name: '標準殲滅', type: 'combat', waves, waveSize, totalEnemies: baseTotal, stageId: sIdx, track: (sIdx % 3 === 0 ? 1 : (sIdx % 3 === 1 ? 3 : 4)), coreMult: 1.0 + sIdx * 0.08 };
+  }
+  if (sub === 2) {
+    return { stageIdx: sIdx, subIdx: 2, act: st.chapter, actName: st.name, name: '精英高壓', type: 'elite', waves, waveSize, totalEnemies: baseTotal, stageId: sIdx, track: (sIdx % 2 === 0 ? 4 : 5), coreMult: 1.35 + sIdx * 0.1 };
+  }
+  return { stageIdx: sIdx, subIdx: 3, act: st.chapter, actName: st.name, name: `魔王戰：${st.boss}`, type: (sIdx === TOTAL_STAGES - 1 ? 'finalboss' : 'stageboss'), waves: 1, waveSize: 1, totalEnemies: 1, stageId: sIdx, track: 2, coreMult: 2.0 + sIdx * 0.15 };
+};
+
+// Legacy 12-room export retained for compatibility
+export const CAMPAIGN_ROOMS = Array.from({ length: 12 }, (_, i) => ({
+  room: i + 1,
+  ...getSubstageMeta(i, 1)
+}));
+
+// Universal + Class-Exclusive Boon Draft Pool (v6.8 — Balanced Values & Stacking Caps)
 export const RUNES = [
   // Class-Exclusive Boons: Ghost Sniper
-  { id:'ghost_pierce',        gold:true,  classId:'ghost',     rarity:'epic', ico:'🎯', name:'超貫穿電漿束',   desc:'【幽靈專屬】電漿狙擊彈貫穿目標數 +2！' },
-  { id:'ghost_fast_charge',   gold:true,  classId:'ghost',     rarity:'epic', ico:'⚡', name:'極速磁軌充能',   desc:'【幽靈專屬】充能重砲蓄力時間減半 (-50%)！' },
-  { id:'ghost_cluster_double',gold:true,  classId:'ghost',     rarity:'rare', ico:'💚', name:'倍增集束分裂',   desc:'【幽靈專屬】電漿集束手雷分裂子雷數量加倍 (3→6)！' },
+  { id:'ghost_pierce',         gold:true,  classId:'ghost',     rarity:'epic',   maxStacks: 2, ico:'🎯', name:'超貫穿電漿束',   desc:'【幽靈專屬】電漿狙擊彈貫穿目標數 +1（上限 +2）' },
+  { id:'ghost_fast_charge',    gold:true,  classId:'ghost',     rarity:'epic',   maxStacks: 3, ico:'⚡', name:'極速磁軌充能',   desc:'【幽靈專屬】充能重砲蓄力時間 -15%（上限 -35%）' },
+  { id:'ghost_cluster_double', gold:true,  classId:'ghost',     rarity:'rare',   maxStacks: 2, ico:'💚', name:'集束子彈增殖',   desc:'【幽靈專屬】電漿集束手雷分裂子雷 +1 顆' },
   // Class-Exclusive Boons: Inferno Berserker
-  { id:'berserker_wide_wave', gold:true,  classId:'berserker', rarity:'epic', ico:'🔥', name:'烈焰巨幅斬波',   desc:'【狂戰專屬】火焰斬擊波寬度 +40% 且附帶灼燒！' },
-  { id:'berserker_double_heal',gold:true, classId:'berserker', rarity:'epic', ico:'🩸', name:'嗜血狂宴翻倍',   desc:'【狂戰專屬】擊殺回血量翻倍（常規 16 / 燃燒 32 HP）！' },
-  { id:'berserker_lava_cdr',  gold:true,  classId:'berserker', rarity:'rare', ico:'🌋', name:'熔岩地雷連發',   desc:'【狂戰專屬】燃燒熔岩地雷冷卻時間大幅縮短 40%！' },
+  { id:'berserker_wide_wave',  gold:true,  classId:'berserker', rarity:'epic',   maxStacks: 3, ico:'🔥', name:'烈焰寬幅斬波',   desc:'【狂戰專屬】火焰斬擊波寬度 +12%（上限 +36%）' },
+  { id:'berserker_double_heal',gold:true,  classId:'berserker', rarity:'epic',   maxStacks: 3, ico:'🩸', name:'嗜血回復強化',   desc:'【狂戰專屬】擊殺回血量額外 +3 HP' },
+  { id:'berserker_lava_cdr',   gold:true,  classId:'berserker', rarity:'rare',   maxStacks: 3, ico:'🌋', name:'熔岩冷卻縮減',   desc:'【狂戰專屬】熔岩地雷與火系副武冷卻 -12%' },
   // Class-Exclusive Boons: Aegis Tactician
-  { id:'tactician_extra_drone',gold:true, classId:'tactician', rarity:'epic', ico:'🛸', name:'浮游機甲增援',   desc:'【戰術專屬】額外永久增援 +1 架浮游無人機並肩作戰！' },
-  { id:'tactician_chain_plus',gold:true,  classId:'tactician', rarity:'epic', ico:'⚡', name:'高壓連鎖雷錘',   desc:'【戰術專屬】雷電戰錘電弧連鎖彈跳目標 +2！' },
-  { id:'tactician_shield_45', gold:true,  classId:'tactician', rarity:'rare', ico:'🛡️', name:'絕對光能壁壘',   desc:'【戰術專屬】光能大盾正面減傷提升至 45%！' },
-  // Universal Boons
-  { id:'boon_crit',           gold:false, classId:null,        rarity:'rare', ico:'💥', name:'致命超頻',       desc:'暴擊率 +12%，且暴擊傷害倍率額外 +30%' },
-  { id:'boon_sub_cdr',        gold:false, classId:null,        rarity:'common', ico:'⏱️', name:'副武急速裝填', desc:'所有副武器冷卻時間縮減 20%' },
-  { id:'boon_ult_charge',     gold:false, classId:null,        rarity:'rare', ico:'☢️', name:'大絕充能核心',   desc:'大絕招冷卻與擊殺充能速度提升 +30%' },
-  { id:'boon_speed_dash',     gold:false, classId:null,        rarity:'common', ico:'💨', name:'推進疾行引擎', desc:'移動速度 +15%，且衝刺冷卻縮短 25%' },
-  { id:'boon_vitality',       gold:false, classId:null,        rarity:'common', ico:'🔰', name:'煉獄裝甲擴容', desc:'最大生命 +45、護盾上限 +35 並立即回復' },
-  // Classic Transformative Boons (retained for build variety)
-  { id:'dashMine',            gold:true,  classId:null,        rarity:'rare', ico:'💣', name:'衝刺爆破',       desc:'每次衝刺在原地留下一顆延時高爆核彈，炸飛追兵！' },
-  { id:'ricochet',            gold:true,  classId:null,        rarity:'epic', ico:'⚡', name:'彈幕彈射',       desc:'主武器命中敵人後，自動折射彈跳至附近最多 2 隻怪！' },
-  { id:'dmg',                 gold:false, classId:null,        rarity:'common', ico:'🔥', name:'火力強化',     desc:'所有武器與技能傷害 +22%' },
-  { id:'rof',                 gold:false, classId:null,        rarity:'common', ico:'⚙️', name:'射速超頻',     desc:'主武器射速 +25%，火力壓制更猛烈' },
-  { id:'shred',               gold:false, classId:null,        rarity:'common', ico:'🛡️', name:'破盾專家',     desc:'對魔王白色護盾破壞力 +45%' }
+  { id:'tactician_drone_rof',  gold:true,  classId:'tactician', rarity:'rare',   maxStacks: 3, ico:'🛸', name:'無人機射速超頻', desc:'【戰術專屬】浮游無人機射速 +12%' },
+  { id:'tactician_extra_drone',gold:true,  classId:'tactician', rarity:'epic',   maxStacks: 1, ico:'🛸', name:'浮游機甲增援',   desc:'【戰術專屬】額外增援 +1 架浮游無人機（上限 +1 架）' },
+  { id:'tactician_chain_plus', gold:true,  classId:'tactician', rarity:'epic',   maxStacks: 2, ico:'⚡', name:'高壓連鎖雷錘',   desc:'【戰術專屬】雷電戰錘連鎖彈跳目標 +1（上限 +2）' },
+  { id:'tactician_shield_45',  gold:true,  classId:'tactician', rarity:'rare',   maxStacks: 4, ico:'🛡️', name:'光能壁壘強化',   desc:'【戰術專屬】光能大盾正面減傷 +3%（總上限 42%）' },
+  // Universal Boons (Nerfed & Capped)
+  { id:'boon_crit',            gold:false, classId:null,        rarity:'rare',   maxStacks: 5, ico:'💥', name:'致命超頻',       desc:'暴擊率 +5%，暴擊傷害倍率 +12%' },
+  { id:'boon_sub_cdr',         gold:false, classId:null,        rarity:'common', maxStacks: 6, ico:'⏱️', name:'副武急速裝填',   desc:'所有副武器冷卻時間 -6%（上限 -35%）' },
+  { id:'boon_ult_charge',      gold:false, classId:null,        rarity:'rare',   maxStacks: 4, ico:'☢️', name:'大絕充能核心',   desc:'大絕招充能速度 +10%' },
+  { id:'boon_speed_dash',      gold:false, classId:null,        rarity:'common', maxStacks: 6, ico:'💨', name:'推進疾行引擎',   desc:'移動速度 +5%（上限 +30%）' },
+  { id:'boon_vitality',        gold:false, classId:null,        rarity:'common', maxStacks: 5, ico:'🔰', name:'煉獄裝甲擴容',   desc:'最大生命與護盾上限 +10% 並立即回復' },
+  // Classic Transformative Boons
+  { id:'dashMine',             gold:true,  classId:null,        rarity:'rare',   maxStacks: 1, ico:'💣', name:'衝刺爆破',       desc:'每次衝刺在原地留下一顆延時高爆核彈！' },
+  { id:'ricochet',             gold:true,  classId:null,        rarity:'epic',   maxStacks: 1, ico:'⚡', name:'彈幕彈射',       desc:'主武器命中敵人後，自動折射彈跳至附近 1 名敵人！' },
+  { id:'dmg',                  gold:false, classId:null,        rarity:'common', maxStacks: 5, ico:'🔥', name:'火力強化',       desc:'所有武器與技能傷害 +10%' },
+  { id:'rof',                  gold:false, classId:null,        rarity:'common', maxStacks: 4, ico:'⚙️', name:'射速超頻',       desc:'主武器射速 +10%' },
+  { id:'shred',                gold:false, classId:null,        rarity:'common', maxStacks: 4, ico:'🛡️', name:'破盾專家',       desc:'對魔王白色護盾破壞力 +18%' }
 ];
 
 // Core Permanent Upgrades (煉獄核心強化 — 5 Core Stats: HP, Attack, Cooldown, Move Speed, Emergency Shield)
@@ -467,6 +559,7 @@ export const createDefaultSave = () => {
       tactician: 'swarm_protocol'
     },
     difficulty: 0,
+    maxUnlockedStage: 1,
     cleared: {},
     upg: { tier: 0, dmg: 0, spd: 0, cdr: 0, crit: 0, aegis: 0 },
     endlessBestTime: 0,

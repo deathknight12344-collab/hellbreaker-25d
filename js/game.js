@@ -9,6 +9,9 @@ import {
   STAGES,
   ENDLESS_ARENA,
   CAMPAIGN_ROOMS,
+  TOTAL_STAGES,
+  SUBSTAGES_PER_STAGE,
+  getSubstageMeta,
   RUNES,
   ARMORY_DEFS,
   STYLE_TIERS,
@@ -45,7 +48,9 @@ import {
   drawEnemySprite,
   drawActEnvironmentWalls,
   drawActPillar,
-  drawGlowSprite
+  drawGlowSprite,
+  drawPlayerFootBars,
+  drawOffscreenArrows
 } from './vfx.js';
 import {
   createBossEntity,
@@ -309,12 +314,13 @@ const getAffixCoinBonus = () => INFERNO_AFFIXES.reduce((acc, a) => acc + (hasAff
 const saveRunState = () => {
   if (!player || state === 'hub' || state === 'result' || stageSettled) return;
   try {
-    const savedRoomIdx = roomPortal ? Math.min(CAMPAIGN_ROOMS.length - 1, roomPortal.nextRoomIdx) : roomIdx;
+    const savedRoomIdx = roomPortal ? Math.min(TOTAL_ROOMS - 1, roomPortal.nextRoomIdx) : roomIdx;
+    const savedMeta = getSubstageMeta(Math.floor(savedRoomIdx / SUBSTAGES_PER_STAGE), (savedRoomIdx % SUBSTAGES_PER_STAGE) + 1);
     const payload = {
       mode: gameMode,
-      stageIdx: stageObj ? stageObj.id : selStage,
+      stageIdx: savedMeta.stageIdx,
       roomIdx: savedRoomIdx,
-      act: (CAMPAIGN_ROOMS[savedRoomIdx] || CAMPAIGN_ROOMS[0]).act,
+      act: savedMeta.act,
       actKills,
       actQuota,
       stageCoins,
@@ -606,7 +612,10 @@ const startGame = (mode, idx = 0, restoredRun = null) => {
   Vfx.initAmbient(stageObj.theme, W, H);
 
   runRunes = restoredRun && restoredRun.runRunes ? { ...restoredRun.runRunes } : {};
-  roomIdx = restoredRun && Number.isFinite(restoredRun.roomIdx) ? Math.max(0, Math.min(CAMPAIGN_ROOMS.length - 1, restoredRun.roomIdx)) : 0;
+  const maxRooms = TOTAL_STAGES * SUBSTAGES_PER_STAGE;
+  roomIdx = restoredRun && Number.isFinite(restoredRun.roomIdx)
+    ? Math.max(0, Math.min(maxRooms - 1, restoredRun.roomIdx))
+    : Math.max(0, Math.min(TOTAL_STAGES - 1, idx | 0)) * SUBSTAGES_PER_STAGE;
   roomWave = 0; roomTotalWaves = 2; roomSurvivalTimer = 0; roomCleared = false;
   roomPortal = null; waveTelegraphs = [];
   emergencyShieldUsed = Boolean(restoredRun && restoredRun.emergencyShieldUsed);
@@ -675,8 +684,33 @@ const startGame = (mode, idx = 0, restoredRun = null) => {
   }
 };
 
-/* ==================== 4. SPAWNER, 12-ROOM FLOW & EPIC BOSS ==================== */
-const getCurrentRoom = () => CAMPAIGN_ROOMS[roomIdx] || CAMPAIGN_ROOMS[0];
+/* ==================== 4. SPAWNER, 12x3 STAGE FLOW & EPIC BOSS (v6.8) ==================== */
+const TOTAL_ROOMS = TOTAL_STAGES * SUBSTAGES_PER_STAGE;
+const getCurrentRoom = () => getSubstageMeta(Math.floor(roomIdx / SUBSTAGES_PER_STAGE), (roomIdx % SUBSTAGES_PER_STAGE) + 1);
+
+const isPointBlocked = (x, y, r = 28) => {
+  if (x < 95 || x > WORLD_W - 95 || y < 110 || y > WORLD_H - 95) return true;
+  for (const pl of pillars) {
+    if (x + r > pl.x - 10 && x - r < pl.x + pl.w + 10 && y + r > pl.y - 10 && y - r < pl.y + pl.h + 10) return true;
+  }
+  return false;
+};
+
+const findSafeSpawn = (baseX, baseY, r = 28) => {
+  let tx = Math.max(110, Math.min(WORLD_W - 110, baseX));
+  let ty = Math.max(130, Math.min(WORLD_H - 110, baseY));
+  if (!isPointBlocked(tx, ty, r)) return { x: tx, y: ty };
+  for (let ring = 1; ring <= 8; ring++) {
+    const rad = ring * 48;
+    for (let k = 0; k < 8; k++) {
+      const a = (Math.PI * 2 * k) / 8;
+      const cx = Math.max(110, Math.min(WORLD_W - 110, tx + Math.cos(a) * rad));
+      const cy = Math.max(130, Math.min(WORLD_H - 110, ty + Math.sin(a) * rad));
+      if (!isPointBlocked(cx, cy, r)) return { x: cx, y: cy };
+    }
+  }
+  return { x: WORLD_W / 2, y: WORLD_H / 2 };
+};
 
 const updateActLabel = () => {
   if (gameMode === 'endless') {
@@ -685,7 +719,7 @@ const updateActLabel = () => {
     document.getElementById('actTxt').textContent = `魔王直通 ｜ ${stageObj.boss}`;
   } else {
     const rm = getCurrentRoom();
-    document.getElementById('actTxt').textContent = `第 ${rm.act} 幕 - 第 ${rm.room}/12 房｜${rm.name}`;
+    document.getElementById('actTxt').textContent = `第 ${rm.stageIdx + 1}/${TOTAL_STAGES} 大關 - 第 ${rm.subIdx}/${SUBSTAGES_PER_STAGE} 小關`;
   }
 };
 
@@ -694,13 +728,9 @@ const pickRoomEnemyTypes = (rm, count) => {
   for (let i = 0; i < count; i++) {
     const r = Math.random();
     if (rm.type === 'elite') {
-      types.push(i < 2 ? 'shield' : (r < 0.45 ? 'artillery' : 'swarmer'));
-    } else if (rm.type === 'mixed') {
-      types.push(r < 0.38 ? 'artillery' : (r < 0.68 ? 'bomber' : 'swarmer'));
-    } else if (rm.type === 'survival' || rm.type === 'chaos') {
-      types.push(r < 0.22 ? 'shield' : (r < 0.48 ? 'artillery' : (r < 0.72 ? 'bomber' : 'swarmer')));
+      types.push(i < 2 ? 'shield' : (r < 0.45 ? 'artillery' : (r < 0.7 ? 'bomber' : 'swarmer')));
     } else {
-      types.push(r < 0.20 ? 'artillery' : (r < 0.35 ? 'bomber' : 'swarmer'));
+      types.push(r < 0.25 ? 'artillery' : (r < 0.45 ? 'bomber' : 'swarmer'));
     }
   }
   return types;
@@ -708,20 +738,19 @@ const pickRoomEnemyTypes = (rm, count) => {
 
 const scheduleNextWaveTelegraph = () => {
   const rm = getCurrentRoom();
-  const baseCount = hasAffix('doubleHorde') ? Math.min(12, Math.round((rm.waveSize || 6) * 1.5)) : (rm.waveSize || 6);
+  const baseCount = hasAffix('doubleHorde') ? Math.min(14, Math.round((rm.waveSize || 7) * 1.4)) : (rm.waveSize || 7);
   const clusters = 2;
-  const perCluster = Math.max(2, Math.ceil(baseCount / clusters));
+  const perCluster = Math.max(3, Math.ceil(baseCount / clusters));
   for (let c = 0; c < clusters; c++) {
     const ang = (Math.PI * 2 * c) / clusters + Math.random() * 1.1;
-    const dist = 280 + Math.random() * 180;
-    const tx = Math.max(120, Math.min(WORLD_W - 120, player.x + Math.cos(ang) * dist));
-    const ty = Math.max(140, Math.min(WORLD_H - 120, player.y + Math.sin(ang) * dist));
+    const dist = 260 + Math.random() * 180;
+    const safe = findSafeSpawn(player.x + Math.cos(ang) * dist, player.y + Math.sin(ang) * dist, 36);
     waveTelegraphs.push({
-      x: tx,
-      y: ty,
+      x: safe.x,
+      y: safe.y,
       r: 56,
-      timer: 1.15,
-      maxTimer: 1.15,
+      timer: 1.05,
+      maxTimer: 1.05,
       types: pickRoomEnemyTypes(rm, perCluster)
     });
   }
@@ -729,17 +758,18 @@ const scheduleNextWaveTelegraph = () => {
 };
 
 const openNextRoomPortal = () => {
-  if (roomIdx >= CAMPAIGN_ROOMS.length - 1) return;
+  if (roomIdx >= TOTAL_ROOMS - 1) return;
+  const safePortal = findSafeSpawn(WORLD_W / 2, 165, 58);
   roomPortal = {
-    x: WORLD_W / 2,
-    y: 155,
+    x: safePortal.x,
+    y: safePortal.y,
     r: 58,
     nextRoomIdx: roomIdx + 1,
     pulse: 0
   };
   saveRunState();
-  const nextRm = CAMPAIGN_ROOMS[roomIdx + 1];
-  showBanner(`🌀 傳送門已開啟！前往第 ${nextRm.act} 幕 - 第 ${nextRm.room}/12 房【${nextRm.name}】`, 3.5);
+  const nextRm = getSubstageMeta(Math.floor((roomIdx + 1) / SUBSTAGES_PER_STAGE), ((roomIdx + 1) % SUBSTAGES_PER_STAGE) + 1);
+  showBanner(`🌀 傳送門開啟！前往第 ${nextRm.stageIdx + 1}/${TOTAL_STAGES} 大關 - 第 ${nextRm.subIdx}/3 小關`, 1.2);
 };
 
 const onRoomCleared = () => {
@@ -747,22 +777,40 @@ const onRoomCleared = () => {
   roomCleared = true;
   waveTelegraphs = [];
   const rm = getCurrentRoom();
-  const coreReward = Math.round((35 + roomIdx * 12) * (rm.coreMult || 1));
+  const coreReward = Math.round((35 + rm.stageIdx * 14 + rm.subIdx * 10) * (rm.coreMult || 1));
   stageCoins += coreReward;
   AudioSys.sfx('coin');
-  if (roomIdx >= CAMPAIGN_ROOMS.length - 1) {
-    finishStage(true);
+
+  if (rm.subIdx === SUBSTAGES_PER_STAGE) {
+    // Stage Boss defeated: heal 35% HP + full shield, unlock next stage permanently
+    const healHp = Math.round(player.maxHp * 0.35);
+    player.hp = Math.min(player.maxHp, player.hp + healHp);
+    if (player.maxShield > 0) player.shield = player.maxShield;
+    save.cleared[rm.stageIdx] = true;
+    const nextUnlock = Math.min(TOTAL_STAGES, rm.stageIdx + 2);
+    if (nextUnlock > (save.maxUnlockedStage || 1)) {
+      save.maxUnlockedStage = nextUnlock;
+    }
+    saveNow();
+    Vfx.addShockwave(player.x, player.y, 130, '#4ade80', { lineWidth: 4, life: 0.4 });
+    if (roomIdx >= TOTAL_ROOMS - 1) {
+      finishStage(true);
+      return;
+    }
+    showBanner(`👑 第 ${rm.stageIdx + 1} 大關魔王討伐！回復 35% 生命與滿護盾`, 1.2);
+    openNextRoomPortal();
     return;
   }
+
   openRuneChoice({
-    forcedRarity: rm.rarity || null,
-    roomTitle: `第 ${rm.act} 幕 - 第 ${rm.room}/12 房清空！獲得 🪙${coreReward} 煉獄核心`,
+    forcedRarity: rm.subIdx === 2 ? 'rare' : null,
+    roomTitle: `第 ${rm.stageIdx + 1}/${TOTAL_STAGES} 大關 - 第 ${rm.subIdx}/3 小關清空！獲得 🪙${coreReward}`,
     onPicked: () => openNextRoomPortal()
   });
 };
 
 const enterRoom = (idx, isRestored = false) => {
-  roomIdx = Math.max(0, Math.min(CAMPAIGN_ROOMS.length - 1, idx));
+  roomIdx = Math.max(0, Math.min(TOTAL_ROOMS - 1, idx));
   const rm = getCurrentRoom();
   act = rm.act;
   stageObj = STAGES[rm.stageId] || STAGES[0];
@@ -774,11 +822,11 @@ const enterRoom = (idx, isRestored = false) => {
   roomCleared = false;
   roomWave = 0;
   roomTotalWaves = rm.waves || 0;
-  roomSurvivalTimer = rm.type === 'survival' ? (rm.surviveSec || 45) : 0;
+  roomSurvivalTimer = 0;
 
-  // Position player at bottom-center entrance of the compact arena
-  player.x = WORLD_W / 2;
-  player.y = WORLD_H - 220;
+  const safeStart = findSafeSpawn(WORLD_W / 2, WORLD_H - 220, 26);
+  player.x = safeStart.x;
+  player.y = safeStart.y;
   cam.x = Math.max(0, Math.min(WORLD_W - W, player.x - W / 2));
   cam.y = Math.max(0, Math.min(WORLD_H - H, player.y - H / 2));
 
@@ -788,56 +836,29 @@ const enterRoom = (idx, isRestored = false) => {
   AudioSys.setTempoBoost(1.0);
   AudioSys.setTrack(rm.track || 1);
 
-  if (rm.type === 'mixed') {
-    spawnBarrel(); spawnBarrel(); spawnBarrel();
+  if (rm.subIdx === 2) {
+    spawnBarrel(); spawnBarrel();
   }
   saveRunState();
 
-  if (rm.type === 'rest') {
-    // Room 11: Golden Sanctuary — heal 50% HP & Shield + guaranteed Epic Boon
-    const healHp = Math.round(player.maxHp * 0.5);
-    player.hp = Math.min(player.maxHp, player.hp + healHp);
-    if (player.maxShield > 0) {
-      player.shield = Math.min(player.maxShield, player.shield + Math.round(player.maxShield * 0.5));
-    }
-    Vfx.addShockwave(player.x, player.y, 130, '#ffd000', { lineWidth: 5, life: 0.45 });
-    showBanner(`✨ 第 11/12 房黃金整備：回復 50% 生命與護盾，必出史詩祝福！`, 3.5);
-    roomCleared = true;
-    openRuneChoice({
-      forcedRarity: 'epic',
-      roomTitle: '✨ 黃金整備房：史詩祝福覺醒（三選一）',
-      onPicked: () => openNextRoomPortal()
-    });
-    return;
-  }
-
-  if (rm.type === 'miniboss') {
+  if (rm.subIdx === SUBSTAGES_PER_STAGE || rm.type === 'stageboss' || rm.type === 'finalboss') {
     roomWave = 1;
-    AudioSys.sfx('siren');
-    spawnEnemy('miniboss');
-    showBanner(`⚠️ 第 ${rm.act} 幕守關小王降臨！`, 3.2);
-    return;
-  }
-
-  if (rm.type === 'midboss' || rm.type === 'finalboss') {
-    roomWave = 1;
-    bossWarnTimer = 1.6;
-    document.getElementById('bossWarnTitle').textContent = rm.type === 'finalboss' ? '⚠ 最終雙階段大魔王 ⚠' : '⚠ 幕底中王降臨 ⚠';
+    bossWarnTimer = 1.4;
+    document.getElementById('bossWarnTitle').textContent = rm.type === 'finalboss' ? '⚠ 終焉王座魔王 ⚠' : `⚠ 第 ${rm.stageIdx + 1} 大關魔王 ⚠`;
     document.getElementById('bossWarnSub').textContent = `${stageObj.boss} 正在降臨！`;
     document.getElementById('bossWarning').classList.remove('hidden');
     AudioSys.sfx('siren');
     return;
   }
 
-  // Standard / Elite / Mixed / Survival / Chaos combat room
+  // Sub-stage 1/3 (Standard) or 2/3 (Elite)
   scheduleNextWaveTelegraph();
-  // Spawn first wave immediately (reduce initial telegraph to 0.35s for zero downtime)
   for (const wt of waveTelegraphs) wt.timer = 0.35;
   showBanner(
     isRestored
-      ? `▶ 已恢復進度：第 ${rm.act} 幕 - 第 ${rm.room}/12 房【${rm.name}】`
-      : `⚔️ 第 ${rm.act} 幕 - 第 ${rm.room}/12 房【${rm.name}】`,
-    2.8
+      ? `▶ 恢復：第 ${rm.stageIdx + 1}/${TOTAL_STAGES} 大關 - 第 ${rm.subIdx}/3 小關【${rm.actName}】`
+      : `⚔️ 第 ${rm.stageIdx + 1}/${TOTAL_STAGES} 大關 - 第 ${rm.subIdx}/3 小關【${rm.actName}】`,
+    1.2
   );
 };
 
@@ -1389,10 +1410,116 @@ const executeSubweapon = (subId, slotTag = 'sub1') => {
       }
     }
     if (compat && player.maxShield > 0) {
-      const rec = Math.round(player.maxShield * 0.15);
+      const rec = Math.round(player.maxShield * 0.10);
       player.shield = Math.min(player.maxShield, player.shield + rec);
-      Vfx.addText(player.x, player.y - 36, `❄️ +${rec} 護盾 & 凍結 2.3s!`, '#7ce8ff', 14, 'freeze');
+      Vfx.addText(player.x, player.y - 36, `❄️ +${rec} 護盾 & 凍結!`, '#7ce8ff', 14, 'freeze');
     }
+    return;
+  }
+
+  if (subId === 'emp_pulse') {
+    const r = 240;
+    const dmg = 95 * getDmgMult();
+    const shredMult = compat ? 2.45 : 2.1;
+    Vfx.addShockwave(player.x, player.y, r, '#60a5fa', { lineWidth: 5, life: 0.35 });
+    for (const e of enemies) {
+      if (e.dying || e._killed) continue;
+      if (Math.hypot(e.x - player.x, e.y - player.y) <= r + e.r) {
+        if (e.type !== 'boss') e.stun = Math.max(e.stun || 0, 1.2);
+        damageEnemy(e, dmg, -1, slotTag, shredMult, e.x, e.y, 'volt');
+      }
+    }
+    return;
+  }
+
+  if (subId === 'ricochet_disc') {
+    const dmg = 88 * getDmgMult();
+    const maxBounces = compat ? 5 : 4;
+    let curX = player.x, curY = player.y;
+    const hitSet = new Set();
+    for (let step = 0; step < maxBounces; step++) {
+      let best = null, bd = 460;
+      for (const e of enemies) {
+        if (e.dying || e._killed || hitSet.has(e)) continue;
+        const d = Math.hypot(e.x - curX, e.y - curY);
+        if (d < bd) { bd = d; best = e; }
+      }
+      if (!best) break;
+      hitSet.add(best);
+      Vfx.addBeam(curX, curY - 10, best.x, best.y - 10, '#34d399', 6, 0.22);
+      damageEnemy(best, dmg, -1, slotTag, 1.5, best.x, best.y, 'toxic');
+      curX = best.x; curY = best.y;
+    }
+    if (hitSet.size === 0) {
+      Vfx.addBeam(player.x, player.y - 10, player.x + Math.cos(player.ang) * 320, player.y - 10 + Math.sin(player.ang) * 320, '#34d399', 6, 0.18);
+    }
+    return;
+  }
+
+  if (subId === 'shockwave_slam') {
+    const r = 215;
+    const dmg = 110 * getDmgMult();
+    Vfx.addShockwave(player.x, player.y, r, '#f97316', { lineWidth: 6, life: 0.34 });
+    Vfx.addShake(8);
+    for (const e of enemies) {
+      if (e.dying || e._killed) continue;
+      const d = Math.hypot(e.x - player.x, e.y - player.y);
+      if (d <= r + e.r) {
+        if (e.type !== 'boss') {
+          const ka = Math.atan2(e.y - player.y, e.x - player.x);
+          moveWithWallSlide(e, Math.cos(ka) * 140, Math.sin(ka) * 140);
+        }
+        if (compat) e.burn = Math.max(e.burn || 0, 3.0);
+        damageEnemy(e, dmg, -1, slotTag, 1.6, e.x, e.y, 'fire');
+      }
+    }
+    return;
+  }
+
+  if (subId === 'sawblade_orbit') {
+    const dur = compat ? 5.0 : 4.0;
+    const dmg = 52 * getDmgMult();
+    Vfx.addShockwave(player.x, player.y, 130, '#fb7185', { lineWidth: 4, life: 0.3 });
+    // Immediate radial sawblade sweep + lingering lava/blade ring zone around player
+    zones.push({ x: player.x, y: player.y, r: 125, life: dur, maxLife: dur, dps: dmg * 1.4, tick: 0, col: '#fb7185', followPlayer: true });
+    for (const e of enemies) {
+      if (e.dying || e._killed) continue;
+      if (Math.hypot(e.x - player.x, e.y - player.y) <= 135 + e.r) {
+        damageEnemy(e, dmg, -1, slotTag, 1.4, e.x, e.y, 'fire');
+      }
+    }
+    return;
+  }
+
+  if (subId === 'aegis_drone') {
+    const clearR = 230;
+    for (let i = eBullets.length - 1; i >= 0; i--) {
+      const b = eBullets[i];
+      if (Math.hypot(b.x - player.x, b.y - player.y) <= clearR) {
+        eBullets.splice(i, 1);
+      }
+    }
+    const baseRec = player.maxShield > 0 ? Math.round(player.maxShield * (compat ? 0.34 : 0.25)) : Math.round(player.maxHp * 0.12);
+    if (player.maxShield > 0) {
+      player.shield = Math.min(player.maxShield, player.shield + baseRec);
+      Vfx.addText(player.x, player.y - 36, `🐝 +${baseRec} 護盾 & 清彈!`, '#38bdf8', 14, 'heal');
+    } else {
+      player.hp = Math.min(player.maxHp, player.hp + baseRec);
+      Vfx.addText(player.x, player.y - 36, `🐝 +${baseRec} HP & 清彈!`, '#4ade80', 14, 'heal');
+    }
+    Vfx.addShockwave(player.x, player.y, clearR, '#38bdf8', { lineWidth: 4.5, life: 0.35 });
+    return;
+  }
+
+  if (subId === 'arc_pylon') {
+    const tx = Math.max(100, Math.min(WORLD_W - 100, player.x + Math.cos(player.ang) * 95));
+    const ty = Math.max(120, Math.min(WORLD_H - 100, player.y + Math.sin(player.ang) * 95));
+    turrets.push({
+      x: tx, y: ty, life: 7.0, maxLife: 7.0, cd: 0.15, ang: player.ang,
+      synergy: compat, isArcPylon: true, chainCount: compat ? 4 : 3
+    });
+    Vfx.addShockwave(tx, ty, 78, '#a855f7', { lineWidth: 3.5, life: 0.28 });
+    return;
   }
 };
 
@@ -1868,7 +1995,7 @@ const killEnemy = (e, src) => {
       for (let k = 0; k < 3; k++) pickups.push({ x: e.x + (Math.random() - 0.5) * 70, y: e.y + (Math.random() - 0.5) * 70, type: 'hp', val: 30, life: 15 });
       showBanner(`🔥 無盡魔王討伐成功！獲得惡魔符文三選一！`, 3.5);
       AudioSys.setTrack(3); openRuneChoice();
-    } else if (!bossRushMode && roomIdx < CAMPAIGN_ROOMS.length - 1) {
+    } else if (!bossRushMode && roomIdx < TOTAL_ROOMS - 1) {
       bossKillLocked = false;
       onRoomCleared();
     } else {
@@ -1931,6 +2058,7 @@ const destroySupplyCrate = (idx) => {
 
 const hitPlayer = (dmg, srcX = null, srcY = null) => {
   if (bossKillSeq || bossKillLocked || stageSettled || state !== 'play') return;
+  if (player.invuln > 0) return;
   const cls = getPlayerClass();
 
   // Resolve attacker world position for Tactician frontal shield block & directional hit indicator
@@ -2386,7 +2514,7 @@ const update = (rawDt) => {
         }
       } else if (rm.waves > 0) {
         // Zero-downtime wave telegraph: when <= 2 enemies remain, telegraph next wave immediately!
-        if (aliveEnemies <= 2 && roomWave < roomTotalWaves && waveTelegraphs.length === 0) {
+        if (aliveEnemies <= 4 && roomWave < roomTotalWaves && waveTelegraphs.length === 0) {
           scheduleNextWaveTelegraph();
         }
         if (aliveEnemies === 0 && roomWave >= roomTotalWaves && waveTelegraphs.length === 0 && bossWarnTimer <= 0) {
@@ -3511,7 +3639,7 @@ const updateHUD = () => {
     const rm = getCurrentRoom();
     const extra = rm.type === 'survival' && !roomCleared ? ` ｜ ⏳ ${Math.ceil(roomSurvivalTimer)}s` : (roomPortal ? ' ｜ 🌀 進入傳送門' : '');
     document.getElementById('subTxt').textContent = `${fmtTime(runTime)} ｜ 🪙 ${stageCoins}${extra}`;
-    document.getElementById('actProgFill').style.width = Math.min(100, ((roomIdx + 1) / CAMPAIGN_ROOMS.length) * 100) + '%';
+    document.getElementById('actProgFill').style.width = Math.min(100, ((roomIdx + 1) / TOTAL_ROOMS) * 100) + '%';
   }
 
   const st = getStyle();
@@ -3700,12 +3828,17 @@ const drawTacticianDrone = (d) => {
 
 const drawSlayer = (p) => {
   const cls = getClassById(p.classId || save.playerClass);
+  const blinking = (p.invuln || 0) > 0 && Math.sin(runTime * 42) > 0;
+  ctx.save();
+  if (blinking) ctx.globalAlpha = 0.45;
   drawPlayerMech(ctx, p, {
     classId: cls.id,
     armorTier: save.upg.tier,
     weaponCol: cls.primary.col,
     runTime
   });
+  ctx.restore();
+  drawPlayerFootBars(ctx, p);
 };
 
 const drawEnemy = (e) => {
@@ -3880,25 +4013,6 @@ const render = () => {
   for (const b of bullets) {
     ctx.fillStyle = b.col; ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r); ctx.fill();
   }
-  for (const b of eBullets) {
-    if (b.shape === 'bat') {
-      ctx.save();
-      ctx.translate(b.x, b.y - 10);
-      ctx.rotate(Math.atan2(b.vy, b.vx));
-      ctx.fillStyle = b.col;
-      ctx.beginPath();
-      ctx.moveTo(b.r * 1.2, 0); ctx.lineTo(-b.r * 0.4, -b.r * 1.35); ctx.lineTo(-b.r * 0.1, 0); ctx.lineTo(-b.r * 0.4, b.r * 1.35);
-      ctx.closePath(); ctx.fill();
-      ctx.restore();
-    } else if (b.lifesteal) {
-      ctx.fillStyle = b.col;
-      ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r + Math.sin(runTime * 16) * 1.5); ctx.fill();
-      ctx.fillStyle = '#ffe4e6';
-      ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r * 0.45); ctx.fill();
-    } else {
-      ctx.fillStyle = b.col; ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r); ctx.fill();
-    }
-  }
 
   // Dynamic Additive Lighting Layer (lighter blend mode) + Expanding Shockwaves
   const highLighting = !save.settings || save.settings.dynamicLighting !== false;
@@ -3910,6 +4024,31 @@ const render = () => {
     });
   }
   Vfx.renderShockwaves(ctx);
+
+  // Top-Layer High-Contrast Enemy Bullets (magenta/crimson outer rim + pure white bright core)
+  for (const b of eBullets) {
+    const br = Math.max(4.5, b.r || 6);
+    if (b.shape === 'bat') {
+      ctx.save();
+      ctx.translate(b.x, b.y - 10);
+      ctx.rotate(Math.atan2(b.vy, b.vx));
+      ctx.fillStyle = '#ff0066';
+      ctx.beginPath();
+      ctx.moveTo(br * 1.35, 0); ctx.lineTo(-br * 0.45, -br * 1.45); ctx.lineTo(-br * 0.1, 0); ctx.lineTo(-br * 0.45, br * 1.45);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); safeArc(ctx, 0, 0, br * 0.42); ctx.fill();
+      ctx.restore();
+    } else {
+      ctx.fillStyle = '#e11d48';
+      ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, br + 2.2); ctx.fill();
+      ctx.strokeStyle = '#ff007f';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, Math.max(2.4, br * 0.52)); ctx.fill();
+    }
+  }
 
   // Class Tactical Aim Reticle & Converging Charge Ring (in world space ahead of player)
   const reticleDist = player.classId === 'ghost' ? 145 : (player.classId === 'berserker' ? 115 : 120);
@@ -3925,25 +4064,11 @@ const render = () => {
   }
   Vfx.renderScreenFx(ctx, W, H);
 
-  // Directional Hit Indicator Arcs around player screen center (helps mobile players turn toward off-screen attackers)
+  // Directional Hit Indicator Arcs around player screen center
   Vfx.renderHitIndicators(ctx, player.x - cam.x, player.y - 10 - cam.y, 74);
 
-  // First-person lower-edge gauntlet & signature weapon palette alignment
-  drawFirstPersonWeaponOverlay(ctx, W, H, player, runTime);
-
-  // Off-screen Directional Arrow
-  const arrowTarget = activeEvent ? (activeEvent.type === 'golden' ? enemies.find(e => e.type === 'golden') : activeEvent) : enemies.find(e => !e.dying);
-  if (arrowTarget) {
-    const sx = arrowTarget.x - cam.x, sy = arrowTarget.y - cam.y;
-    if (sx < 24 || sx > W - 24 || sy < 24 || sy > H - 24) {
-      const ang = Math.atan2(sy - H / 2, sx - W / 2);
-      const ax = W / 2 + Math.cos(ang) * Math.min(W, H) * 0.38, ay = H / 2 + Math.sin(ang) * Math.min(W, H) * 0.38;
-      ctx.save(); ctx.translate(ax, ay); ctx.rotate(ang);
-      ctx.fillStyle = activeEvent ? '#ffe600' : '#ff4d4d';
-      ctx.beginPath(); ctx.moveTo(15, 0); ctx.lineTo(-9, -9); ctx.lineTo(-9, 9); ctx.fill();
-      ctx.restore();
-    }
-  }
+  // Off-screen Red Enemy Arrows & Gold Portal Arrow
+  drawOffscreenArrows(ctx, W, H, cam.x + W * 0.5, cam.y + H * 0.5, 1, enemies, roomPortal ? { ...roomPortal, active: true } : null);
 
   // Floating Left Virtual Joystick Visual
   if (joy.active) {
@@ -4284,14 +4409,17 @@ const renderStep3Loadout = () => {
   // Compact 12-stage selector
   const stageRow = document.getElementById('stageSelectRow');
   if (stageRow) {
+    const maxUnlocked = Math.max(1, Math.min(TOTAL_STAGES, save.maxUnlockedStage || 1));
+    if (selStage >= maxUnlocked) selStage = maxUnlocked - 1;
     stageRow.classList.toggle('hidden', selectedMode === 'endless');
     stageRow.innerHTML = STAGES.map(s => {
+      const unlocked = (s.id + 1) <= maxUnlocked;
       const cleared = Boolean(save.cleared && save.cleared[s.id]);
-      return `<button class="stage-pill ${s.id === selStage ? 'sel' : ''} ${cleared ? 'cleared' : ''}" data-stage-id="${s.id}">
-        ${String(s.id + 1).padStart(2, '0')} ${s.name}${cleared ? ' ✓' : ''}
+      return `<button class="stage-pill ${s.id === selStage ? 'sel' : ''} ${cleared ? 'cleared' : ''} ${unlocked ? '' : 'locked'}" data-stage-id="${s.id}" ${unlocked ? '' : 'disabled'}>
+        ${unlocked ? '' : '🔒 '}${String(s.id + 1).padStart(2, '0')} ${s.name}${cleared ? ' ✓' : ''}
       </button>`;
     }).join('');
-    stageRow.querySelectorAll('.stage-pill').forEach(btn => btn.onclick = () => {
+    stageRow.querySelectorAll('.stage-pill:not([disabled])').forEach(btn => btn.onclick = () => {
       selStage = +btn.dataset.stageId;
       renderStep3Loadout();
     });
@@ -4318,7 +4446,7 @@ const renderStep4Summary = () => {
         <div>
           <div style="font-size:18px;font-weight:900;color:#fff">${cls.ico} ${cls.name} <span class="cs-role" style="background:${cls.col};margin-left:6px">${cls.role}</span></div>
           <div style="font-size:12px;color:#ffe082;font-weight:800;margin-top:3px">🔒 固定主武器：${cls.primary.name}</div>
-          <div style="font-size:11px;color:#d6cac4;margin-top:2px">出擊戰區：<b>${st.name}</b>${selectedMode === 'campaign' ? `（BOSS：${st.boss}）` : ''} ｜ ${diffTxt}${bossRushMode && selectedMode === 'campaign' ? ' ｜ ⚡ 魔王直通' : ''}</div>
+          <div style="font-size:11px;color:#d6cac4;margin-top:2px">起始大關：<b>第 ${st.id + 1}/${TOTAL_STAGES} 大關 ${st.name}</b>${selectedMode === 'campaign' ? `（BOSS：${st.boss}）` : ''} ｜ ${diffTxt}${bossRushMode && selectedMode === 'campaign' ? ' ｜ ⚡ 魔王直通' : ''}</div>
         </div>
       </div>
       <div class="deploy-grid">
@@ -4381,10 +4509,11 @@ const renderHub = () => {
     contBtn.disabled = !savedRun;
     if (savedRun) {
       const rCls = getClassById(savedRun.playerClass);
-      const rRm = CAMPAIGN_ROOMS[savedRun.roomIdx || 0] || CAMPAIGN_ROOMS[0];
+      const rIdx = Math.max(0, Math.min(TOTAL_ROOMS - 1, savedRun.roomIdx || 0));
+      const rMeta = getSubstageMeta(Math.floor(rIdx / SUBSTAGES_PER_STAGE), (rIdx % SUBSTAGES_PER_STAGE) + 1);
       contHint.textContent = savedRun.mode === 'endless'
         ? `${rCls.name}｜無盡煉獄 波次 ${savedRun.endlessWave || 0}`
-        : `${rCls.name}｜第 ${rRm.act} 幕 - 第 ${rRm.room}/12 房`;
+        : `${rCls.name}｜第 ${rMeta.stageIdx + 1}/${TOTAL_STAGES} 大關 - 第 ${rMeta.subIdx}/3 小關`;
     } else {
       contHint.textContent = '尚無進行中單局存檔';
     }
@@ -4543,13 +4672,25 @@ document.getElementById('btnMute').onclick = toggleMute;
 document.getElementById('btnHubMute').onclick = toggleMute;
 document.getElementById('btnAuto').onclick = (e) => {
   autoFire = !autoFire;
-  e.target.textContent = autoFire ? '自動開火:開' : '自動開火:關';
+  e.target.textContent = autoFire ? '⚡自動' : '✋手動';
   e.target.classList.toggle('on', autoFire);
 };
 document.getElementById('btnPause').onclick = () => {
   if (state === 'play') openPauseModal();
   else if (state === 'pause') closePauseModal();
 };
+const btnPauseFs = document.getElementById('btnPauseFullscreen');
+if (btnPauseFs) {
+  btnPauseFs.onclick = () => {
+    try {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen();
+      } else if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen();
+      }
+    } catch (_) {}
+  };
+}
 
 // ==================== STRICT MULTI-TOUCH ISOLATION (Touch.identifier) ====================
 // 1. Left Half-Screen Dynamic Virtual Joystick (#joyZone)
@@ -4597,7 +4738,7 @@ const releaseJoy = (e) => {
 joyZone.addEventListener('touchend', releaseJoy, { passive: false });
 joyZone.addEventListener('touchcancel', releaseJoy, { passive: false });
 
-// 2. Right Half-Screen Blank Area View/Aim Swipe (#lookZone — strictly isolated from #ctrlRight skill buttons)
+// 2. Right Half-Screen Blank Area Top-Down Twin-Stick 360° Aim & Fire (#lookZone)
 const lookZone = document.getElementById('lookZone');
 lookZone.addEventListener('touchstart', (e) => {
   if (e.target !== lookZone) return;
@@ -4607,9 +4748,12 @@ lookZone.addEventListener('touchstart', (e) => {
   if (!t) return;
   lookTouch.active = true;
   lookTouch.id = t.identifier;
+  lookTouch.startX = t.clientX;
+  lookTouch.startY = t.clientY;
   lookTouch.lastX = t.clientX;
   lookTouch.lastY = t.clientY;
-  lookTouch.manualTimer = 1.8;
+  lookTouch.manualTimer = 1.6;
+  firing = true;
 }, { passive: false });
 
 lookZone.addEventListener('touchmove', (e) => {
@@ -4617,12 +4761,15 @@ lookZone.addEventListener('touchmove', (e) => {
   if (lookTouch.id === null || !player) return;
   for (const t of e.changedTouches) {
     if (t.identifier === lookTouch.id) {
-      const dx = t.clientX - lookTouch.lastX;
+      const dx = t.clientX - (lookTouch.startX ?? lookTouch.lastX);
+      const dy = t.clientY - (lookTouch.startY ?? lookTouch.lastY);
       lookTouch.lastX = t.clientX;
       lookTouch.lastY = t.clientY;
-      const sens = (save.settings && Number.isFinite(save.settings.joySensitivity)) ? save.settings.joySensitivity : 1.0;
-      player.ang += dx * 0.0085 * sens;
-      lookTouch.manualTimer = 1.8;
+      if (Math.hypot(dx, dy) > 6) {
+        player.ang = Math.atan2(dy, dx);
+      }
+      lookTouch.manualTimer = 1.6;
+      firing = true;
       break;
     }
   }
@@ -4634,6 +4781,7 @@ const releaseLook = (e) => {
     if (t.identifier === lookTouch.id) {
       lookTouch.active = false;
       lookTouch.id = null;
+      firing = false;
       break;
     }
   }

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>HELLBREAKER 2.5D：煉獄獵殺 v6.7</title>
+<title>HELLBREAKER 2.5D：煉獄獵殺 v6.8</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2307050a'/%3E%3Cpath d='M32 8L50 26L42 56H22L14 26Z' fill='%23ff2a1f' stroke='%23ffd000' stroke-width='4'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="./css/style.css">
 </head>
@@ -12,7 +12,7 @@
 
 <!-- In-Game HUD -->
 <div id="hud" class="hidden">
-  <!-- Strictly Isolated Multi-Touch Zones (Left: Dynamic Move Joystick, Right Blank: Aim/View Swipe) -->
+  <!-- Strictly Isolated Multi-Touch Zones (Left: Dynamic Move Joystick, Right Blank: Twin-Stick Aim/Fire) -->
   <div id="joyZone"></div>
   <div id="lookZone"></div>
 
@@ -36,14 +36,14 @@
     </div>
 
     <div class="hud-mid">
-      <div id="actTxt" class="act-txt">第 1 幕 - 第 1/12 房</div>
+      <div id="actTxt" class="act-txt">第 1/12 大關 - 第 1/3 小關</div>
       <div id="subTxt" class="sub-txt">00:00 ｜ 🪙 0</div>
       <div class="prog-track"><div id="actProgFill"></div></div>
     </div>
 
     <div class="hud-right-top">
       <div class="hud-btns">
-        <button id="btnAuto" class="mini-btn on">自動開火:開</button>
+        <button id="btnAuto" class="mini-btn on">⚡自動</button>
         <button id="btnMute" class="mini-btn">🔊</button>
         <button id="btnPause" class="mini-btn" title="暫停與 Build 檢視">⏸</button>
       </div>
@@ -179,7 +179,7 @@
         <div class="step3-grid">
           <div class="loadout-col">
             <div class="col-head">
-              <span>💥 通用副武器（6 選 2 ｜ 瞬發獨立冷卻）</span>
+              <span>💥 通用副武器（12 選 2 ｜ 瞬發獨立冷卻）</span>
               <span id="subSelectedCount" class="col-badge">已選 2/2</span>
             </div>
             <div id="subWeaponPool" class="sub-pool-grid"></div>
@@ -193,7 +193,7 @@
             <div id="ultPool" class="ult-pool-grid"></div>
 
             <div class="col-head" style="margin-top:8px">
-              <span>🔥 難度與出擊戰區</span>
+              <span>🔥 難度與起始大關（1～最高解鎖）</span>
               <label class="switch mini-switch" title="跳過前 3 幕直接單挑關卡魔王">
                 <input type="checkbox" id="chkBossRush">
                 <span class="slider"></span>
@@ -288,6 +288,7 @@
       <h3 style="color:var(--gold)">⏸ 戰術暫停與 Build 檢視</h3>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <button id="btnPauseResume" class="btn cyan">▶️ 繼續戰鬥</button>
+        <button id="btnPauseFullscreen" class="btn gold">⛶ 全螢幕</button>
         <button id="btnPauseRestart" class="btn gold">🔄 重新開始</button>
         <button id="btnPauseHub" class="btn sec">🏠 儲存並返回大廳</button>
       </div>

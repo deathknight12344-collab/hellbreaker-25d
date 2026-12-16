@@ -42,90 +42,123 @@ export const buildFloorCache = (ctx, st) => {
     }
   }
 
-  // Theme-specific floor accents
+  // Theme-specific distinct floor geometry (12 bespoke themes, low-luminance matte walkable surface)
   c.strokeStyle = st.pal[2];
   c.lineWidth = 2;
-  c.globalAlpha = 0.28;
-  if (st.theme === 'lava' || st.theme === 'throne') {
+  c.globalAlpha = 0.22;
+  if (st.theme === 'steelworks') {
+    // 1. 鏽蝕鋼鐵廠: diamond tread plates & rusted rivets
+    c.fillStyle = st.pal[2];
+    c.globalAlpha = 0.16;
+    for (let x = 16; x < 256; x += 64) {
+      for (let y = 16; y < 256; y += 64) {
+        c.fillRect(x, y, 10, 3);
+        c.fillRect(x + 24, y + 28, 3, 10);
+      }
+    }
+    c.globalAlpha = 0.18;
+    c.beginPath();
+    c.moveTo(0, 128); c.lineTo(256, 128);
+    c.stroke();
+  } else if (st.theme === 'lava') {
+    // 2. 熔岩核心爐: cracked basalt plates with dim ember fissures
     c.beginPath();
     c.moveTo(0, 64); c.lineTo(90, 95); c.lineTo(180, 50); c.lineTo(256, 64);
     c.moveTo(64, 0); c.lineTo(110, 140); c.lineTo(64, 256);
     c.stroke();
-  } else if (st.theme === 'cryo') {
-    c.beginPath();
-    c.moveTo(0, 0); c.lineTo(256, 256);
-    c.moveTo(256, 0); c.lineTo(0, 256);
-    c.stroke();
   } else if (st.theme === 'toxic') {
+    // 3. 劇毒生化庫: biohazard grate drains & acid puddles
     c.fillStyle = st.pal[2];
     c.globalAlpha = 0.14;
     c.beginPath();
-    c.arc(64, 64, 20, 0, Math.PI * 2);
-    c.arc(192, 192, 16, 0, Math.PI * 2);
+    c.arc(64, 64, 18, 0, Math.PI * 2);
+    c.arc(192, 192, 14, 0, Math.PI * 2);
     c.fill();
-  } else if (st.theme === 'orbital') {
+    c.globalAlpha = 0.2;
+    for (let i = 0; i < 256; i += 32) {
+      c.strokeRect(i + 4, 120, 24, 16);
+    }
+  } else if (st.theme === 'arcgrid' || st.theme === 'reactor') {
+    // 4. 高壓電弧網: conductive circuit traces & node pads
+    c.beginPath();
+    c.moveTo(0, 32); c.lineTo(96, 32); c.lineTo(128, 64); c.lineTo(256, 64);
+    c.moveTo(128, 0); c.lineTo(128, 192); c.lineTo(192, 256);
+    c.stroke();
     c.fillStyle = st.pal[2];
-    c.globalAlpha = 0.22;
-    for (let i = 0; i < 256; i += 32) c.fillRect(i, 124, 14, 6);
+    c.globalAlpha = 0.25;
+    c.fillRect(124, 60, 8, 8);
+    c.fillRect(124, 188, 8, 8);
   } else if (st.theme === 'bone') {
-    // Fossilized rib-cracks & skeletal dust markings
-    c.strokeStyle = st.pal[2];
+    // 5. 焦骨祭壇: fossilized rib-cracks & skeletal ash markings
     c.lineWidth = 2.2;
-    c.globalAlpha = 0.22;
+    c.globalAlpha = 0.2;
     c.beginPath();
     c.moveTo(16, 48); c.lineTo(84, 72); c.lineTo(140, 44); c.lineTo(232, 80);
     c.moveTo(40, 196); c.lineTo(118, 168); c.lineTo(192, 212);
     c.stroke();
     c.fillStyle = st.pal[2];
-    c.globalAlpha = 0.14;
+    c.globalAlpha = 0.12;
     c.beginPath();
     c.ellipse(64, 128, 16, 6, 0.35, 0, Math.PI * 2);
     c.ellipse(192, 128, 14, 5, -0.4, 0, Math.PI * 2);
     c.fill();
-  } else if (st.theme === 'quantum') {
-    // Holographic diamond lattice & quantum nodes
-    c.strokeStyle = st.pal[2];
-    c.lineWidth = 1.6;
-    c.globalAlpha = 0.28;
+  } else if (st.theme === 'armory') {
+    // 6. 深淵兵工廠: heavy armor plating with diagonal hazard chevrons
+    c.fillStyle = st.pal[2];
+    c.globalAlpha = 0.16;
+    for (let i = 0; i < 256; i += 48) {
+      c.beginPath();
+      c.moveTo(i, 0); c.lineTo(i + 14, 0); c.lineTo(i + 28, 14); c.lineTo(i + 14, 14);
+      c.closePath(); c.fill();
+    }
+    c.strokeRect(32, 32, 192, 192);
+  } else if (st.theme === 'cryo') {
+    // 7. 極凍冷卻室: crystalline frost fracture lines & coolant pipes
     c.beginPath();
-    c.moveTo(128, 0); c.lineTo(256, 128); c.lineTo(128, 256); c.lineTo(0, 128); c.closePath();
-    c.moveTo(64, 64); c.lineTo(192, 64); c.lineTo(192, 192); c.lineTo(64, 192); c.closePath();
+    c.moveTo(0, 0); c.lineTo(256, 256);
+    c.moveTo(256, 0); c.lineTo(0, 256);
+    c.moveTo(128, 0); c.lineTo(128, 256);
     c.stroke();
-    c.fillStyle = '#a855f7';
+  } else if (st.theme === 'shadow') {
+    // 8. 暗影監獄: iron prison grates & runic chain links
     c.globalAlpha = 0.22;
-    c.fillRect(124, 124, 8, 8);
-  } else if (st.theme === 'bloodmoon') {
-    // Gothic crimson ritual arcs & blood-spire tiling
-    c.strokeStyle = st.pal[2];
-    c.lineWidth = 2;
-    c.globalAlpha = 0.26;
+    for (let x = 0; x < 256; x += 32) {
+      c.beginPath(); c.moveTo(x, 0); c.lineTo(x, 256); c.stroke();
+    }
+    c.strokeRect(48, 48, 160, 160);
+  } else if (st.theme === 'orbital') {
+    // 9. 軌道砲陣地: launch rail tracks & targeting ticks
+    c.fillStyle = st.pal[2];
+    c.globalAlpha = 0.2;
+    for (let i = 0; i < 256; i += 32) c.fillRect(i, 124, 14, 6);
+    c.beginPath();
+    c.moveTo(0, 64); c.lineTo(256, 64);
+    c.moveTo(0, 192); c.lineTo(256, 192);
+    c.stroke();
+  } else if (st.theme === 'flesh') {
+    // 10. 血肉熔爐: organic sinew veins & crimson ritual circles
     c.beginPath();
     c.arc(128, 128, 72, 0, Math.PI * 2);
     c.moveTo(0, 128); c.lineTo(256, 128);
     c.moveTo(128, 0); c.lineTo(128, 256);
     c.stroke();
     c.fillStyle = '#fb7185';
-    c.globalAlpha = 0.12;
+    c.globalAlpha = 0.1;
+    c.beginPath(); c.arc(128, 128, 20, 0, Math.PI * 2); c.fill();
+  } else if (st.theme === 'void') {
+    // 11. 虛空裂隙: dimensional diamond lattice & rift tears
     c.beginPath();
-    c.arc(128, 128, 22, 0, Math.PI * 2);
-    c.fill();
-  } else if (st.theme === 'omega') {
-    // Celestial dimensional star-grid & gold/cyan core rings
-    c.strokeStyle = st.pal[2];
-    c.lineWidth = 1.8;
-    c.globalAlpha = 0.26;
-    c.beginPath();
-    c.arc(128, 128, 96, 0, Math.PI * 2);
-    c.arc(128, 128, 42, 0, Math.PI * 2);
+    c.moveTo(128, 0); c.lineTo(256, 128); c.lineTo(128, 256); c.lineTo(0, 128); c.closePath();
+    c.moveTo(64, 64); c.lineTo(192, 64); c.lineTo(192, 192); c.lineTo(64, 192); c.closePath();
     c.stroke();
-    c.strokeStyle = '#38bdf8';
-    c.globalAlpha = 0.2;
-    c.beginPath();
-    c.moveTo(0, 0); c.lineTo(256, 256);
-    c.moveTo(256, 0); c.lineTo(0, 256);
-    c.stroke();
+    c.fillStyle = '#a855f7';
+    c.globalAlpha = 0.18;
+    c.fillRect(122, 122, 12, 12);
   } else {
+    // 12. 煉獄王座殿: imperial gold-crimson throne mosaic
     c.beginPath();
+    c.arc(128, 128, 92, 0, Math.PI * 2);
+    c.arc(128, 128, 42, 0, Math.PI * 2);
     c.moveTo(0, 128); c.lineTo(256, 128);
     c.moveTo(128, 0); c.lineTo(128, 256);
     c.stroke();
@@ -141,18 +174,19 @@ const glowSpriteCache = {};
 const vignetteCache = {};
 
 const THEME_AMBIENCE = {
-  lava:      { edge: 'rgba(54,10,4,0.72)',  mid: 'rgba(130,30,6,0.14)',  wash: 'rgba(255,77,26,0.045)',  glow: '#ff4d1a' },
-  reactor:   { edge: 'rgba(4,16,38,0.74)',  mid: 'rgba(0,78,125,0.14)',  wash: 'rgba(0,229,255,0.04)',   glow: '#00e5ff' },
-  cryo:      { edge: 'rgba(6,24,44,0.70)',  mid: 'rgba(42,130,175,0.14)',wash: 'rgba(124,232,255,0.045)',glow: '#7ce8ff' },
-  toxic:     { edge: 'rgba(8,28,8,0.74)',   mid: 'rgba(44,108,12,0.14)', wash: 'rgba(118,255,3,0.04)',   glow: '#76ff03' },
-  emp:       { edge: 'rgba(22,8,44,0.74)',  mid: 'rgba(92,30,145,0.15)', wash: 'rgba(192,132,252,0.045)',glow: '#c084fc' },
-  flesh:     { edge: 'rgba(46,4,12,0.76)',  mid: 'rgba(130,12,28,0.15)', wash: 'rgba(255,23,68,0.05)',   glow: '#ff1744' },
-  orbital:   { edge: 'rgba(10,14,24,0.74)', mid: 'rgba(58,28,14,0.12)',  wash: 'rgba(255,40,40,0.035)',  glow: '#facc15' },
-  throne:    { edge: 'rgba(34,4,14,0.78)',  mid: 'rgba(115,18,28,0.16)', wash: 'rgba(255,42,0,0.05)',    glow: '#ffd000' },
-  bone:      { edge: 'rgba(24,18,14,0.76)', mid: 'rgba(98,80,62,0.15)',  wash: 'rgba(231,215,193,0.04)', glow: '#e7d7c1' },
-  quantum:   { edge: 'rgba(4,14,32,0.76)',  mid: 'rgba(14,116,144,0.16)',wash: 'rgba(34,211,238,0.045)', glow: '#22d3ee' },
-  bloodmoon: { edge: 'rgba(42,4,16,0.80)',  mid: 'rgba(159,18,57,0.18)', wash: 'rgba(244,63,94,0.055)',  glow: '#f43f5e' },
-  omega:     { edge: 'rgba(8,6,28,0.78)',   mid: 'rgba(67,56,202,0.16)', wash: 'rgba(245,158,11,0.045)', glow: '#f59e0b' }
+  steelworks:{ edge: 'rgba(32,20,12,0.72)',  mid: 'rgba(110,60,18,0.12)', wash: 'rgba(217,119,6,0.035)',  glow: '#d97706' },
+  lava:      { edge: 'rgba(54,10,4,0.72)',   mid: 'rgba(130,30,6,0.14)',  wash: 'rgba(255,77,26,0.045)',  glow: '#ff4d1a' },
+  toxic:     { edge: 'rgba(8,28,8,0.74)',    mid: 'rgba(44,108,12,0.14)', wash: 'rgba(118,255,3,0.04)',   glow: '#76ff03' },
+  arcgrid:   { edge: 'rgba(4,16,38,0.74)',   mid: 'rgba(0,78,125,0.14)',  wash: 'rgba(0,229,255,0.04)',   glow: '#00e5ff' },
+  reactor:   { edge: 'rgba(4,16,38,0.74)',   mid: 'rgba(0,78,125,0.14)',  wash: 'rgba(0,229,255,0.04)',   glow: '#00e5ff' },
+  bone:      { edge: 'rgba(24,18,14,0.76)',  mid: 'rgba(98,80,62,0.15)',  wash: 'rgba(231,215,193,0.04)', glow: '#e7d7c1' },
+  armory:    { edge: 'rgba(18,18,28,0.74)',  mid: 'rgba(90,65,24,0.14)',  wash: 'rgba(245,158,11,0.04)',  glow: '#f59e0b' },
+  cryo:      { edge: 'rgba(6,24,44,0.70)',   mid: 'rgba(42,130,175,0.14)',wash: 'rgba(124,232,255,0.045)',glow: '#7ce8ff' },
+  shadow:    { edge: 'rgba(16,8,30,0.78)',   mid: 'rgba(78,34,130,0.16)', wash: 'rgba(168,85,247,0.045)', glow: '#a855f7' },
+  orbital:   { edge: 'rgba(10,14,24,0.74)',  mid: 'rgba(58,28,14,0.12)',  wash: 'rgba(250,204,21,0.035)', glow: '#facc15' },
+  flesh:     { edge: 'rgba(46,4,12,0.76)',   mid: 'rgba(130,12,28,0.15)', wash: 'rgba(244,63,94,0.05)',   glow: '#f43f5e' },
+  void:      { edge: 'rgba(14,6,32,0.78)',   mid: 'rgba(88,28,135,0.16)', wash: 'rgba(192,132,252,0.045)',glow: '#c084fc' },
+  throne:    { edge: 'rgba(34,4,14,0.78)',   mid: 'rgba(115,18,28,0.16)', wash: 'rgba(255,208,0,0.05)',   glow: '#ffd000' }
 };
 
 const hexToRgb = (col) => {
@@ -2248,8 +2282,12 @@ const getWeaponSprite = (key) => {
   return oc;
 };
 
-/* ==================== FIRST-PERSON GAUNTLET & WEAPON PALETTE OVERLAY (v6.6 Route B) ==================== */
-export const drawFirstPersonWeaponOverlay = (ctx, W, H, p, runTime) => {
+/* ==================== FIRST-PERSON OVERLAY REMOVED IN v6.8 (TOP-DOWN DUAL-HAND WEAPONS) ==================== */
+export const drawFirstPersonWeaponOverlay = () => {
+  // v6.8: Bottom giant first-person weapon overlay disabled; weapons are rendered top-down on the player mech.
+  return;
+};
+const _legacyFirstPersonOverlayUnused = (ctx, W, H, p, runTime) => {
   if (!p) return;
   const classId = p.classId === 'sniper' ? 'ghost' : (p.classId === 'vanguard' ? 'tactician' : p.classId);
   const bob = Math.sin(runTime * 6.5) * 3.8;
@@ -2986,46 +3024,110 @@ export const drawActEnvironmentWalls = (ctx, worldW, worldH, stageObj, runTime) 
 
 export const drawActPillar = (ctx, p, stageObj) => {
   const act = getActNumber(stageObj);
-  // Ground shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.48)';
-  ctx.fillRect(p.x + 10, p.y + 12, p.w, p.h);
+  // High-contrast deep bottom drop shadow (no shadowBlur)
+  ctx.fillStyle = 'rgba(0,0,0,0.62)';
+  ctx.fillRect(p.x + 8, p.y + 10, p.w + 4, p.h + 4);
 
-  // Front vertical face
+  // Front vertical 2.5D thickness bevel
   const fy = p.y + p.h - p.zH;
-  ctx.fillStyle = act === 1 ? '#272326' : act === 2 ? '#1c1015' : '#220e18';
+  ctx.fillStyle = act === 1 ? '#1f1c20' : act === 2 ? '#190e14' : '#1d0b16';
   ctx.fillRect(p.x, fy, p.w, p.zH);
 
-  // Act-specific pillar front detail
-  if (act === 1) {
-    // Rusted steel rivets + yellow-black hazard bar
-    ctx.fillStyle = '#facc15';
-    ctx.fillRect(p.x + 4, fy + p.zH - 12, p.w - 8, 8);
-    ctx.fillStyle = '#18181b';
-    for (let sx = p.x + 6; sx < p.x + p.w - 10; sx += 14) {
-      ctx.fillRect(sx, fy + p.zH - 12, 6, 8);
-    }
-  } else if (act === 2) {
-    // Obsidian pillar with glowing vertical magma conduit
-    ctx.fillStyle = '#ff4500';
-    ctx.fillRect(p.x + p.w * 0.5 - 4, fy + 6, 8, p.zH - 12);
-    ctx.fillStyle = '#fde047';
-    ctx.fillRect(p.x + p.w * 0.5 - 1.5, fy + 8, 3, p.zH - 16);
-  } else {
-    // Dark-gold & crimson Gothic industrial column with glowing rune
-    ctx.strokeStyle = '#d97706';
-    ctx.lineWidth = 2.5;
-    ctx.strokeRect(p.x + 3, fy + 3, p.w - 6, p.zH - 6);
-    ctx.fillStyle = '#fb7185';
-    ctx.fillRect(p.x + p.w * 0.5 - 3, fy + 10, 6, p.zH - 20);
+  // Yellow-black hazard base strip on all obstacles for instant impassable readability
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(p.x + 2, fy + p.zH - 9, p.w - 4, 7);
+  ctx.fillStyle = '#111114';
+  for (let sx = p.x + 4; sx < p.x + p.w - 8; sx += 14) {
+    ctx.fillRect(sx, fy + p.zH - 9, 7, 7);
   }
 
-  // Top cap
-  ctx.fillStyle = act === 1 ? '#3b3336' : act === 2 ? '#2c1920' : '#351624';
+  // Act-specific pillar front accent
+  if (act === 2) {
+    ctx.fillStyle = '#ff4500';
+    ctx.fillRect(p.x + p.w * 0.5 - 4, fy + 6, 8, Math.max(4, p.zH - 18));
+  } else if (act === 3) {
+    ctx.fillStyle = '#fb7185';
+    ctx.fillRect(p.x + p.w * 0.5 - 3, fy + 8, 6, Math.max(4, p.zH - 20));
+  }
+
+  // Top cap with bright metallic bevel border
+  ctx.fillStyle = act === 1 ? '#3f383d' : act === 2 ? '#341e27' : '#3d192b';
   ctx.fillRect(p.x, p.y - p.zH, p.w, p.h);
-  ctx.strokeStyle = act === 1 ? 'rgba(250,204,21,0.42)' : act === 2 ? 'rgba(255,109,0,0.48)' : 'rgba(217,119,6,0.65)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(p.x + 2, p.y - p.zH + 2, p.w - 4, p.h - 4);
+  // Bright metallic highlight top/left edge
+  ctx.strokeStyle = act === 1 ? '#fde047' : act === 2 ? '#fb923c' : '#facc15';
+  ctx.lineWidth = 2.4;
+  ctx.strokeRect(p.x + 1.5, p.y - p.zH + 1.5, p.w - 3, p.h - 3);
+  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(p.x + 4, p.y - p.zH + 4);
+  ctx.lineTo(p.x + p.w - 4, p.y - p.zH + 4);
+  ctx.stroke();
 };
+
+/* ==================== PLAYER FOOT MICRO-BARS (HP + DASH CD) ==================== */
+export const drawPlayerFootBars = (ctx, p) => {
+  if (!p) return;
+  const bw = 34;
+  const bx = p.x - bw * 0.5;
+  const by = p.y + 18;
+  const hpRatio = Math.max(0, Math.min(1, p.hp / Math.max(1, p.maxHp)));
+  ctx.fillStyle = 'rgba(0,0,0,0.65)';
+  ctx.fillRect(bx - 1, by - 1, bw + 2, 4.5);
+  ctx.fillStyle = hpRatio > 0.35 ? '#4ade80' : '#ff3b30';
+  ctx.fillRect(bx, by, bw * hpRatio, 2.5);
+
+  const dashCd = Math.max(0, p.dashCd || 0);
+  const dashMax = Math.max(0.2, p.dashCdMax || 1.4);
+  const dashRatio = Math.max(0, Math.min(1, 1 - dashCd / dashMax));
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(bx - 1, by + 4.5, bw + 2, 3.5);
+  ctx.fillStyle = dashRatio >= 0.99 ? '#38bdf8' : '#94a3b8';
+  ctx.fillRect(bx, by + 5, bw * dashRatio, 2);
+};
+
+/* ==================== OFF-SCREEN ENEMY & PORTAL EDGE ARROWS ==================== */
+export const drawOffscreenArrows = (ctx, W, H, camX, camY, camZoom, enemies, portal) => {
+  const pad = 26;
+  const halfW = (W * 0.5) / camZoom;
+  const halfH = (H * 0.5) / camZoom;
+  const drawArrow = (wx, wy, col, size) => {
+    const dx = wx - camX;
+    const dy = wy - camY;
+    if (Math.abs(dx) <= halfW - 16 && Math.abs(dy) <= halfH - 16) return;
+    const ang = Math.atan2(dy, dx);
+    const sx = W * 0.5 + Math.cos(ang) * (W * 0.5 - pad);
+    const sy = H * 0.5 + Math.sin(ang) * (H * 0.5 - pad);
+    const cx = Math.max(pad, Math.min(W - pad, sx));
+    const cy = Math.max(pad + 44, Math.min(H - pad, sy));
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(ang);
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(size, 0);
+    ctx.lineTo(-size * 0.7, -size * 0.65);
+    ctx.lineTo(-size * 0.35, 0);
+    ctx.lineTo(-size * 0.7, size * 0.65);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  if (portal && portal.active) {
+    drawArrow(portal.x, portal.y, '#ffd000', 11);
+  } else if (enemies && enemies.length) {
+    const maxArrows = Math.min(enemies.length, 6);
+    for (let i = 0; i < maxArrows; i++) {
+      const e = enemies[i];
+      if (e && e.hp > 0) drawArrow(e.x, e.y, '#ff2a55', 8.5);
+    }
+  }
+};
+
 
 
 

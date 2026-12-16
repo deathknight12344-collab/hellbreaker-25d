@@ -351,3 +351,161 @@ button { touch-action: manipulation; user-select: none; -webkit-user-select: non
   .step1-content { gap: 4px; }
   .subtitle { margin: 2px 0 6px; }
 }
+
+/* ==================== v6.8 MOBILE PROTECTION, FULL PORTRAIT, HUD & BUTTON HIERARCHY ==================== */
+html, body {
+  height: 100dvh !important;
+  overscroll-behavior: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  -webkit-touch-callout: none !important;
+}
+
+#hud, .lobby-overlay {
+  height: 100dvh !important;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* Step 2 Class Portrait: Full uncropped 16:9 contain display in both portrait and landscape */
+.class-slide {
+  display: flex !important;
+  flex-direction: column !important;
+  background: #0b0710 !important;
+}
+.class-portrait-img {
+  position: relative !important;
+  inset: auto !important;
+  width: 100% !important;
+  height: 52% !important;
+  flex: 0 0 52% !important;
+  object-fit: contain !important;
+  object-position: center center !important;
+  background-color: #09060d !important;
+}
+.class-slide-scrim {
+  display: none !important;
+}
+.class-slide-info {
+  position: relative !important;
+  inset: auto !important;
+  flex: 1 1 auto !important;
+  padding: 10px 14px !important;
+  background: linear-gradient(180deg, rgba(16,11,22,0.96), rgba(10,7,15,0.98)) !important;
+  overflow-y: auto !important;
+}
+@media (orientation: landscape) {
+  .class-slide {
+    flex-direction: row !important;
+  }
+  .class-portrait-img {
+    width: 60% !important;
+    height: 100% !important;
+    flex: 0 0 60% !important;
+  }
+  .class-slide-info {
+    width: 40% !important;
+    flex: 0 0 40% !important;
+    height: 100% !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: center !important;
+  }
+}
+
+/* Step 3: 12-Subweapon compact grid & locked stage pills */
+.sub-pool-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 6px !important;
+}
+@media (max-width: 640px) {
+  .sub-pool-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+.stage-pill.locked {
+  opacity: 0.42 !important;
+  cursor: not-allowed !important;
+  filter: grayscale(0.7);
+}
+
+/* Top HUD anti-overflow & compact pills */
+.hud-top {
+  max-width: 100vw;
+  overflow: hidden;
+  padding: max(6px, env(safe-area-inset-top, 6px)) max(8px, env(safe-area-inset-right, 8px)) 4px max(8px, env(safe-area-inset-left, 8px)) !important;
+}
+.hud-btns {
+  display: flex;
+  gap: 4px;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.mini-btn {
+  padding: 4px 8px !important;
+  font-size: 11px !important;
+  white-space: nowrap;
+}
+
+/* Single-line top-pinned stage/wave banner & toast (never blocks center battlefield) */
+#eventBanner, #toast {
+  position: fixed !important;
+  top: calc(max(62px, env(safe-area-inset-top, 0px) + 58px)) !important;
+  bottom: auto !important;
+  left: 50% !important;
+  transform: translateX(-50%) !important;
+  pointer-events: none !important;
+  white-space: nowrap !important;
+  max-width: 92vw !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  padding: 4px 14px !important;
+  border-radius: 999px !important;
+  font-size: 12px !important;
+  z-index: 40 !important;
+}
+
+/* Bottom-Right Action Buttons Strict Size Hierarchy: #btnFire (80px) > #btnUlt (64px) > #btnSub1/#btnSub2/#btnDash (50px) */
+#ctrlRight {
+  right: max(12px, env(safe-area-inset-right, 12px)) !important;
+  bottom: max(12px, env(safe-area-inset-bottom, 12px)) !important;
+  width: 214px !important;
+  height: 196px !important;
+}
+#btnFire {
+  width: 80px !important;
+  height: 80px !important;
+  right: 8px !important;
+  bottom: 8px !important;
+  font-size: 13px !important;
+}
+#btnUlt {
+  width: 64px !important;
+  height: 64px !important;
+  right: 98px !important;
+  bottom: 10px !important;
+  font-size: 11px !important;
+}
+#btnSub1 {
+  width: 50px !important;
+  height: 50px !important;
+  right: 12px !important;
+  bottom: 100px !important;
+  font-size: 10px !important;
+}
+#btnSub2 {
+  width: 50px !important;
+  height: 50px !important;
+  right: 72px !important;
+  bottom: 92px !important;
+  font-size: 10px !important;
+}
+#btnDash {
+  width: 50px !important;
+  height: 50px !important;
+  right: 134px !important;
+  bottom: 82px !important;
+  font-size: 10px !important;
+}
