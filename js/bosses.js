@@ -1754,6 +1754,83 @@ export const renderBossConstructs = (ctx, boss, runTime = 0) => {
   }
 };
 
+/* Articulated bespoke parts for bosses 1-6 (overlay on base body; animated joints, additive glows only) */
+const drawBossParts = (ctx, e, t, id, hit) => {
+  const a = 0.5 + 0.5 * Math.sin(t * 2.6);                 // open/close cycle
+  const wind = (e.atkCd !== undefined && e.atkCd < 0.5) ? 1 : 0; // wind-up strike pose
+  const glow = (x, y, r, col, al) => { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = al; ctx.fillStyle = col; ctx.beginPath(); safeArc(ctx, x, y, r); ctx.fill(); ctx.restore(); };
+  const line = (pts, col, w) => { ctx.strokeStyle = col; ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); };
+  ctx.save();
+  if (id === 0) {          // crane mech: hazard pauldrons + hydraulic pincers
+    for (const s of [-1, 1]) {
+      ctx.fillStyle = hit ? '#fff' : '#facc15'; ctx.fillRect(s * 52 - 14, -44, 28, 16);
+      ctx.fillStyle = '#111'; for (let k = 0; k < 3; k++) ctx.fillRect(s * 52 - 12 + k * 9, -44, 4, 16);
+      const open = (wind ? 0.9 : 0.25 + a * 0.35);
+      const ax = s * 66, ay = 4;
+      line([[s * 44, -8], [ax, ay + 10]], '#94a3b8', 7);
+      for (const j of [-1, 1]) { line([[ax, ay + 10], [ax + s * 8 + j * 14 * open * 1.4, ay + 34 + (j === -1 ? 0 : 2)]], '#e2e8f0', 6); line([[ax, ay + 10], [ax + s * 8 + j * 14 * open * 1.4, ay + 34]], '#475569', 2.5); }
+    }
+    glow(0, 2, 22, '#ff4d1a', 0.35 + 0.2 * a);
+  } else if (id === 1) {   // mech scorpion: segmented body, raised laser tail, drill + saw
+    for (let k = 0; k < 3; k++) { ctx.fillStyle = hit ? '#fff' : '#3b1d17'; ctx.beginPath(); ctx.ellipse(0, 26 + k * 12, 34 - k * 6, 8, 0, 0, 6.283); ctx.fill(); ctx.strokeStyle = '#ff4d1a'; ctx.lineWidth = 1.6; ctx.stroke(); }
+    const sw = Math.sin(t * 2.2) * 8;
+    const tail = [[0, 30], [-4, 52], [-20 + sw, 62], [-26 + sw, 40], [-14 + sw, 22]];
+    line(tail.map(p => [p[0], p[1] - 34]), '#7f1d1d', 8); line(tail.map(p => [p[0], p[1] - 34]), '#ef4444', 2.5);
+    glow(-14 + sw, -12, 8 + 3 * a + wind * 6, '#ff2a2a', 0.7);
+    ctx.save(); ctx.translate(46, 6); ctx.rotate(t * 16); ctx.fillStyle = '#cbd5e1';
+    ctx.beginPath(); ctx.moveTo(0, -4); ctx.lineTo(14, 0); ctx.lineTo(0, 4); ctx.fill(); ctx.strokeStyle = '#64748b'; ctx.lineWidth = 2; ctx.stroke(); ctx.restore();
+    ctx.save(); ctx.translate(-46, 6); ctx.rotate(-t * 12); ctx.fillStyle = '#94a3b8'; ctx.beginPath(); safeArc(ctx, 0, 0, 13); ctx.fill();
+    ctx.fillStyle = '#111'; for (let k = 0; k < 8; k++) { ctx.rotate(Math.PI / 4); ctx.fillRect(10, -2, 6, 4); } ctx.restore();
+  } else if (id === 2) {   // twin toxin tanks + gas mask + giant needle arm
+    for (const s of [-1, 1]) {
+      const px = s * 34, py = -34, r = 13 + a * 2;
+      ctx.fillStyle = '#10261a'; ctx.beginPath(); ctx.roundRect(px - 11, py - 18, 22, 36, 8); ctx.fill();
+      ctx.strokeStyle = '#76ff03'; ctx.lineWidth = 2; ctx.stroke();
+      glow(px, py, r, '#76ff03', 0.35 + 0.35 * a);
+    }
+    ctx.fillStyle = hit ? '#fff' : '#1f2937'; ctx.beginPath(); safeArc(ctx, 0, -6, 11); ctx.fill();
+    ctx.fillStyle = '#76ff03'; ctx.fillRect(-7, -9, 5, 4); ctx.fillRect(2, -9, 5, 4); ctx.fillStyle = '#374151'; ctx.fillRect(-4, -2, 8, 8);
+    const th = wind ? 22 : 6 * a;
+    line([[34, 4], [52 + th, 12]], '#6b7280', 7); line([[50 + th, 12], [86 + th, 26]], '#d9ffb0', 3.5); glow(86 + th, 26, 4, '#76ff03', 0.8);
+  } else if (id === 3) {   // thunder lord: 4 tesla towers + arc axes
+    for (let k = 0; k < 4; k++) {
+      const tx = (k - 1.5) * 24, ty = -50 - (k % 2) * 8;
+      ctx.fillStyle = '#1e293b'; ctx.fillRect(tx - 3, ty, 6, 22); ctx.fillStyle = '#6d5dfc'; ctx.beginPath(); safeArc(ctx, tx, ty, 5); ctx.fill();
+      glow(tx, ty, 11, '#a78bfa', 0.35 + 0.35 * Math.abs(Math.sin(t * 9 + k * 1.7)));
+      if (Math.sin(t * 7 + k * 2.3) > 0.35) line([[tx, ty], [tx + 10 * Math.sin(t * 31 + k), ty - 12], [tx - 6, ty - 22]], '#c4b5fd', 1.6);
+    }
+    for (const s of [-1, 1]) {
+      const sw = Math.sin(t * 2 + s) * 0.3 + (wind ? s * 0.9 : 0), hx = s * 50, hy = 6;
+      line([[hx, hy], [hx + Math.sin(sw) * 34 * s, hy - Math.cos(sw) * 34]], '#475569', 4);
+      const ex = hx + Math.sin(sw) * 34 * s, ey = hy - Math.cos(sw) * 34;
+      ctx.fillStyle = '#818cf8'; ctx.beginPath(); ctx.moveTo(ex, ey - 12); ctx.lineTo(ex + s * 18, ey); ctx.lineTo(ex, ey + 12); ctx.fill();
+      glow(ex + s * 8, ey, 12, '#6d5dfc', 0.45);
+    }
+  } else if (id === 4) {   // bone forge war-god: skull helm, glowing rib furnace, bone axe
+    ctx.fillStyle = hit ? '#fff' : '#e7d7c1'; ctx.beginPath(); safeArc(ctx, 0, -40, 14); ctx.fill();
+    ctx.fillStyle = '#111'; ctx.fillRect(-8, -43, 6, 6); ctx.fillRect(2, -43, 6, 6); glow(-5, -40, 5, '#ef4444', 0.8); glow(5, -40, 5, '#ef4444', 0.8);
+    glow(0, -4, 26 + 4 * a, '#ef4444', 0.28 + 0.2 * a);
+    ctx.strokeStyle = '#e7d7c1'; ctx.lineWidth = 3; for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.arc(0, -16 + k * 9, 24 - k * 3, 0.3, Math.PI - 0.3); ctx.stroke(); }
+    const sw = Math.sin(t * 2.4) * 0.5 + (wind ? 1.1 : 0);
+    ctx.save(); ctx.translate(50, 0); ctx.rotate(-0.4 + sw);
+    line([[0, 40], [0, -44]], '#5b4636', 5);
+    ctx.fillStyle = '#cbd5e1'; ctx.beginPath(); ctx.moveTo(0, -44); ctx.quadraticCurveTo(34, -52, 30, -14); ctx.lineTo(0, -22); ctx.fill();
+    ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 2; ctx.stroke(); glow(18, -34, 12, '#ef4444', 0.45); ctx.restore();
+  } else if (id === 5) {   // siege mech: shoulder missile pods + burning green hammer
+    for (const s of [-1, 1]) {
+      ctx.fillStyle = hit ? '#fff' : '#27272f'; ctx.fillRect(s * 46 - 12, -50, 24, 18);
+      ctx.fillStyle = '#4ade80'; for (let k = 0; k < 4; k++) { ctx.beginPath(); safeArc(ctx, s * 46 - 7.5 + (k % 2) * 15, -45 + Math.floor(k / 2) * 9, 3); ctx.fill(); }
+    }
+    const sw = Math.sin(t * 1.8) * 0.4 + (wind ? 1.2 : 0);
+    ctx.save(); ctx.translate(-52, 4); ctx.rotate(0.3 - sw);
+    line([[0, 34], [0, -34]], '#52525b', 6);
+    ctx.fillStyle = '#3f3f46'; ctx.fillRect(-18, -50, 36, 22); ctx.strokeStyle = '#4ade80'; ctx.lineWidth = 2; ctx.strokeRect(-18, -50, 36, 22);
+    for (let k = 0; k < 3; k++) glow((k - 1) * 12, -52 - 6 * Math.abs(Math.sin(t * 8 + k)), 9, '#4ade80', 0.55);
+    ctx.restore();
+  }
+  ctx.restore();
+};
+
 export const drawBespokeBoss = (ctx, e, runTime) => {
   const t = runTime * (e.phase === 1 ? 1.8 : e.phase === 2 ? 1.35 : 1.0);
   const hitFlash = e.flash > 0;
@@ -2145,6 +2222,8 @@ export const drawBespokeBoss = (ctx, e, runTime) => {
     ctx.fillStyle = '#ff2a55';
     ctx.fillRect(-18, -32, 36, 6);
   }
+
+  if (id <= 5) drawBossParts(ctx, e, t, id, hitFlash);
 
   // Shared Boss Visual State Cues: Shield Hex Ring & Stun Ring
   if (!e.isStunned && e.shield > 0) {

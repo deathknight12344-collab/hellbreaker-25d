@@ -863,6 +863,9 @@ const enterRoom = (idx, isRestored = false) => {
   );
 };
 
+// Stage-themed enemy livery (rust / lava / toxic / arc / frost / void / hellgold)
+const THEME_COL = ['#b45309','#b91c1c','#4ade80','#6d5dfc','#9a3412','#b45309','#38bdf8','#b91c1c','#6d5dfc','#b91c1c','#7c3aed','#a16207'];
+const themeCol = (fallback) => (gameMode === 'endless' || !stageObj || stageObj.id > 11) ? fallback : (THEME_COL[stageObj.id] || fallback);
 const spawnEnemy = (type, x, y, customBossStage = null) => {
   const dMult = difficulty ? 1.6 : 1;
   const sMult = gameMode === 'endless' ? (1 + endlessWave * 0.25 + runTime / 240) : (1 + stageObj.id * 0.16);
@@ -893,7 +896,7 @@ const spawnEnemy = (type, x, y, customBossStage = null) => {
     const hp = Math.round(1450 * sMult * dMult * hpAffix);
     enemies.push({
       type: 'miniboss', name: `${stageObj.name}・菁英門神`, x: WORLD_W / 2, y: 230, r: 36,
-      hp, maxHp: hp, spd: 112 * spdAffix, col: '#ff9100', atkCd: 1.45, slow: 0, stunMob: 0, flash: 0, ang: 0,
+      hp, maxHp: hp, spd: 112 * spdAffix, col: themeCol('#ff9100'), atkCd: 1.45, slow: 0, stunMob: 0, flash: 0, ang: 0,
       ...elemState, resonanceMax: 75
     });
     document.getElementById('bossBarWrap').classList.remove('hidden');
@@ -908,7 +911,7 @@ const spawnEnemy = (type, x, y, customBossStage = null) => {
   const hp = Math.round(cfg.hp * sMult * dMult * hpAffix);
   enemies.push({
     type, x, y, r: cfg.r, hp, maxHp: hp, spd: cfg.spd * (difficulty ? 1.12 : 1) * spdAffix,
-    col: cfg.col, atkCd: 1.0 + Math.random(), slow: 0, stunMob: 0, flash: 0, ang: 0,
+    col: (type === 'golden' || type === 'bomber') ? cfg.col : themeCol(cfg.col), atkCd: 1.0 + Math.random(), slow: 0, stunMob: 0, flash: 0, ang: 0,
     life: type === 'golden' ? 18 : 999, ...elemState
   });
 };
@@ -1070,19 +1073,19 @@ const firePrimary = (forceCharged = false) => {
     }
     player.recoil = isCharged ? 1.55 : 0.92;
     const dmg = baseDmg * (isCharged ? 2.25 : 1.0);
-    const col = isCharged ? '#bef264' : '#22ff66';
+    const col = isCharged ? '#b8fff0' : '#2ef2a2';
     const r = isCharged ? 11 : 6.5;
     AudioSys.sfx('shoot', isCharged ? 4 : 6);
     Vfx.addShake(isCharged ? 6.4 : 1.9);
-    Vfx.addShell(player.x, player.y, player.ang, '#22ff66', 1);
+    Vfx.addShell(player.x, player.y, player.ang, '#2ef2a2', 1);
 
     const bx = player.x + Math.cos(player.ang) * 28;
     const by = player.y + Math.sin(player.ang) * 28;
     if (isCharged) {
-      Vfx.addBeam(bx, by - 8, bx + Math.cos(player.ang) * 480, by - 8 + Math.sin(player.ang) * 480, '#22ff66', 14, 0.18);
+      Vfx.addBeam(bx, by - 8, bx + Math.cos(player.ang) * 480, by - 8 + Math.sin(player.ang) * 480, '#2ef2a2', 14, 0.18);
       Vfx.addShockwave(bx, by, 54, '#86efac', { lineWidth: 3.5, life: 0.18 });
     } else {
-      Vfx.addBeam(bx, by - 8, bx + Math.cos(player.ang) * 180, by - 8 + Math.sin(player.ang) * 180, '#22ff66', 4.5, 0.08);
+      Vfx.addBeam(bx, by - 8, bx + Math.cos(player.ang) * 180, by - 8 + Math.sin(player.ang) * 180, '#2ef2a2', 4.5, 0.08);
     }
 
     bullets.push({
@@ -3446,7 +3449,7 @@ const update = (rawDt) => {
         e.atkCd = 1.55;
         for (let k = -2; k <= 2; k++) {
           const a = e.ang + k * 0.22;
-          eBullets.push({ x: e.x, y: e.y, vx: Math.cos(a) * 295, vy: Math.sin(a) * 295, r: 7, dmg: 15, col: '#ff9100', life: 3.0 });
+          eBullets.push({ x: e.x, y: e.y, vx: Math.cos(a) * 295, vy: Math.sin(a) * 295, r: 7, dmg: 15, col: '#ff9100', tint: themeCol(null), life: 3.0 });
         }
       }
     } else if (e.type === 'golden') {
@@ -3461,7 +3464,7 @@ const update = (rawDt) => {
         e.atkCd -= simDt;
         if (e.atkCd <= 0) {
           e.atkCd = 2.0;
-          eBullets.push({ x: e.x, y: e.y, vx: Math.cos(e.ang) * 265, vy: Math.sin(e.ang) * 265, r: 6, dmg: 12, col: '#ff5252', life: 2.8 });
+          eBullets.push({ x: e.x, y: e.y, vx: Math.cos(e.ang) * 265, vy: Math.sin(e.ang) * 265, r: 6, dmg: 12, col: '#ff5252', tint: themeCol(null), life: 2.8 });
         }
       }
     }
@@ -4015,6 +4018,19 @@ const render = () => {
   for (const g of grenades) drawGrenade(ctx, g);
 
   for (const b of bullets) {
+    if (b.col === '#2ef2a2' || b.col === '#b8fff0') {
+      // Ghost plasma: teal halo + short tail + white-hot core (additive, no shadowBlur)
+      const sp = Math.hypot(b.vx, b.vy) || 1, tx = b.vx / sp, ty = b.vy / sp, tl = b.r * 3.2;
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = '#2ef2a2'; ctx.lineCap = 'round';
+      ctx.globalAlpha = 0.35; ctx.lineWidth = b.r * 1.9;
+      ctx.beginPath(); ctx.moveTo(b.x, b.y - 10); ctx.lineTo(b.x - tx * tl, b.y - 10 - ty * tl); ctx.stroke();
+      ctx.globalAlpha = 1; ctx.restore();
+      drawGlowSprite(ctx, b.x, b.y - 10, b.r * 2.6, '#2ef2a2', 0.55, true);
+      ctx.fillStyle = '#2ef2a2'; ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r); ctx.fill();
+      ctx.fillStyle = '#ffffff'; ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r * 0.55); ctx.fill();
+      continue;
+    }
     ctx.fillStyle = b.col; ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, b.r); ctx.fill();
   }
 
@@ -4044,9 +4060,9 @@ const render = () => {
       ctx.beginPath(); safeArc(ctx, 0, 0, br * 0.42); ctx.fill();
       ctx.restore();
     } else {
-      ctx.fillStyle = '#e11d48';
+      ctx.fillStyle = b.tint || '#e11d48';
       ctx.beginPath(); safeArc(ctx, b.x, b.y - 10, br + 2.2); ctx.fill();
-      ctx.strokeStyle = '#ff007f';
+      ctx.strokeStyle = b.tint ? '#ffffff' : '#ff007f';
       ctx.lineWidth = 1.6;
       ctx.stroke();
       ctx.fillStyle = '#ffffff';

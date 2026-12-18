@@ -1549,7 +1549,8 @@ export const drawSlashWave = (ctx, sw) => {
   const half = sw.arc ? sw.arc / 2 : 0.92; // 160° plasma blade arc for Berserker
   // Outer crimson plasma crescent
   ctx.globalAlpha = Math.min(1, frac * 1.4);
-  ctx.strokeStyle = '#ff1744';
+  const sp = sw.teal ? ['#2ef2a2', '#3d2e5c', '#dffff4'] : ['#ff1744', '#ff6d00', '#fff59d'];
+  ctx.strokeStyle = sp[0];
   ctx.lineWidth = 11 * (0.55 + frac * 0.45);
   ctx.lineCap = 'round';
   ctx.beginPath();
@@ -1557,14 +1558,14 @@ export const drawSlashWave = (ctx, sw) => {
   ctx.stroke();
 
   // Mid blazing orange arc
-  ctx.strokeStyle = '#ff6d00';
+  ctx.strokeStyle = sp[1];
   ctx.lineWidth = 6 * (0.55 + frac * 0.45);
   ctx.beginPath();
   safeArc(ctx, -8, 0, sw.r + 2, -half * 0.9, half * 0.9);
   ctx.stroke();
 
   // Razor-hot pale gold leading edge
-  ctx.strokeStyle = '#fff59d';
+  ctx.strokeStyle = sp[2];
   ctx.lineWidth = 2.5;
   ctx.beginPath();
   safeArc(ctx, -6, 0, sw.r + 4, -half * 0.8, half * 0.8);
@@ -1580,8 +1581,21 @@ export const drawPlayerMech = (ctx, p, opts) => {
   const tierTrim = ['#94a3b8', '#4ade80', '#38bdf8', '#c084fc', '#fb923c', '#ffd000'][armorTier] || '#94a3b8';
 
   // 1. Class-themed dash afterimages
-  const aiRgb = classId === 'berserker' ? '255,85,20' : classId === 'tactician' ? '56,189,248' : '34,255,102';
-  for (const a of p.afterimages) {
+  const aiRgb = classId === 'berserker' ? '255,85,20' : classId === 'tactician' ? '250,204,21' : '34,255,102';
+  if (classId === 'ghost') {
+    // 3-stage fading indigo + teal mech afterimages
+    const n = p.afterimages.length;
+    for (let i = n - 1, seg = 0; i >= 0 && seg < 3; i -= 3, seg++) {
+      const a = p.afterimages[i], al = Math.max(0, a.life * 4.2);
+      ctx.globalAlpha = Math.min(0.6, al);
+      ctx.fillStyle = '#3d2e5c'; ctx.fillRect(a.x - 11, a.y - 22, 22, 30);
+      ctx.fillStyle = '#233b54'; ctx.fillRect(a.x - 8, a.y - 18, 16, 14);
+      ctx.fillStyle = '#2ef2a2'; ctx.fillRect(a.x - 6, a.y - 29, 12, 3);
+      ctx.strokeStyle = '#2ef2a2'; ctx.lineWidth = 1.6; ctx.strokeRect(a.x - 11, a.y - 22, 22, 30);
+      ctx.globalAlpha = 1;
+    }
+  }
+  for (const a of (classId === 'ghost' ? [] : p.afterimages)) {
     ctx.fillStyle = `rgba(${aiRgb},${Math.max(0, a.life * 2.4)})`;
     ctx.beginPath();
     safeArc(ctx, a.x, a.y - 10, classId === 'tactician' ? 18 : 16);
@@ -1598,7 +1612,7 @@ export const drawPlayerMech = (ctx, p, opts) => {
   if (p.ovTime > 0 || p.berserk > 0 || p.frenzyTime > 0 || p.inAltar || p.whirlwindTimer > 0 || p.bloodrageTimer > 0) {
     const auraCol = p.bloodrageTimer > 0 ? '#ff1744'
       : p.whirlwindTimer > 0 ? '#ff5722'
-      : classId === 'ghost' ? '#22ff66'
+      : classId === 'ghost' ? '#2ef2a2'
       : classId === 'tactician' ? '#facc15' : '#ff6d00';
     ctx.strokeStyle = auraCol;
     ctx.lineWidth = 3;
@@ -1619,7 +1633,8 @@ export const drawPlayerMech = (ctx, p, opts) => {
     drawGlowSprite(ctx, p.x + lean, p.y - 12, 7 + br * 3, '#2ef2a2', 0.55, true);
     ctx.fillStyle = '#2ef2a2'; ctx.beginPath(); safeArc(ctx, p.x + lean, p.y - 12, 3.2 + br * 0.8); ctx.fill();
     ctx.fillStyle = '#3d2e5c';
-    ctx.fillRect(p.x - 19 + lean, p.y - 24, 8, 14); ctx.fillRect(p.x + 11 + lean, p.y - 24, 8, 14);
+    const rkv = Math.min(10, (p.recoil || 0) * 7.5) * 0.35, rkx = -Math.cos(p.ang || 0) * rkv, rky = -Math.sin(p.ang || 0) * rkv;
+    ctx.fillRect(p.x - 19 + lean + rkx, p.y - 24 + rky, 8, 14); ctx.fillRect(p.x + 11 + lean + rkx, p.y - 24 + rky, 8, 14);
     ctx.beginPath(); ctx.moveTo(p.x - 19 + lean, p.y - 24); ctx.lineTo(p.x - 16 + lean, p.y - 31); ctx.lineTo(p.x - 12 + lean, p.y - 24);
     ctx.moveTo(p.x + 19 + lean, p.y - 24); ctx.lineTo(p.x + 16 + lean, p.y - 31); ctx.lineTo(p.x + 12 + lean, p.y - 24); ctx.fill();
     ctx.fillStyle = '#b8894a'; ctx.fillRect(p.x - 19 + lean, p.y - 24, 8, 2); ctx.fillRect(p.x + 11 + lean, p.y - 24, 8, 2);
@@ -1649,7 +1664,13 @@ export const drawPlayerMech = (ctx, p, opts) => {
     }
     if (p.muzzle > 0) {
       ctx.fillStyle = '#86efac';
-      ctx.beginPath(); safeArc(ctx, 37 - kick * 0.5, 0, 10 + kick * 0.4); ctx.fill();
+      ctx.beginPath(); safeArc(ctx, 37 - kick * 0.5, 0, 8 + kick * 0.3); ctx.fill();
+      // cross starburst (additive)
+      const sl = 16 + kick * 1.6;
+      ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = '#2ef2a2'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(37 - sl, 0); ctx.lineTo(37 + sl, 0); ctx.moveTo(37, -sl); ctx.lineTo(37, sl); ctx.stroke();
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(37 - sl * 0.6, 0); ctx.lineTo(37 + sl * 0.6, 0); ctx.moveTo(37, -sl * 0.6); ctx.lineTo(37, sl * 0.6); ctx.stroke();
+      ctx.restore();
     }
     ctx.restore();
     return;
