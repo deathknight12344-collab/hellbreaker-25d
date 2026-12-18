@@ -509,3 +509,6 @@ html, body {
   bottom: 82px !important;
   font-size: 10px !important;
 }
+
+#bossPortrait { width: 34px; height: 34px; border-radius: 6px; border: 1.5px solid #ff2600; object-fit: cover; object-position: top center; margin-right: 6px; flex: none; }
+.boss-head #bossName { flex: 1; }

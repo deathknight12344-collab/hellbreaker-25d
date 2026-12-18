@@ -48,6 +48,7 @@ import {
   drawEnemySprite,
   drawActEnvironmentWalls,
   drawActPillar,
+  drawStageBackdrop,
   drawGlowSprite,
   drawPlayerFootBars,
   drawOffscreenArrows
@@ -883,6 +884,8 @@ const spawnEnemy = (type, x, y, customBossStage = null) => {
     const resWrap = document.getElementById('resWrap');
     if (resWrap) resWrap.classList.remove('hidden');
     document.getElementById('bossName').textContent = `☠️ ${bStage.boss}`;
+    { const bp = document.getElementById('bossPortrait'); if (bp) { bp.src = `./assets/bosses/boss_${(bStage.id | 0) + 1}.jpg`; bp.style.display = ''; } }
+    showBanner(`⚠️ 警告：${bStage.boss} 現身！`, 1.6);
     AudioSys.setTrack(2);
     return;
   }
@@ -3892,6 +3895,7 @@ const render = () => {
   ctx.save();
   ctx.translate(-cam.x + shakeX, -cam.y + shakeY);
   ctx.fillStyle = floorPattern || stageObj.pal[0]; ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+  drawStageBackdrop(ctx, stageObj, WORLD_W, WORLD_H, runTime);
   drawActEnvironmentWalls(ctx, WORLD_W, WORLD_H, stageObj, runTime);
 
   Vfx.renderDecals(ctx);
