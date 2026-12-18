@@ -218,6 +218,9 @@ let state = 'hub'; // hub, play, rune, pause, result
 const canvas = document.getElementById('gc');
 const ctx = canvas.getContext('2d');
 let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(window.devicePixelRatio || 1, 1.25);
+let ZOOM = (window.innerWidth < window.innerHeight) ? 0.73 : 0.8;   // world-layer camera zoom (HUD/vignette unscaled)
+const camClampX = (v) => { const vw = W / ZOOM; return WORLD_W <= vw ? (WORLD_W - vw) / 2 : Math.max(0, Math.min(WORLD_W - vw, v)); };
+const camClampY = (v) => { const vh = H / ZOOM; return WORLD_H <= vh ? (WORLD_H - vh) / 2 : Math.max(0, Math.min(WORLD_H - vh, v)); };
 let floorPattern = null;
 
 const updatePortraitHintVisibility = () => {
@@ -228,7 +231,7 @@ const updatePortraitHintVisibility = () => {
 };
 
 const resize = () => {
-  W = window.innerWidth; H = window.innerHeight;
+  W = window.innerWidth; H = window.innerHeight; ZOOM = W < H ? 0.73 : 0.8;
   canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   updatePortraitHintVisibility();
@@ -597,8 +600,8 @@ const startGame = (mode, idx = 0, restoredRun = null) => {
     ovTime: 0, whirlwindTimer: 0, whirlwindTick: 0, bloodrageTimer: 0, swarmTimer: 0,
     berserk: 0, frenzyTime: 0, muzzle: 0, webSlow: 0, afterimages: [], inAltar: false
   };
-  cam.x = Math.max(0, Math.min(WORLD_W - W, player.x - W / 2));
-  cam.y = Math.max(0, Math.min(WORLD_H - H, player.y - H / 2));
+  cam.x = camClampX(player.x - W / ZOOM / 2);
+  cam.y = camClampY(player.y - H / ZOOM / 2);
   joy.active = false; joy.id = null; joy.dx = 0; joy.dy = 0;
   lookTouch.active = false; lookTouch.id = null; lookTouch.manualTimer = 0;
   firing = false; mouse.down = false;
@@ -829,8 +832,8 @@ const enterRoom = (idx, isRestored = false) => {
   const safeStart = findSafeSpawn(WORLD_W / 2, WORLD_H - 220, 26);
   player.x = safeStart.x;
   player.y = safeStart.y;
-  cam.x = Math.max(0, Math.min(WORLD_W - W, player.x - W / 2));
-  cam.y = Math.max(0, Math.min(WORLD_H - H, player.y - H / 2));
+  cam.x = camClampX(player.x - W / ZOOM / 2);
+  cam.y = camClampY(player.y - H / ZOOM / 2);
 
   document.getElementById('bossBarWrap').classList.add('hidden');
   document.getElementById('bossWarning').classList.add('hidden');
@@ -2094,7 +2097,7 @@ const hitPlayer = (dmg, srcX = null, srcY = null) => {
   let frontalBlocked = false;
   if (Number.isFinite(ax) && Number.isFinite(ay)) {
     const hitAng = Math.atan2(ay - player.y, ax - player.x);
-    const sx = ax - cam.x, sy = ay - cam.y;
+    const sx = (ax - cam.x) * ZOOM, sy = (ay - cam.y) * ZOOM;
     const isOffScreen = sx < 20 || sx > W - 20 || sy < 20 || sy > H - 20;
     Vfx.addHitIndicator(hitAng, isOffScreen ? 1.3 : 0.95);
 
@@ -2932,8 +2935,8 @@ const update = (rawDt) => {
 
   // Smooth Frame-Rate Independent Camera Follow + Parallax Ambient Particles
   const prevCamX = cam.x, prevCamY = cam.y;
-  const targetCamX = Math.max(0, Math.min(WORLD_W - W, player.x - W / 2));
-  const targetCamY = Math.max(0, Math.min(WORLD_H - H, player.y - H / 2));
+  const targetCamX = camClampX(player.x - W / ZOOM / 2);
+  const targetCamY = camClampY(player.y - H / ZOOM / 2);
   const camLerp = 1 - Math.exp(-10 * rawDt);
   cam.x += (targetCamX - cam.x) * camLerp;
   cam.y += (targetCamY - cam.y) * camLerp;
@@ -2962,7 +2965,7 @@ const update = (rawDt) => {
   } else {
     let desiredAng = player.ang;
     if (target) desiredAng = Math.atan2(target.y - player.y, target.x - player.x);
-    else if (mouse.active) desiredAng = Math.atan2(mouse.y + cam.y - player.y, mouse.x + cam.x - player.x);
+    else if (mouse.active) desiredAng = Math.atan2(mouse.y / ZOOM + cam.y - player.y, mouse.x / ZOOM + cam.x - player.x);
     else if (Math.hypot(player.vx, player.vy) > 15) desiredAng = Math.atan2(player.vy, player.vx);
     let angDiff = desiredAng - player.ang;
     while (angDiff > Math.PI) angDiff -= Math.PI * 2;
@@ -3964,6 +3967,7 @@ const render = () => {
   const { x: shakeX, y: shakeY } = Vfx.getShakeOffset();
 
   ctx.save();
+  ctx.scale(ZOOM, ZOOM);
   ctx.translate(-cam.x + shakeX, -cam.y + shakeY);
   ctx.fillStyle = floorPattern || stageObj.pal[0]; ctx.fillRect(0, 0, WORLD_W, WORLD_H);
   drawStageBackdrop(ctx, stageObj, WORLD_W, WORLD_H, runTime);
@@ -4105,13 +4109,20 @@ const render = () => {
   // Dynamic Additive Lighting Layer (lighter blend mode) + Expanding Shockwaves
   const highLighting = !save.settings || save.settings.dynamicLighting !== false;
   if (highLighting) {
-    Vfx.renderDynamicLighting(ctx, cam, W, H, {
+    Vfx.renderDynamicLighting(ctx, cam, W / ZOOM, H / ZOOM, {
       stageObj, player, bullets, eBullets, zones, altar, supplyCrates,
       activeEvent, mines, pickups, pillars, boss, bossKillSeq, runTime,
       hologram, slashWaves
     });
   }
   Vfx.renderShockwaves(ctx);
+  // Instant additive colour flashes: skill bursts, boss/council wind-ups, enemy volleys (pre-rendered gradient + lighter)
+  if (player.ovTime > 0 || player.whirlwindTimer > 0 || player.bloodrageTimer > 0 || player.berserk > 0) drawGlowSprite(ctx, player.x, player.y - 10, 90 + Math.sin(runTime * 16) * 8, player.bloodrageTimer > 0 ? '#ff1744' : player.whirlwindTimer > 0 ? '#ff5722' : '#2ef2a2', 0.38, true);
+  for (const e of enemies) {
+    if (e.dying || e.councilHost) continue;
+    if ((e.type === 'boss' || e.council !== undefined) && (e.atkCd || 9) < 0.45) drawGlowSprite(ctx, e.x, e.y - 14, e.r * 2.6, e.col || '#ff4d1a', 0.55, true);
+  }
+  for (let bi = 0, bn = Math.min(eBullets.length, 60); bi < bn; bi++) { const b = eBullets[bi]; drawGlowSprite(ctx, b.x, b.y - 10, (b.r || 6) * 3.2, b.col || '#ff2a55', 0.35, true); }
 
   // Top-Layer High-Contrast Enemy Bullets (magenta/crimson outer rim + pure white bright core)
   for (const b of eBullets) {
@@ -4153,10 +4164,10 @@ const render = () => {
   Vfx.renderScreenFx(ctx, W, H);
 
   // Directional Hit Indicator Arcs around player screen center
-  Vfx.renderHitIndicators(ctx, player.x - cam.x, player.y - 10 - cam.y, 74);
+  Vfx.renderHitIndicators(ctx, (player.x - cam.x) * ZOOM, (player.y - 10 - cam.y) * ZOOM, 74);
 
   // Off-screen Red Enemy Arrows & Gold Portal Arrow
-  drawOffscreenArrows(ctx, W, H, cam.x + W * 0.5, cam.y + H * 0.5, 1, enemies, roomPortal ? { ...roomPortal, active: true } : null);
+  drawOffscreenArrows(ctx, W, H, cam.x + W / ZOOM * 0.5, cam.y + H / ZOOM * 0.5, ZOOM, enemies, roomPortal ? { ...roomPortal, active: true } : null);
 
   // Floating Left Virtual Joystick Visual
   if (joy.active) {
