@@ -477,19 +477,33 @@ export const Vfx = (() => {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const cnt = Math.min(n, 28);
     for (let i = 0; i < cnt; i++) {
-      if (particles.length >= MAX_PARTICLES) break;
       const a = Math.random() * Math.PI * 2;
       const s = 35 + Math.random() * spd;
       const life = 0.18 + Math.random() * 0.24;
-      particles.push({
-        x, y,
-        vx: Math.cos(a) * s,
-        vy: Math.sin(a) * s,
-        col,
-        r: 2 + Math.random() * 3.0,
-        life,
-        maxLife: life
-      });
+      pushParticle({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, col, r: 2 + Math.random() * 3.0, life, maxLife: life });
+    }
+  };
+
+  // Fixed-cap ring buffer: when full, overwrite oldest slot (no shift/splice churn)
+  let pRing = 0;
+  const pushParticle = (o) => {
+    if (particles.length < MAX_PARTICLES) particles.push(o);
+    else { particles[pRing] = o; pRing = (pRing + 1) % MAX_PARTICLES; }
+  };
+
+  const addSparks = (x, y, col = '#ffe08a', n = 5) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    for (let i = 0; i < Math.min(n, 8); i++) {
+      const a = Math.random() * Math.PI * 2, s = 120 + Math.random() * 220, life = 0.12 + Math.random() * 0.12;
+      pushParticle({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, col: i % 2 ? '#ffffff' : col, r: 1.2 + Math.random() * 1.4, life, maxLife: life });
+    }
+  };
+
+  const addDiamonds = (x, y, col = '#bfeaff', n = 14) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    for (let i = 0; i < Math.min(n, 20); i++) {
+      const a = (Math.PI * 2 / n) * i + Math.random() * 0.3, s = 120 + Math.random() * 260, life = 0.3 + Math.random() * 0.25;
+      pushParticle({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, col: i % 3 ? col : '#ffffff', r: 3.5 + Math.random() * 3, life, maxLife: life, dia: true });
     }
   };
 
@@ -718,7 +732,7 @@ export const Vfx = (() => {
       p.y += p.vy * simDt;
       p.vx *= drag;
       p.vy *= drag;
-      if ((p.life -= simDt) <= 0) particles.splice(i, 1);
+      if ((p.life -= simDt) <= 0) { const last = particles.pop(); if (i < particles.length) particles[i] = last; if (pRing >= particles.length) pRing = 0; }
     }
     for (let i = 0; i < MAX_TEXTS; i++) {
       const t = textPool[i];
@@ -967,7 +981,8 @@ export const Vfx = (() => {
       ctx.fillStyle = p.col;
       ctx.globalAlpha = Math.max(0, Math.min(1, p.life * 2.6));
       ctx.beginPath();
-      safeArc(ctx, p.x, p.y - 8, p.r);
+      if (p.dia) { const y0 = p.y - 8; ctx.moveTo(p.x, y0 - p.r * 1.4); ctx.lineTo(p.x + p.r, y0); ctx.lineTo(p.x, y0 + p.r * 1.4); ctx.lineTo(p.x - p.r, y0); ctx.closePath(); }
+      else safeArc(ctx, p.x, p.y - 8, p.r);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
@@ -1461,6 +1476,8 @@ export const Vfx = (() => {
     addDamageText,
     addDecal,
     addBurst,
+    addSparks,
+    addDiamonds,
     addShell,
     addDebris,
     addShockwave,

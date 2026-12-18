@@ -216,7 +216,7 @@ let portraitHintDismissed = false;
 let state = 'hub'; // hub, play, rune, pause, result
 const canvas = document.getElementById('gc');
 const ctx = canvas.getContext('2d');
-let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(window.devicePixelRatio || 1, 1.25);
 let floorPattern = null;
 
 const updatePortraitHintVisibility = () => {
@@ -1117,7 +1117,7 @@ const firePrimary = (forceCharged = false) => {
     player.lastSwingDir = step === 1 ? -1 : 1;
     player.comboStep = (step + 1) % 3;
     player.comboResetTimer = 1.45;
-    player.bladeSwing = step === 2 ? 0.22 : 0.18;
+    player.bladeSwing = step === 2 ? 0.22 : 0.18; AudioSys.sfx("slash");
     const isHeavy = step === 2;
 
     AudioSys.sfx('shoot', 9);
@@ -1188,7 +1188,7 @@ const firePrimary = (forceCharged = false) => {
   }
 
   // ③ AEGIS TACTICIAN: Thunder Warhammer (近距範圍電弧＋1.2s暈眩＋連鎖感電)
-  player.bladeSwing = 0.20;
+  player.bladeSwing = 0.20; AudioSys.sfx("slash");
   AudioSys.sfx('shoot', 1);
   Vfx.addShake(2.8);
   const hammerR = 148;
@@ -1738,6 +1738,7 @@ const triggerBossShieldBreak = (e) => {
   hitStop = 0.035; // Micro non-blocking hitStop strictly for Boss Shield Break
   Vfx.setShake(14); AudioSys.sfx('break'); addStyle(25);
   Vfx.addBurst(e.x, e.y, '#ffe600', 24, 300);
+  Vfx.addDiamonds(e.x, e.y, '#bfeaff', 18);
   Vfx.addDebris(e.x, e.y, '#e2e8f0', 10, 1.35);
   Vfx.addShockwave(e.x, e.y, 230, '#ffe600', { lineWidth: 8, life: 0.42, useRawDt: true });
   Vfx.addShockwave(e.x, e.y, 160, '#ffffff', { lineWidth: 5, life: 0.32, useRawDt: true });
@@ -1872,7 +1873,9 @@ const damageEnemy = (e, dmg, wId, src, shieldMult = 1.0, hitX = null, hitY = nul
     dmg *= 1.15;
   }
 
-  e.hp -= dmg; e.flash = 0.07;
+  e.hp -= dmg; e.flash = 0.06;
+  Vfx.addSparks(e.x, e.y, e.type === 'boss' ? '#ffd000' : '#ffe08a', e.type === 'boss' ? 4 : 5);
+  AudioSys.sfx('hit');
   if (src === 'pri' && player.ultCd > 0) player.ultCd = Math.max(0, player.ultCd - 0.15);
 
   // Semantic Floating Combat Text (object-pooled in Vfx) + Crit Micro-Hitstop (25ms)
@@ -2728,7 +2731,7 @@ const update = (rawDt) => {
     let my = joy.active ? joy.dy : kbY;
     const len = Math.hypot(mx, my);
     if (len > 1) { mx /= len; my /= len; }
-    const spd = 278 * getPlayerClass().spdMult * (1 + getRampBonus()) * (1 + save.upg.spd * 0.06 + getStyle().spd + getBountyBonus().spd)
+    const spd = 278 * 0.75 * getPlayerClass().spdMult * (1 + getRampBonus()) * (1 + save.upg.spd * 0.06 + getStyle().spd + getBountyBonus().spd)
       * (player.berserk > 0 ? 1.25 : 1)
       * (player.frenzyTime > 0 ? 1.2 : 1)
       * (player.ovTime > 0 ? 1.25 : 1)         // Phantom Overdrive: +25% move speed

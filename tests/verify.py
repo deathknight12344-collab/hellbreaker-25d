@@ -87,7 +87,7 @@ def run_static_checks() -> None:
     assert "moveWithWallSlide" in game_js, "Missing separate-axis wall-slide collision"
     assert "rawDt" in game_js and "simDt" in game_js, "Missing rawDt / simDt separation"
     assert "rawDt" in bosses_js and "simDt" in bosses_js, "Missing rawDt / simDt separation in bosses.js"
-    assert "Math.min(window.devicePixelRatio || 1, 1.5)" in game_js, "Missing DPR 1.5 cap"
+    assert "Math.min(window.devicePixelRatio || 1, 1.25)" in game_js, "Missing DPR 1.25 cap"
     assert "floorCache" in vfx_js, "Missing offscreen floorCache"
     assert "LOOKAHEAD_MS" in audio_js and "pointerdown" in audio_js and "visibilitychange" in audio_js, "audio.js v5.1 Lookahead core must remain intact"
     assert "-webkit-overflow-scrolling: touch" in style_css and "touch-action: pan-y" in style_css, "Missing mobile overlay vertical scrolling CSS"

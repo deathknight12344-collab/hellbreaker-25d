@@ -105,7 +105,7 @@ export const AudioSys = (() => {
     return null;
   };
 
-  const stopExternalSource = (fadeSec = 0.08) => {
+  const stopExternalSource = (fadeSec = 0.01) => {
     try {
       if (extState.activeSource) {
         const src = extState.activeSource;
@@ -263,17 +263,17 @@ export const AudioSys = (() => {
       ctx = new AC();
 
       compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.setValueAtTime(-14, ctx.currentTime);
+      compressor.threshold.setValueAtTime(-12, ctx.currentTime);
       compressor.knee.setValueAtTime(12, ctx.currentTime);
-      compressor.ratio.setValueAtTime(6, ctx.currentTime);
+      compressor.ratio.setValueAtTime(12, ctx.currentTime);
       compressor.attack.setValueAtTime(0.003, ctx.currentTime);
-      compressor.release.setValueAtTime(0.12, ctx.currentTime);
+      compressor.release.setValueAtTime(0.15, ctx.currentTime);
 
       masterGain = ctx.createGain();
       masterGain.gain.setValueAtTime(muted ? 0 : 0.88, ctx.currentTime);
 
       bgmGain = ctx.createGain();
-      bgmGain.gain.setValueAtTime(0.72, ctx.currentTime);
+      bgmGain.gain.setValueAtTime(0.3, ctx.currentTime);
 
       sfxGain = ctx.createGain();
       sfxGain.gain.setValueAtTime(1.0, ctx.currentTime);
@@ -1085,10 +1085,23 @@ export const AudioSys = (() => {
     }
   };
 
+  const sfxLast = {};
   const sfx = (type, p = 0) => {
     try {
       if (!ctx || muted || ctx.state !== 'running') return;
       const now = ctx.currentTime;
+      if (now - (sfxLast[type] || -1) < 0.04) return;   // 40ms per-type throttle (anti-clip)
+      sfxLast[type] = now;
+      if (type === 'hit') {
+        tone(now, 'square', 320, 120, 0.05, 0.07, { dist: curveMetal });
+        noise(now, 0.05, 0.07, { filterType: 'highpass', f0: 3000, f1: 1500, q: 1 });
+        return;
+      }
+      if (type === 'slash') {
+        noise(now, 0.12, 0.10, { filterType: 'bandpass', f0: 3200, f1: 900, q: 1.2 });
+        tone(now, 'sawtooth', 900, 260, 0.08, 0.07, {});
+        return;
+      }
 
       if (type === 'shoot') {
         playWeaponSfx(now, p);
