@@ -129,21 +129,37 @@ export const initSprites = () => {
 
 export const getSprite = (key) => cache[key] || null;
 
-// Draw sprite centered at (x,y) with long edge = size*scale, aspect ratio locked. dir: +1/-1 target facing.
+// Bottom-center anchored draw: (x,y) is the legacy center (feet = y+10). Aspect ratio locked.
+let tmpC = null;
 export const drawSpriteKey = (ctx, key, x, y, size, dir = 1, opts = {}) => {
   const s = cache[key];
   if (!s) return false;
   const base = key.startsWith('boss_11_') ? 1 : (flipDefault[key] || 1);
   const k = (size * (drawScale[key] || 1)) / Math.max(s.w, s.h);
   const w = s.w * k, h = s.h * k;
+  const t = performance.now() / 1000, ph = (x * 0.013 + y * 0.007);
+  const mv = opts.moving !== false;
+  const sy = mv ? 1 + Math.sin(t * 9 + ph) * 0.02 : 1 + Math.sin(t * 2.4 + ph) * 0.025;  // run bob / idle breathing
+  const rot = mv ? Math.sin(t * 8 + ph) * 0.05 : 0;
+  const lg = opts.lunge ? 1.1 : 1;
+  const fy = y + 10;
+  // soft ground shadow, offset up-left (light from lower-right)
   ctx.save();
-  ctx.translate(x, y);
-  if (dir !== base) ctx.scale(-1, 1);
-  if (opts.alpha !== undefined) ctx.globalAlpha = opts.alpha;
-  ctx.drawImage(s.c, -w / 2, -h / 2, w, h);
-  if (opts.flash) {
-    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.55;
-    ctx.drawImage(s.c, -w / 2, -h / 2, w, h);
+  ctx.fillStyle = 'rgba(0,0,0,0.32)';
+  ctx.beginPath(); ctx.ellipse(x - w * 0.1, fy - 2, w * 0.36, w * 0.12, -0.3, 0, Math.PI * 2); ctx.fill();
+  ctx.translate(x, fy);
+  ctx.rotate(rot);
+  ctx.scale((dir !== base ? -1 : 1) * lg, sy * lg);
+  ctx.drawImage(s.c, -w / 2, -h, w, h);
+  if (opts.flash) {                                 // white silhouette only (source-in on shared offscreen)
+    if (!tmpC) tmpC = document.createElement('canvas');
+    if (tmpC.width !== s.w || tmpC.height !== s.h) { tmpC.width = s.w; tmpC.height = s.h; }
+    const tc = tmpC.getContext('2d');
+    tc.globalCompositeOperation = 'source-over'; tc.clearRect(0, 0, s.w, s.h);
+    tc.drawImage(s.c, 0, 0);
+    tc.globalCompositeOperation = 'source-in'; tc.fillStyle = '#fff'; tc.fillRect(0, 0, s.w, s.h);
+    ctx.globalAlpha = 0.9;
+    ctx.drawImage(tmpC, -w / 2, -h, w, h);
   }
   ctx.restore();
   return true;

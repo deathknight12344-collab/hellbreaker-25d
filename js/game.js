@@ -3225,7 +3225,7 @@ const update = (rawDt) => {
     if (hitConstruct) continue;
     for (const e of [...enemies]) {
       if (e.dying || b.hitSet.has(e)) continue;
-      if (Math.hypot(b.x - e.x, b.y - e.y) < e.r + b.r) {
+      if (Math.hypot(b.x - e.x, b.y - (e.y - e.r * 0.96)) < e.r + b.r) {
         b.hitSet.add(e);
         if (b.slow) e.slow = Math.max(e.slow || 0, b.slow);
         if (b.stunDur && e.type !== 'boss') e.stunMob = Math.max(e.stunMob || 0, b.stunDur);
