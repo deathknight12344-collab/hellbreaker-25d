@@ -944,6 +944,8 @@ export const updateBossAI = (e, rawDt, simDt, dx, dy, d, spd, runTime, hooks) =>
   e.atkCd = e.phase === 1 ? 1.45 : e.phase === 2 ? 1.75 : 2.05;
   const pat = e.atkIdx++ % 3;
 
+  if (id >= 6) { lateBossAI(e, id, pat, dx, dy, runTime, hooks); return false; }
+
   if (id === 0) {
     /* STAGE 1: 熔核巨魔 — 砸地十字擴散岩漿裂縫（留地燃燒） */
     if (pat === 0) {
@@ -1754,7 +1756,224 @@ export const renderBossConstructs = (ctx, boss, runTime = 0) => {
   }
 };
 
-/* Articulated bespoke parts for bosses 1-6 (overlay on base body; animated joints, additive glows only) */
+/* ==================== BOSS 7-12 THEMED AI (batch B) ==================== */
+const councilPos = (e, i, rt) => {
+  const a = rt * 0.6 + i * Math.PI / 2;
+  return { x: e.x + Math.cos(a) * 84, y: e.y - 10 + Math.sin(a) * 52 };
+};
+
+const lateBossAI = (e, id, pat, dx, dy, runTime, hooks) => {
+  const { player, enemies, eBullets } = hooks;
+  const aim = Math.atan2(dy, dx);
+  const p1 = e.phase === 1;
+  const B = (x, y, a, s, col, r = 7, dmg = 15, ex) => pushBossBullet(eBullets, Object.assign({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, r, dmg, col, life: 3.2 }, ex));
+  const ring = (x, y, n, off, s, col, r = 7) => { for (let k = 0; k < n; k++) B(x, y, off + (Math.PI * 2 / n) * k, s, col, r); };
+  const bombAt = (n, rr, col, dmg, extra) => {
+    for (let k = 0; k < n; k++) {
+      const pos = clampArena(k === 0 ? player.x : player.x + (Math.random() - 0.5) * 380, k === 0 ? player.y : player.y + (Math.random() - 0.5) * 300, 80);
+      e.bombs.push(Object.assign({ x: pos.x, y: pos.y, r: rr, t: 0.9, maxT: 0.9, col, dmg }, extra));
+    }
+  };
+  AudioSys.sfx('siren');
+
+  if (id === 6) {            // 冰霜甲蟲領主：冰霜衝撞／直線冰刺／寒冰碎片
+    if (pat === 0) {
+      e.charge = { stage: 'aim', ang: aim, t: p1 ? 0.6 : 0.74, dur: 0.4, spd: 980 };
+      for (let k = -1; k <= 1; k++) B(e.x, e.y, aim + Math.PI + k * 0.35, 220, '#bfeaff', 8);
+    } else if (pat === 1) {
+      const n = p1 ? 7 : 5;
+      for (let k = 0; k < n; k++) { const off = (k - (n - 1) / 2) * 34; B(e.x - Math.sin(aim) * off, e.y + Math.cos(aim) * off, aim, 420, '#7ce8ff', 6, 16); }
+    } else {
+      ring(e.x, e.y, p1 ? 14 : 10, runTime, 260, '#e0f7ff', 6);
+      bombAt(3, 72, '#7ce8ff', 18);
+    }
+  } else if (id === 7) {     // 拉格納羅斯：擴散烈焰環／熔岩噴泉
+    if (pat === 0) {
+      e.charge = null; Vfx.addShockwave(e.x, e.y, 150, '#ff6a00', { lineWidth: 6, life: 0.35 });
+      ring(e.x, e.y, 18, 0, 230, '#ff6a00', 8); ring(e.x, e.y, 18, Math.PI / 18, 330, '#ffb300', 6);
+    } else if (pat === 1) {
+      bombAt(p1 ? 7 : 5, 78, '#ff4d1a', 22, { leaveLava: true });
+      hooks.showBanner('🌋 熔岩噴泉！', 1.6);
+    } else {
+      for (let k = 0; k < 3; k++) ring(e.x, e.y, 12, k * 0.3 + runTime, 190 + k * 70, '#ff8a00', 7);
+    }
+  } else if (id === 8) {     // 軌道砲陣：橘黃雷射束／光彈網
+    if (pat === 0) {
+      e.laser = { stage: 'aim', ang: aim - 0.65, t: 0.8, dur: 1.9, rotSpd: 0.8, beams: p1 ? 4 : 3, col: '#fb923c' };
+    } else if (pat === 1) {
+      for (const [ox, oy] of [[-78, -30], [78, -30], [-100, 14], [100, 14]]) {
+        const a = Math.atan2(player.y - (e.y + oy), player.x - (e.x + ox));
+        for (let k = -1; k <= 1; k++) B(e.x + ox, e.y + oy, a + k * 0.18, 340, '#fbbf24', 7);
+      }
+    } else {
+      for (let k = 0; k < 9; k++) { const x = 100 + (WORLD_W - 200) * k / 8; B(x, 60, Math.PI / 2, 250, '#fb923c', 7); B(x, WORLD_H - 60, -Math.PI / 2, 250, '#fbbf24', 7); }
+      bombAt(3, 70, '#fb923c', 18);
+    }
+  } else if (id === 9) {     // 古雷曼格＋2 熔火獵犬
+    const hounds = enemies.filter(h => h.hound && h.hp > 0);
+    if (!e.houndsSpawned) {
+      e.houndsSpawned = true;
+      for (let k = 0; k < 2; k++) {
+        hooks.spawnEnemy('swarmer', e.x + (k ? 110 : -110), e.y + 60);
+        const h = enemies[enemies.length - 1];
+        if (h) { h.hound = true; h.r = 15; h.hp = h.maxHp = Math.round(h.hp * 2.2); h.spd *= 1.5; h.side = k ? 1 : -1; h.col = '#ff6a00'; }
+      }
+      hooks.showBanner('🐕‍🔥 兩隻機械熔火獵犬護衛出擊！', 2.4);
+    }
+    if (pat === 0) {                      // 重拳砸地：扇形熔岩震波
+      Vfx.addShockwave(e.x, e.y, 170, '#ff4d1a', { lineWidth: 7, life: 0.4 });
+      for (let k = -4; k <= 4; k++) B(e.x, e.y, aim + k * 0.2, 300, '#ff6a00', 9, 17);
+      bombAt(3, 82, '#ff4d1a', 22, { leaveLava: true });
+    } else if (pat === 1) {
+      e.charge = { stage: 'aim', ang: aim, t: 0.62, dur: 0.36, spd: 900 };
+    } else {
+      for (const h of hounds) for (let k = -1; k <= 1; k++) B(h.x, h.y, Math.atan2(player.y - h.y, player.x - h.x) + k * 0.2, 300, '#ffb300', 6, 12);
+    }
+  } else if (id === 10) {    // 虛空議會 4 魔王（共用總血條）
+    const role = (e.councilIdx = ((e.councilIdx || 0) + 1) % 4);
+    const c = councilPos(e, role, runTime);
+    const a = Math.atan2(player.y - c.y, player.x - c.x);
+    e.atkCd *= 0.62;
+    if (role === 0) {                     // 巨盾坦克：戰錘震盪波
+      Vfx.addShockwave(c.x, c.y, 140, '#a855f7', { lineWidth: 6, life: 0.35 });
+      ring(c.x, c.y, 14, runTime, 250, '#a855f7', 8);
+    } else if (role === 1) {              // 雙刃刺客：交叉斬擊
+      e.charge = { stage: 'aim', ang: aim, t: 0.5, dur: 0.3, spd: 1000 };
+      for (const s of [-1, 1]) for (let k = -2; k <= 2; k++) B(c.x, c.y, a + s * 0.6 + k * 0.07, 380, '#d8b4fe', 6, 14);
+    } else if (role === 2) {              // 大法師：追蹤法球＋紫電射線
+      for (let k = -1; k <= 1; k++) B(c.x, c.y, a + k * 0.5, 215, '#c084fc', 10, 16, { homing: true, turnRate: 2.4, life: 4.2 });
+      e.laser = { stage: 'aim', ang: aim - 0.5, t: 0.8, dur: 1.5, rotSpd: 0.9, beams: 1, col: '#a855f7' };
+    } else {                              // 重砲蜘蛛：雙管重砲＋微型飛彈
+      for (const s of [-1, 1]) B(c.x + s * 10, c.y, a + s * 0.05, 400, '#9333ea', 11, 20);
+      for (let k = 0; k < 6; k++) B(c.x, c.y, a + (k - 2.5) * 0.35, 190, '#e9d5ff', 5, 12, { homing: true, turnRate: 1.8, life: 3.6 });
+    }
+  } else {                   // 12 煉獄帝王
+    if (pat === 0) {                      // 金色火浪橫掃
+      const gap = 160 + Math.random() * (WORLD_H - 320);
+      for (let y = 60; y < WORLD_H - 40; y += 56) if (Math.abs(y - gap) > 90) B(40, y, 0, 300, '#fbbf24', 9, 17, { life: 6 });
+    } else if (pat === 1) {               // 六翼羽毛火雨
+      for (let k = 0; k < 6; k++) { const wx = e.x + (k - 2.5) * 34; for (let j = 0; j < 2; j++) B(wx, e.y - 20, Math.PI / 2 + (k - 2.5) * 0.14 + (j ? 0.07 : 0), 230 + j * 70, '#ff5a1f', 6, 14); }
+      bombAt(4, 70, '#ff5a1f', 20);
+    } else {                              // 十字審判斬擊
+      e.crossBeams = { stage: 'aim', angA: aim, angB: aim + Math.PI / 2, rotSpd: p1 ? 0.7 : 0.55, t: 0.85, maxT: 0.85, dur: p1 ? 2.4 : 2.0 };
+      hooks.showBanner('⚔️ 十字審判斬擊！', 2.0);
+    }
+  }
+};
+
+/* ==================== NEW HEAVY-MECH CHASSIS (replaces legacy bodies; batch B) ==================== */
+const PAL = [['#2a1c1a', '#ff4d1a', '#ffe600'], ['#1e293b', '#00e5ff', '#7ce8ff'], ['#1e3a4a', '#7ce8ff', '#e0f7ff'], ['#14271a', '#76ff03', '#d9ffb0'], ['#2a1a3a', '#c084fc', '#f0abfc'], ['#3a0f14', '#ff1744', '#ffb3c0']];
+const gl = (ctx, x, y, r, col, al) => { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = al; ctx.fillStyle = col; ctx.beginPath(); safeArc(ctx, x, y, r); ctx.fill(); ctx.restore(); };
+const ln = (ctx, pts, col, w) => { ctx.strokeStyle = col; ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); };
+const poly = (ctx, pts, fill, stroke, w = 2) => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = w; ctx.stroke(); } };
+
+const drawHeavyChassis = (ctx, e, t, id, hit) => {   // stages 1-6 torso + base (parts overlay drawn afterwards)
+  const [m, edge, core] = PAL[id];
+  ctx.fillStyle = '#15171c'; ctx.beginPath(); ctx.roundRect(-62, 30, 124, 18, 6); ctx.fill();
+  ctx.strokeStyle = edge; ctx.lineWidth = 2.5; ctx.stroke();
+  for (let k = 0; k < 6; k++) { ctx.fillStyle = '#2b2f38'; ctx.fillRect(-54 + k * 19, 34, 12, 10); }
+  poly(ctx, [[-50, 30], [-60, -14], [-34, -40], [34, -40], [60, -14], [50, 30]], hit ? '#fff' : m, edge, 3);
+  poly(ctx, [[-22, -40], [-16, -58], [16, -58], [22, -40]], hit ? '#fff' : '#101318', edge, 2);
+  ctx.fillStyle = core; ctx.fillRect(-12, -50, 24, 5);
+  const cr = 14 + Math.sin(t * 6) * 2.5;
+  gl(ctx, 0, -2, cr + 8, edge, 0.4); ctx.fillStyle = core; ctx.beginPath(); safeArc(ctx, 0, -2, cr); ctx.fill();
+  for (const s of [-1, 1]) { poly(ctx, [[s * 46, -30], [s * 74, -22], [s * 70, -2], [s * 50, 0]], hit ? '#fff' : '#20242c', edge, 2.5); }
+};
+
+const drawLateBoss = (ctx, e, t, id, hit, rt) => {
+  const a = 0.5 + 0.5 * Math.sin(t * 2.6);
+  const wind = e.atkCd !== undefined && e.atkCd < 0.5;
+  if (id === 6) {            // 冰霜甲蟲領主
+    for (let k = 0; k < 6; k++) {
+      const s = k < 3 ? -1 : 1, j = k % 3, ph = Math.sin(t * 5 + k * 1.9) * 7;
+      const x0 = s * 30, y0 = -6 + j * 18, kx = s * (58 + j * 4), ky = y0 - 12 + ph, fx = s * (74 + j * 6), fy = y0 + 18 + ph * 0.6;
+      ln(ctx, [[x0, y0], [kx, ky], [fx, fy]], '#9bd4ff', 5); ln(ctx, [[x0, y0], [kx, ky], [fx, fy]], '#1e3a5f', 2);
+    }
+    ctx.fillStyle = hit ? '#fff' : '#cfeaff'; ctx.beginPath(); ctx.ellipse(0, 6, 54, 44, 0, 0, 6.283); ctx.fill();
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.strokeStyle = '#60a5fa'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, -36); ctx.lineTo(0, 48); ctx.stroke();
+    for (const s of [-1, 1]) { ln(ctx, [[s * 14, -22], [s * 30, 0], [s * 24, 28]], '#e0f7ff', 4); gl(ctx, s * 30, 0, 7, '#7ce8ff', 0.6 + 0.3 * a); }
+    ctx.fillStyle = '#1e3a5f'; ctx.beginPath(); safeArc(ctx, 0, -38, 15); ctx.fill(); ctx.fillStyle = '#7ce8ff'; ctx.fillRect(-9, -41, 5, 4); ctx.fillRect(4, -41, 5, 4);
+    for (const s of [-1, 1]) {                     // 尖刺冰盾巨鉗
+      const open = wind ? 0.9 : 0.3 + a * 0.3, ax = s * 70, ay = -4;
+      poly(ctx, [[ax - s * 6, ay - 26], [ax + s * 18, ay - 4], [ax - s * 6, ay + 22]], '#bfeaff', '#38bdf8', 2.5);
+      for (const j of [-1, 1]) poly(ctx, [[ax, ay + 20], [ax + s * 14 + j * 16 * open, ay + 50], [ax + s * 2 + j * 4, ay + 26]], '#e0f7ff', '#38bdf8', 2);
+    }
+  } else if (id === 7) {     // 拉格納羅斯
+    for (let k = 0; k < 4; k++) {
+      ctx.save(); ctx.translate(0, 34); ctx.rotate(t * (2.4 - k * 0.4) * (k % 2 ? -1 : 1)); ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = ['#ff3d00', '#ff6a00', '#ffb300', '#ffe600'][k]; ctx.globalAlpha = 0.75; ctx.lineWidth = 5 - k;
+      ctx.beginPath(); ctx.ellipse(0, 0, 66 - k * 11, 20 - k * 3, 0, 0.3, 5.4); ctx.stroke(); ctx.restore();
+    }
+    poly(ctx, [[-28, 30], [-44, -14], [-30, -44], [30, -44], [44, -14], [28, 30]], hit ? '#fff' : '#2b1d1a', '#ff6a00', 3);
+    gl(ctx, 0, -6, 22 + 4 * a, '#ff6a00', 0.5); ctx.fillStyle = '#ffb300'; ctx.beginPath(); safeArc(ctx, 0, -6, 11); ctx.fill();
+    ctx.fillStyle = '#1b1210'; ctx.beginPath(); safeArc(ctx, 0, -56, 14); ctx.fill(); ctx.fillStyle = '#ffe600'; ctx.fillRect(-8, -58, 16, 4);
+    for (let k = 0; k < 3; k++) { ctx.fillStyle = '#ff6a00'; ctx.beginPath(); ctx.moveTo(-10 + k * 10, -66); ctx.lineTo(-5 + k * 10, -86 - 6 * Math.sin(t * 9 + k)); ctx.lineTo(k * 10, -66); ctx.fill(); }
+    const sw = (wind ? 0.8 : Math.sin(t * 2.2) * 0.3);        // 高舉釘頭巨錘薩弗拉斯
+    for (const s of [-1, 1]) ln(ctx, [[s * 40, -26], [s * 30 + sw * 20, -66]], '#4b2a22', 9);
+    ctx.save(); ctx.translate(sw * 20, -66); ctx.rotate(sw * 0.5);
+    ln(ctx, [[0, 40], [0, -10]], '#5b4636', 6); ctx.fillStyle = hit ? '#fff' : '#3f2a24'; ctx.fillRect(-34, -40, 68, 30); ctx.strokeStyle = '#ff6a00'; ctx.lineWidth = 3; ctx.strokeRect(-34, -40, 68, 30);
+    ctx.fillStyle = '#ffb300'; for (let k = 0; k < 5; k++) { ctx.beginPath(); ctx.moveTo(-30 + k * 15, -40); ctx.lineTo(-24 + k * 15, -52); ctx.lineTo(-18 + k * 15, -40); ctx.fill(); }
+    gl(ctx, 0, -25, 26, '#ff6a00', 0.35); ctx.restore();
+  } else if (id === 8) {     // 浮游光束砲陣指揮官
+    ctx.fillStyle = 'rgba(251,146,60,0.18)'; ctx.beginPath(); ctx.ellipse(0, 52, 44, 10, 0, 0, 6.283); ctx.fill();
+    for (let k = 0; k < 4; k++) {                  // 四組獨立懸浮瞄準的軌道光束砲翼
+      const s = k < 2 ? -1 : 1, up = k % 2 ? 1 : -1;
+      const wx = s * (84 + (k % 2) * 20), wy = -34 + (k % 2) * 46 + Math.sin(t * 2 + k * 1.3) * 5;
+      const ang = (s > 0 ? 0 : Math.PI) + Math.sin(t * 1.6 + k) * 0.25;
+      ctx.save(); ctx.translate(wx, wy); ctx.rotate(ang);
+      poly(ctx, [[-26, -9], [20, -6], [26, 0], [20, 6], [-26, 9]], '#9aa4b2', '#fb923c', 2.5);
+      ctx.fillStyle = '#fbbf24'; ctx.fillRect(18, -3, 16, 6); ctx.restore();
+      gl(ctx, wx + Math.cos(ang) * 32, wy + Math.sin(ang) * 32, 6 + 3 * a + (e.laser ? 4 : 0), '#fb923c', 0.8);
+    }
+    poly(ctx, [[-34, 36], [-48, -6], [-30, -40], [30, -40], [48, -6], [34, 36]], hit ? '#fff' : '#9aa4b2', '#64748b', 3);
+    poly(ctx, [[-18, -40], [-12, -62], [12, -62], [18, -40]], hit ? '#fff' : '#cbd5e1', '#fb923c', 2.5);
+    ctx.fillStyle = '#fb923c'; ctx.fillRect(-12, -54, 24, 5); gl(ctx, 0, -4, 16 + 3 * a, '#fbbf24', 0.6);
+    ctx.strokeStyle = '#fb923c'; ctx.lineWidth = 2; ctx.strokeRect(-20, 10, 40, 14);
+  } else if (id === 9) {     // 焚化者古雷曼格
+    const pound = e.atkCd < 0.5 ? -16 : Math.sin(t * 3) * 6;
+    poly(ctx, [[-36, 38], [-62, -8], [-44, -48], [44, -48], [62, -8], [36, 38]], hit ? '#fff' : '#1d1a1c', '#ff4d1a', 3.5);
+    ctx.fillStyle = '#0b0809'; ctx.fillRect(-24, -26, 48, 40);
+    for (let k = 0; k < 5; k++) { ctx.fillStyle = k % 2 ? '#ff6a00' : '#b91c1c'; ctx.fillRect(-22, -24 + k * 8, 44, 3); }
+    for (let k = 0; k < 4; k++) { const dy2 = ((t * 30 + k * 11) % 40); ctx.fillStyle = '#ffb300'; ctx.beginPath(); safeArc(ctx, -15 + k * 10, 14 + dy2, 2.6); ctx.fill(); }
+    gl(ctx, 0, -6, 30, '#ff4d1a', 0.25 + 0.15 * a);
+    ctx.fillStyle = '#15110f'; ctx.beginPath(); ctx.roundRect(-18, -66, 36, 22, 6); ctx.fill(); ctx.strokeStyle = '#ff4d1a'; ctx.lineWidth = 2; ctx.stroke(); ctx.fillStyle = '#ffb300'; ctx.fillRect(-11, -58, 8, 4); ctx.fillRect(3, -58, 8, 4);
+    for (const s of [-1, 1]) { const py = -4 + (s > 0 ? pound : -pound); ln(ctx, [[s * 54, -20], [s * 76, py]], '#2a2224', 14); ctx.fillStyle = hit ? '#fff' : '#2a2224'; ctx.fillRect(s * 76 - 15, py - 4, 30, 34); ctx.strokeStyle = '#ff4d1a'; ctx.lineWidth = 2.5; ctx.strokeRect(s * 76 - 15, py - 4, 30, 34); gl(ctx, s * 76, py + 26, 12, '#ff6a00', 0.5); }
+  } else if (id === 10) {    // 虛空議會 4 魔王（頭像共用總血條）
+    gl(ctx, 0, -6, 26 + 4 * a, '#a855f7', 0.55); poly(ctx, [[0, -26], [14, -6], [0, 16], [-14, -6]], hit ? '#fff' : '#3b0764', '#d8b4fe', 2.5);
+    for (let i = 0; i < 4; i++) {
+      const c = councilPos(e, i, rt), x = c.x - e.x, y = c.y - (e.y - 10), f = i === 1 ? Math.sin(rt * 20) * 0.0 : 0;
+      ctx.save(); ctx.translate(x, y);
+      gl(ctx, 0, 0, 26, '#a855f7', 0.22);
+      if (i === 0) { ctx.fillStyle = hit ? '#fff' : '#1b1028'; ctx.fillRect(-18, -18, 36, 40); ctx.strokeStyle = '#a855f7'; ctx.lineWidth = 2.5; ctx.strokeRect(-18, -18, 36, 40); poly(ctx, [[-26, -14], [-6, -20], [-6, 20], [-26, 12]], '#6d28d9', '#e9d5ff', 2.5); ln(ctx, [[20, -10], [20, 22]], '#6b7280', 4); ctx.fillStyle = '#c084fc'; ctx.fillRect(12, -16, 16, 10); }
+      else if (i === 1) { ctx.fillStyle = hit ? '#fff' : '#1b1028'; poly(ctx, [[0, -20], [12, 20], [-12, 20]], '#1b1028', '#a855f7', 2.5); ctx.rotate(Math.sin(rt * 6) * 0.3); for (const s of [-1, 1]) ln(ctx, [[s * 6, 0], [s * 30, -22]], '#e9d5ff', 4); gl(ctx, -26 + f, -18, 5, '#d8b4fe', 0.8); gl(ctx, 26, -18, 5, '#d8b4fe', 0.8); }
+      else if (i === 2) { ctx.fillStyle = hit ? '#fff' : '#1b1028'; poly(ctx, [[-14, 20], [0, -16], [14, 20]], '#1b1028', '#a855f7', 2.5); for (let k = 0; k < 5; k++) { const aa = rt * 2 + k * 1.2566; gl(ctx, Math.cos(aa) * 20, -26 + Math.sin(aa) * 6, 4, '#e9d5ff', 0.9); } }
+      else { ctx.fillStyle = hit ? '#fff' : '#1b1028'; ctx.beginPath(); ctx.ellipse(0, 4, 20, 13, 0, 0, 6.283); ctx.fill(); ctx.strokeStyle = '#a855f7'; ctx.lineWidth = 2.5; ctx.stroke(); for (let k = 0; k < 4; k++) { const s = k < 2 ? -1 : 1; ln(ctx, [[s * 14, 4], [s * 28, -4 + (k % 2) * 16 + Math.sin(rt * 6 + k) * 3], [s * 34, 20]], '#6d28d9', 3); } for (const s of [-1, 1]) { ctx.fillStyle = '#9333ea'; ctx.fillRect(s * 8 - 2, -18, 4, 18); } }
+      ctx.restore();
+    }
+  } else {                   // 12 六翼墮落煉獄帝王
+    for (let k = 0; k < 6; k++) {                  // 六片獨立扇動烈焰機甲翼
+      const s = k < 3 ? -1 : 1, j = k % 3, fl = Math.sin(t * 4 + k * 0.9) * 0.14;
+      ctx.save(); ctx.rotate(s * (0.5 + j * 0.42 + fl)); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.8;
+      ctx.fillStyle = ['#ff3d00', '#ff7a00', '#ffb300'][j]; ctx.beginPath(); ctx.moveTo(0, -10); ctx.lineTo(s * (96 - j * 8), -42 + j * 22); ctx.lineTo(s * 40, 10); ctx.closePath(); ctx.fill(); ctx.restore();
+    }
+    ctx.save(); ctx.translate(0, -76); ctx.rotate(t * 1.3);   // 旋轉燃燒符文光環
+    ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 3; ctx.beginPath(); safeArc(ctx, 0, 0, 24); ctx.stroke();
+    for (let k = 0; k < 6; k++) { ctx.rotate(1.0472); gl(ctx, 24, 0, 4, '#ff5a1f', 0.9); ctx.fillStyle = '#fbbf24'; ctx.fillRect(21, -1.5, 6, 3); }
+    ctx.restore();
+    poly(ctx, [[-34, 40], [-48, -10], [-28, -46], [28, -46], [48, -10], [34, 40]], hit ? '#fff' : '#14100a', '#fbbf24', 3.5);   // 黑金胸甲
+    for (const x of [-18, 0, 18]) { ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x - 7, 24); ctx.lineTo(x - 7, -8); ctx.arc(x, -8, 7, Math.PI, 0); ctx.lineTo(x + 7, 24); ctx.stroke(); gl(ctx, x, 8, 5, '#ff5a1f', 0.45); }
+    ctx.fillStyle = '#14100a'; ctx.beginPath(); safeArc(ctx, 0, -56, 15); ctx.fill(); ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2; ctx.stroke(); ctx.fillStyle = '#ff5a1f'; ctx.fillRect(-9, -58, 18, 4);
+    const sw = wind ? 0.9 : Math.sin(t * 1.8) * 0.2;           // 巨型煉獄審判魔劍
+    ctx.save(); ctx.translate(58, -4); ctx.rotate(sw);
+    ln(ctx, [[0, 24], [0, -4]], '#3f2a10', 7); ctx.fillStyle = '#fbbf24'; ctx.fillRect(-14, -8, 28, 6);
+    poly(ctx, [[-8, -8], [8, -8], [10, -92], [0, -112], [-10, -92]], '#fde68a', '#ff5a1f', 2.5); gl(ctx, 0, -56, 16, '#ff5a1f', 0.4); ctx.restore();
+    ln(ctx, [[36, -30], [58, 0]], '#14100a', 9);
+  }
+};
+
+/* Articulated bespoke parts for bosses 1-6 (overlay on new chassis; animated joints, additive glows only) */
+
 const drawBossParts = (ctx, e, t, id, hit) => {
   const a = 0.5 + 0.5 * Math.sin(t * 2.6);                 // open/close cycle
   const wind = (e.atkCd !== undefined && e.atkCd < 0.5) ? 1 : 0; // wind-up strike pose
@@ -1859,7 +2078,10 @@ export const drawBespokeBoss = (ctx, e, runTime) => {
 
   const id = e.bossId ?? 0;
 
-  if (id === 0) {
+  // Batch B: new chassis only; legacy generic bodies below are skipped (no overlap)
+  if (id <= 5) drawHeavyChassis(ctx, e, t, id, hitFlash); else drawLateBoss(ctx, e, t, id, hitFlash, runTime);
+
+  if (false) if (id === 0) {
     /* STAGE 1: 熔核巨魔「伊弗利特」 (Inferno Behemoth) */
     ctx.save(); ctx.translate(0, 26); ctx.rotate(t * 0.9);
     ctx.strokeStyle = '#ff4d1a'; ctx.lineWidth = 2.5;

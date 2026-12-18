@@ -3858,6 +3858,20 @@ const drawEnemy = (e) => {
     } else {
       drawBespokeBoss(ctx, e, runTime);
     }
+  } else if (e.hound) {
+    // Mech lava hound (boss 10 escort)
+    const f = Math.sin(runTime * 14 + (e.side || 0)) * 5;
+    ctx.save(); ctx.translate(e.x, e.y);
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.ellipse(0, 12, 20, 7, 0, 0, 6.283); ctx.fill();
+    ctx.strokeStyle = '#475569'; ctx.lineWidth = 3;
+    for (const lx of [-12, -4, 6, 14]) { ctx.beginPath(); ctx.moveTo(lx, 4); ctx.lineTo(lx + f * (lx > 0 ? 1 : -1) * 0.5, 14); ctx.stroke(); }
+    ctx.fillStyle = e.flash > 0 ? '#fff' : '#2a2224'; ctx.beginPath(); ctx.ellipse(0, 0, 20, 11, 0, 0, 6.283); ctx.fill();
+    ctx.strokeStyle = '#ff6a00'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#3b2c2e'; ctx.beginPath(); ctx.moveTo(16, -8); ctx.lineTo(32, -2); ctx.lineTo(16, 6); ctx.fill();
+    ctx.fillStyle = '#ffb300'; ctx.fillRect(22, -4, 4, 3);
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.6; ctx.fillStyle = '#ff6a00';
+    ctx.beginPath(); ctx.moveTo(32, -3); ctx.lineTo(44 + f, 0); ctx.lineTo(32, 3); ctx.fill();
+    ctx.restore();
   } else {
     drawEnemySprite(ctx, e, runTime);
     if (e.type !== 'miniboss' && e.hp < e.maxHp) {
