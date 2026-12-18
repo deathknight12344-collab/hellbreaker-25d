@@ -3228,7 +3228,7 @@ const update = (rawDt) => {
     if (hitConstruct) continue;
     for (const e of [...enemies]) {
       if (e.dying || b.hitSet.has(e)) continue;
-      if (Math.hypot(b.x - e.x, b.y - (e.y - e.r * 0.96)) < e.r + b.r) {
+      if (Math.hypot(b.x - e.x, b.y - (e.y - e.r * 0.6)) < e.r * 1.2 + b.r) {
         b.hitSet.add(e);
         if (b.slow) e.slow = Math.max(e.slow || 0, b.slow);
         if (b.stunDur && e.type !== 'boss') e.stunMob = Math.max(e.stunMob || 0, b.stunDur);
@@ -5005,7 +5005,7 @@ window.__HB_TEST__ = {
     const prevAuto = autoFire;
     autoFire = false;
     enemies = []; bullets = []; zones = []; turrets = []; grenades = []; slashWaves = [];
-    player.x = WORLD_W / 2; player.y = WORLD_H - 220; player.ang = 0;
+    player.x = WORLD_W / 2; player.y = WORLD_H - 220; player.ang = 0; hitStop = 0; hitStopCd = 0; if (state === 'rune') state = 'play';
     spawnEnemy('shield', player.x + 150, player.y);
     const e0 = enemies[0];
     e0.hp = 1200; e0.maxHp = 1200; e0.stunMob = 10;
@@ -5041,6 +5041,7 @@ window.__HB_TEST__ = {
     const prevAuto = autoFire;
     autoFire = false;
     enemies = []; bullets = []; zones = []; slashWaves = []; grenades = [];
+    if (state === 'rune') state = 'play';
     player.x = WORLD_W / 2; player.y = WORLD_H - 260; player.ang = 0;
     player.fireCd = 0; player.bladeSwing = 0; player.ovTime = 0; player.bloodrageTimer = 0;
     hitStop = 0; hitStopCd = 0;

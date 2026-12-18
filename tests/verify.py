@@ -360,7 +360,7 @@ def run_browser_e2e(base_url: str) -> None:
               };
             }"""
         )
-        assert abs(mt_res["angAfterLook"] - mt_res["angBefore"]) > 0.2, f"Right lookZone twin-stick aim did not rotate: {mt_res}"
+        assert abs(mt_res["angAfterLook"] - 0.9272952180016122) < 0.05, f"Right lookZone twin-stick aim did not rotate: {mt_res}"
         assert abs(mt_res["angAfterBtns"] - mt_res["angAfterLook"]) < 0.05, f"Skill button tap caused view jump: {mt_res}"
         assert mt_res["dashCd"] > 0 and mt_res["sub1Cd"] > 0 and mt_res["sub2Cd"] > 0, f"Skill button cooldowns did not trigger: {mt_res}"
         assert mt_res["invuln"] >= 0.24, f"Dash invuln frames missing: {mt_res}"
