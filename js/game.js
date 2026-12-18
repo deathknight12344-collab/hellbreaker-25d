@@ -32,6 +32,7 @@ import {
   createDefaultSave
 } from './config.js';
 import { AudioSys } from './audio.js';
+import { initSprites, drawSpriteKey } from './sprites.js';
 import {
   Vfx,
   buildFloorCache,
@@ -882,6 +883,17 @@ const spawnEnemy = (type, x, y, customBossStage = null) => {
       bossEnt.shield = bossEnt.maxShield;
     }
     enemies.push(bossEnt);
+    if ((bStage.id | 0) === 10) {       // 第 11 關：4 人議會（host 為隱形總血條，4 隻全滅才過關）
+      const mhp = Math.round(bossEnt.maxHp / 4);
+      bossEnt.councilHost = true; bossEnt.maxHp = mhp * 4; bossEnt.hp = bossEnt.maxHp;
+      bossEnt.shield = 0; bossEnt.maxShield = 1; bossEnt.x = bossEnt.y = -9999;
+      const sp = [[0.25, 200], [0.75, 200], [0.25, 340], [0.75, 340]];
+      for (let k = 0; k < 4; k++) {
+        enemies.push({ type: 'swarmer', council: k, x: WORLD_W * sp[k][0], y: sp[k][1], r: k === 2 ? 38 : 30, hp: mhp, maxHp: mhp,
+          spd: [105, 70, 88, 190][k] * spdAffix, col: '#a855f7', atkCd: 1.2 + k * 0.45, slow: 0, stunMob: 0, flash: 0, ang: 0, ...elemState });
+      }
+      bossEnt.shield = 0;
+    }
     document.getElementById('bossBarWrap').classList.remove('hidden');
     document.getElementById('shieldWrap').classList.remove('hidden');
     const resWrap = document.getElementById('resWrap');
@@ -1793,6 +1805,7 @@ const startBossKillSequence = (b, src) => {
 
 const damageEnemy = (e, dmg, wId, src, shieldMult = 1.0, hitX = null, hitY = null, elem = null, extraCrit = 0, ignoreBlock = false) => {
   if (!e || e.hp <= 0 || e.dying || e._killLocked || e._killed || !Number.isFinite(dmg)) return;
+  if (e.councilHost) return;
   if (e.type === 'boss' && (bossKillLocked || bossKillSeq)) return;
   if (e.type === 'boss' && e.phaseInvulnTimer > 0) { Vfx.addText(e.x, e.y - 42, '霸體無敵！', '#ff9100', 14); return; }
 
@@ -3442,9 +3455,38 @@ const update = (rawDt) => {
     const dx = aimTarget.x - e.x, dy = aimTarget.y - e.y, d = Math.max(0.001, Math.hypot(dx, dy));
     e.ang = Math.atan2(dy, dx);
 
-    if (e.type === 'boss') {
+    if (e.councilHost) {
+      const mem = enemies.filter(m => m.council !== undefined);
+      const alive = mem.filter(m => !m.dying && !m._killed && m.hp > 0);
+      for (const m of alive) { e.lastX = m.x; e.lastY = m.y; }
+      e.hp = Math.max(0, alive.reduce((s, m) => s + m.hp, 0));
+      if (!alive.length && !e.dying) { e.x = e.lastX ?? WORLD_W / 2; e.y = e.lastY ?? 260; startBossKillSequence(e, 'council'); }
+      continue;
+    }
+    if (e.council !== undefined) {
+      const k = e.council;
+      e.atkCd -= simDt;
+      const sx = dx / d, sy = dy / d;
+      const aimB = (n, sp2, spread, col, dm = 14) => { for (let q = 0; q < n; q++) { const a = e.ang + (q - (n - 1) / 2) * spread; eBullets.push({ x: e.x, y: e.y, vx: Math.cos(a) * sp2, vy: Math.sin(a) * sp2, r: 7, dmg: dm, col, tint: themeCol(null), life: 3.0 }); } };
+      if (k === 0) {                       // 法師：保持距離，三向魔彈
+        const dir = d < 280 ? -1 : d > 380 ? 1 : 0;
+        moveWithWallSlide(e, sx * spd * dir * simDt + -sy * spd * 0.35 * simDt, sy * spd * dir * simDt + sx * spd * 0.35 * simDt);
+        if (e.atkCd <= 0) { e.atkCd = 1.7; aimB(3, 290, 0.22, '#c084fc'); }
+      } else if (k === 1) {                // 蜘蛛砲台：緩慢，環形砲擊
+        moveWithWallSlide(e, sx * spd * 0.5 * simDt, sy * spd * 0.5 * simDt);
+        if (e.atkCd <= 0) { e.atkCd = 2.2; const off = Math.random() * 6; for (let q = 0; q < 10; q++) { const a = off + q * Math.PI / 5; eBullets.push({ x: e.x, y: e.y, vx: Math.cos(a) * 230, vy: Math.sin(a) * 230, r: 7, dmg: 13, col: '#a855f7', tint: themeCol(null), life: 3.2 }); } }
+      } else if (k === 2) {                // 重裝盾錘：逼近，近身震波
+        moveWithWallSlide(e, sx * spd * simDt, sy * spd * simDt);
+        if (e.atkCd <= 0 && d < 190) { e.atkCd = 2.4; Vfx.addShockwave(e.x, e.y, 150, '#a855f7', { lineWidth: 6, life: 0.35 }); for (let q = 0; q < 12; q++) { const a = q * Math.PI / 6; eBullets.push({ x: e.x, y: e.y, vx: Math.cos(a) * 250, vy: Math.sin(a) * 250, r: 8, dmg: 16, col: '#7c3aed', tint: themeCol(null), life: 1.4 }); } }
+      } else {                             // 雙刃刺客：高速突進＋交叉雙刃
+        moveWithWallSlide(e, sx * spd * simDt, sy * spd * simDt);
+        if (e.atkCd <= 0) { e.atkCd = 1.5; aimB(2, 360, 0.5, '#e9d5ff', 12); }
+      }
+    } else if (e.type === 'boss') {
       const skipContact = updateBossAI(e, rawDt, simDt, dx, dy, d, spd, runTime, bossAiHooks);
       if (skipContact) continue;
+    } else if (e.council !== undefined) {
+      /* council member handled above */
     } else if (e.type === 'miniboss') {
       moveWithWallSlide(e, (dx / d) * spd * 0.75 * simDt, (dy / d) * spd * 0.75 * simDt);
       e.atkCd -= simDt;
@@ -3851,6 +3893,15 @@ const drawSlayer = (p) => {
 };
 
 const drawEnemy = (e) => {
+  if (e.councilHost) return;
+  if (e.council !== undefined) {
+    ctx.fillStyle = 'rgba(0,0,0,0.48)'; ctx.beginPath(); ctx.ellipse(e.x, e.y + e.r * 0.6, e.r, e.r * 0.45, 0, 0, Math.PI * 2); ctx.fill();
+    if (!drawSpriteKey(ctx, `boss_11_${e.council}`, e.x, e.y - 10, e.r * 3.4, Math.cos(e.ang || 0) >= 0 ? 1 : -1, { flash: e.flash > 0 })) drawEnemySprite(ctx, e, runTime);
+    const bw = 46, by = e.y - e.r * 1.9 - 4;
+    ctx.fillStyle = 'rgba(0,0,0,0.65)'; ctx.fillRect(e.x - bw / 2, by, bw, 5);
+    ctx.fillStyle = '#c084fc'; ctx.fillRect(e.x - bw / 2, by, bw * Math.max(0, e.hp / Math.max(1, e.maxHp)), 5);
+    return;
+  }
   if (e.type === 'boss') {
     if (e.dying && bossKillSeq && bossKillSeq.finalBlastDone) return;
     if (e.dying) {
@@ -5236,6 +5287,7 @@ window.__HB_TEST__ = {
 };
 
 const boot = () => {
+  initSprites();
   renderHub();
   AudioSys.setTrack(0);
   requestAnimationFrame(loop);

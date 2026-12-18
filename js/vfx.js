@@ -1,5 +1,7 @@
 /* ==================== VFX, DYNAMIC LIGHTING, PHYSICS DEBRIS, AMBIENT PARTICLES & FLOOR CACHE ==================== */
 
+import { drawSpriteKey } from './sprites.js';
+
 export const safeArc = (ctx, x, y, r, s = 0, e = Math.PI * 2) => {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return;
   ctx.arc(x, y, Math.max(0.5, r), s, e);
@@ -1636,6 +1638,8 @@ export const drawPlayerMech = (ctx, p, opts) => {
     ctx.beginPath(); safeArc(ctx, p.x, p.y - 10, 28 + Math.sin(runTime * 18) * 3); ctx.stroke();
   }
 
+  if (drawSpriteKey(ctx, `hero_${classId}`, p.x, p.y - 12, 76, Math.cos(p.ang || 0) >= 0 ? 1 : -1)) return;
+
   // ==================== CLASS 1: GHOST SNIPER (幽靈狙擊者 — 綠光電漿重砲) ====================
   if (classId === 'ghost') {
     // Indigo/teal layered armor, bronze trim, cyan-green glow (ghost.jpg palette)
@@ -2758,6 +2762,11 @@ export const drawEnemySprite = (ctx, e, runTime) => {
   else if (isWindup) frame = 'windup';
   else if (!isFrozen) frame = (Math.floor(runTime * 6 + (e.x + e.y) * 0.02) % 2 === 0) ? 'walk0' : 'walk1';
 
+  const mobKey = e.hound ? 'mob_hound' : ({ swarmer: 'mob_melee', artillery: 'mob_ranged', shield: 'mob_elite', miniboss: 'mob_elite', bomber: 'mob_epic' })[e.type];
+  if (mobKey && drawSpriteKey(ctx, mobKey, e.x, e.y - 10, Math.max(40, e.r * 3.2), Math.cos(e.ang || 0) >= 0 ? 1 : -1, { flash: e.flash > 0 })) {
+    if (isWindup) drawGlowSprite(ctx, e.x, e.y - 10, e.r + 14, '#ffab00', 0.42, true);
+    return;
+  }
   const spr = getEnemySprite(e.type, e.col, frame);
   const pulse = e.type === 'bomber' && !isFrozen ? Math.sin(runTime * 18) * 2.2 : 0;
   const drawSize = spr.width + pulse * 2;

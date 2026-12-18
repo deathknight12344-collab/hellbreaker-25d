@@ -2,6 +2,7 @@
 import { WORLD_W, WORLD_H } from './config.js';
 import { AudioSys } from './audio.js';
 import { Vfx, safeArc, drawHexRing } from './vfx.js';
+import { drawSpriteKey } from './sprites.js';
 
 const clampArena = (x, y, pad = 90) => ({
   x: Math.max(pad, Math.min(WORLD_W - pad, x)),
@@ -2079,7 +2080,8 @@ export const drawBespokeBoss = (ctx, e, runTime) => {
   const id = e.bossId ?? 0;
 
   // Batch B: new chassis only; legacy generic bodies below are skipped (no overlap)
-  if (id <= 5) drawHeavyChassis(ctx, e, t, id, hitFlash); else drawLateBoss(ctx, e, t, id, hitFlash, runTime);
+  if (drawSpriteKey(ctx, `boss_${id + 1}`, 0, 0, e.r * 3.2, Math.cos(e.ang || 0) >= 0 ? 1 : -1, { flash: hitFlash })) { /* sprite drawn */ }
+  else if (id <= 5) drawHeavyChassis(ctx, e, t, id, hitFlash); else drawLateBoss(ctx, e, t, id, hitFlash, runTime);
 
   if (false) if (id === 0) {
     /* STAGE 1: 熔核巨魔「伊弗利特」 (Inferno Behemoth) */
